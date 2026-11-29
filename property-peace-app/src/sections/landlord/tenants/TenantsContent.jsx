@@ -228,7 +228,7 @@ export default function TenantsContent({ embedded = false }) {
   const drawer = useDrawer();
   const { setTenantsLoading } = useDashboardLoading();
   const tenants = useSelector(selectTenants) ?? EMPTY_TENANTS;
-  const { refetch, isLoading } = useFetchTenants();
+  const { refetch, isLoading } = useFetchTenants({ refreshOnMount: true });
 
   const [search, setSearch] = useState('');
   const [recordStatus, setRecordStatus] = useState('active');

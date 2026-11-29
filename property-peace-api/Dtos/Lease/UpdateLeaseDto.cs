@@ -4,6 +4,7 @@ namespace brownstone_hub_api.Dtos.Lease
     public class UpdateLeaseDto
     {
         public long Id { get; set; } = 0;
+        public long? ApplicationId { get; set; }
         public long PropertyId { get; set; } = 0;
         public long UnitId { get; set; } = 0;
         public string? Name { get; set; } // Lease name/nickname

@@ -155,6 +155,10 @@ export function buildLeaseMoveInReadiness({
   );
   const normalizedSignatureStatus = normalizeLeaseText(persistedSignatureStatus).toLowerCase();
   const envelopeCompleted = persistedSignatureStatus === 4 || normalizedSignatureStatus === '4' || normalizedSignatureStatus === 'completed';
+  const recordedSignedAgreement = envelopeCompleted &&
+    !firstDefined(agreement?.docuSignEnvelopeId, agreement?.DocuSignEnvelopeId) &&
+    Boolean(firstDefined(agreement?.signatureCompletedAt, agreement?.SignatureCompletedAt)) &&
+    Boolean(firstDefined(agreement?.signedDocumentBlobName, agreement?.SignedDocumentBlobName));
   const signerStatuses = firstDefined(signatureStatus?.signerStatuses, signatureStatus?.SignerStatuses);
   const currentTenantEmails = currentTenants.map((tenant) => normalizeEmail(tenantEmail(tenant)));
   const landlordEmail = normalizeEmail(firstDefined(lease?.landlordEmail, lease?.LandlordEmail));
@@ -181,7 +185,7 @@ export function buildLeaseMoveInReadiness({
     signedEnvelopeEmails.size === expectedEnvelopeEmails.length &&
     expectedEnvelopeEmails.every((email) => signedEnvelopeEmails.has(email));
   const savedTenantEvidence = currentTenants.length > 0 && currentTenants.every(isTenantSigned);
-  const allSignaturesComplete = landlordSigned && (exactEnvelopeTenantEvidence || savedTenantEvidence);
+  const allSignaturesComplete = recordedSignedAgreement || (landlordSigned && (exactEnvelopeTenantEvidence || savedTenantEvidence));
   const envelopeNeedsSignerReview = envelopeCompleted && currentTenants.length > 0 && !allSignaturesComplete;
 
   const rentAmount = Number(firstDefined(rentRecord?.rentAmount, rentRecord?.RentAmount, lease?.rentAmount, lease?.RentAmount));
@@ -235,7 +239,7 @@ export function buildLeaseMoveInReadiness({
       label: 'All signatures complete',
       status: allSignaturesComplete ? 'complete' : 'pending',
       detail: allSignaturesComplete
-        ? 'Landlord and every tenant signed'
+        ? recordedSignedAgreement ? 'Signed agreement recorded' : 'Landlord and every tenant signed'
         : envelopeNeedsSignerReview ? 'Completion recorded; verify current tenant signer set'
           : currentTenants.length === 0 ? 'Requires assigned tenants'
             : !landlordSigned && !savedTenantEvidence ? 'Landlord and tenant signatures required'

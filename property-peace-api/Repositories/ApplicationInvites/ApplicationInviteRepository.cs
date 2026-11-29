@@ -95,7 +95,9 @@ namespace brownstone_hub_api.Repositories.ApplicationInvites
                     .Include(ai => ai.Property)
                     .Include(ai => ai.Unit)
                     .Include(ai => ai.Application)
-                    .FirstOrDefaultAsync(ai => ai.ApplicationId == applicationId);
+                    .Where(ai => ai.ApplicationId == applicationId)
+                    .OrderByDescending(ai => ai.Id)
+                    .FirstOrDefaultAsync();
 
                 return invite == null ? null : _mapper.Map<LoadApplicationInviteDto>(invite);
             }

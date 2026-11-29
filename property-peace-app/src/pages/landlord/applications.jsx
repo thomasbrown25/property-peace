@@ -30,7 +30,7 @@ import {
 import AppIcon from 'components/AppIcon';
 import ActionsDrawer from 'components/drawers/shared/ActionsDrawer';
 import ManagementPageHeader from 'components/headers/ManagementPageHeader';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import useAuth from 'hooks/useAuth';
 import { useOrganization } from 'contexts/OrganizationContext';
@@ -57,6 +57,8 @@ import ConversationTimelinePanel from 'components/conversation/ConversationTimel
 import { buildApprovedApplicationLeaseContext, isLeasingPipelineKeyForTenant } from 'utils/leasingPipeline';
 import { createApplicationRequestGuard, getPositiveApplicationId, makeApplicationLoadScope } from 'utils/applicationCollection';
 import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
+import { getManagementGridTableStyles } from 'themes/tableStyles';
+import { renterProfileRoute } from 'utils/renterWorkspace';
 
 // Application Status Options
 const APPLICATION_STATUSES = [
@@ -71,7 +73,10 @@ const APPLICATION_STATUSES = [
   { value: 8, label: 'Pending', color: 'warning' }
 ];
 
-const NAVY = '#061e35';
+const APPLICATION_TABLE_COLUMNS = 'minmax(210px, 1.5fr) minmax(180px, 1.25fr) minmax(120px, .8fr) minmax(125px, .85fr) minmax(125px, .85fr) 44px';
+const linkedLeaseId = (application) => getPositiveApplicationId(application?.convertedToLeaseId ?? application?.ConvertedToLeaseId);
+const signedTenantId = (application) => getPositiveApplicationId(application?.convertedToTenantId ?? application?.ConvertedToTenantId);
+const leaseOwnsApplicationStatus = (application) => Boolean(linkedLeaseId(application)) || normalizeStatus(application?.status) === 7;
 
 const parseApplicationDate = (value) => {
   const date = value ? new Date(value) : null;
@@ -117,122 +122,108 @@ function ApplicationSelectIcon({ className }) {
   return <AppIcon name="chevronDown" size={16} className={className} />;
 }
 
-function ApplicationRow({ application, getStatusChip, onView, onStatus, onResend, onDelete }) {
+function ApplicationRow({ application, getStatusChip, onView, onStatus, onResend, onDelete, rowSx }) {
   const theme = useTheme();
   const name = `${application.firstName || ''} ${application.lastName || ''}`.trim() || 'Unnamed applicant';
   const actions = [
-    { label: 'View details', description: 'Review applicant information and screening progress.', icon: 'document', onSelect: () => onView(application) },
-    { label: 'Update status', description: 'Record the next step or decision for this application.', icon: 'edit', onSelect: () => onStatus(application) }
+    { label: 'View details', description: 'Review applicant information and leasing progress.', icon: 'document', onSelect: () => onView(application) }
   ];
+  if (!leaseOwnsApplicationStatus(application)) {
+    actions.push({ label: 'Update status', description: 'Record the next step or decision for this application.', icon: 'edit', onSelect: () => onStatus(application) });
+  }
   if (normalizeStatus(application.status) === 8) {
     actions.push({
       label: 'Resend invite', description: 'Send the applicant another invitation email.', icon: 'send', onSelect: () => onResend(application)
     });
   }
-  actions.push({
-    label: 'Delete application', description: 'Review and confirm removal of this application.', icon: 'trash', destructive: true,
-    onSelect: () => onDelete(application)
-  });
-  const handleKeyDown = (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      onView(application);
-    }
-  };
-
+  if (!linkedLeaseId(application)) {
+    actions.push({
+      label: 'Delete application', description: 'Review and confirm removal of this application.', icon: 'trash', destructive: true,
+      onSelect: () => onDelete(application)
+    });
+  }
   return (
     <Box
       sx={{
+        ...rowSx,
         position: 'relative',
-        display: { lg: 'grid' },
-        gridTemplateColumns: { lg: 'minmax(0, 1fr) 44px' },
-        gap: { lg: 1.5 },
-        alignItems: 'center',
-        px: { lg: 2 },
-        borderBottom: `1px solid ${alpha(theme.palette.divider, 0.13)}`,
-        transition: 'background-color 140ms ease',
-        '&:hover': { bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.08 : 0.028) }
+        display: { xs: 'block', md: 'grid' },
+        gridTemplateColumns: APPLICATION_TABLE_COLUMNS,
+        gap: 2,
+        alignItems: 'center'
       }}
     >
       <Box
-        role="button"
-        tabIndex={0}
+        component="button"
+        type="button"
         aria-label={`View application details for ${name}`}
         onClick={() => onView(application)}
-        onKeyDown={handleKeyDown}
         sx={{
-          display: { xs: 'block', lg: 'grid' },
-          gridTemplateColumns: {
-            lg: 'minmax(210px, 1.5fr) minmax(180px, 1.25fr) minmax(120px, .8fr) minmax(125px, .85fr) minmax(125px, .85fr)'
-          },
-          gap: { xs: 1.25, lg: 1.5 },
-          alignItems: 'center',
-          px: { xs: 1.5, lg: 0 },
-          py: { xs: 1.5, lg: 1.35 },
-          pr: { xs: 6, lg: 0 },
-          cursor: 'pointer',
+          position: 'absolute', inset: 0, zIndex: 1, p: 0, border: 0, bgcolor: 'transparent', cursor: 'pointer',
           '&:focus-visible': { outline: `2px solid ${alpha(theme.palette.primary.main, 0.45)}`, outlineOffset: -2 }
         }}
-      >
-        <Stack direction="row" spacing={1.2} alignItems="center" minWidth={0}>
-          <Avatar
-            sx={{
-              width: 40,
-              height: 40,
-              bgcolor: alpha(theme.palette.primary.main, 0.1),
-              color: theme.palette.mode === 'dark' ? 'primary.light' : NAVY,
-              fontSize: '0.78rem',
-              fontWeight: 750
-            }}
-          >
-            {name
-              .split(' ')
-              .slice(0, 2)
-              .map((part) => part[0])
-              .join('')
-              .toUpperCase()}
-          </Avatar>
-          <Box minWidth={0}>
-            <Typography fontWeight={700} noWrap>
-              {name}
-            </Typography>
-            <Typography noWrap sx={{ mt: 0.25, fontSize: '0.72rem', color: 'text.secondary' }}>
-              {application.email || 'No email provided'}
-            </Typography>
-          </Box>
-        </Stack>
-        <Box sx={{ mt: { xs: 1.2, lg: 0 }, pl: { xs: 6.5, lg: 0 } }}>
-          <Typography noWrap sx={{ fontSize: '0.8rem', fontWeight: 650 }}>
-            {application.propertyName || 'Property not assigned'}
+      />
+      <Stack direction="row" spacing={1.4} alignItems="center" minWidth={0}>
+        <Avatar
+          aria-hidden="true"
+          sx={{
+            width: 58,
+            height: 58,
+            borderRadius: 1.8,
+            flexShrink: 0,
+            bgcolor: alpha(theme.palette.primary.main, 0.08),
+            color: 'primary.main',
+            fontSize: '0.95rem',
+            fontWeight: 750
+          }}
+        >
+          {name
+            .split(' ')
+            .slice(0, 2)
+            .map((part) => part[0])
+            .join('')
+            .toUpperCase()}
+        </Avatar>
+        <Box minWidth={0}>
+          <Typography fontWeight={700} noWrap>
+            {name}
           </Typography>
-          <Typography noWrap sx={{ mt: 0.25, fontSize: '0.7rem', color: 'text.secondary' }}>
-            {application.unitName || 'No unit'}
+          <Typography noWrap sx={{ mt: 0.3, fontSize: '0.77rem', color: 'text.secondary' }}>
+            {application.email || 'No email provided'}
           </Typography>
         </Box>
-        <Box sx={{ mt: { xs: 1.1, lg: 0 }, pl: { xs: 6.5, lg: 0 } }}>{getStatusChip(application.status)}</Box>
-        <Box sx={{ mt: { xs: 1.1, lg: 0 }, pl: { xs: 6.5, lg: 0 } }}>
-          <Typography sx={{ fontSize: '0.8rem', fontWeight: 650 }}>
-            {application.submittedAt ? formatDate(application.submittedAt) : 'Not submitted'}
-          </Typography>
-          <Typography sx={{ mt: 0.25, fontSize: '0.7rem', color: 'text.secondary' }}>Submitted</Typography>
-        </Box>
-        <Box sx={{ mt: { xs: 1.1, lg: 0 }, pl: { xs: 6.5, lg: 0 } }}>
-          <Typography sx={{ fontSize: '0.8rem', fontWeight: 650 }}>
-            {application.desiredMoveInDate ? formatDate(application.desiredMoveInDate) : 'Not set'}
-          </Typography>
-          <Typography sx={{ mt: 0.25, fontSize: '0.7rem', color: 'text.secondary' }}>Desired move-in</Typography>
-        </Box>
+      </Stack>
+      <Box sx={{ mt: { xs: 1.2, md: 0 } }}>
+        <Typography noWrap sx={{ fontSize: '0.8rem', fontWeight: 650 }}>
+          {application.propertyName || 'Property not assigned'}
+        </Typography>
+        <Typography noWrap sx={{ mt: 0.25, fontSize: '0.7rem', color: 'text.secondary' }}>
+          {application.unitName || 'No unit'}
+        </Typography>
       </Box>
-      <Box
-        sx={{ position: { xs: 'absolute', lg: 'static' }, top: { xs: 12 }, right: { xs: 12 }, display: 'flex', justifyContent: 'center' }}
-      >
-        <ActionsDrawer
-          id={`application-actions-${application.id ?? application.Id}`}
-          title="Application actions"
-          triggerLabel={`Actions for ${name}`}
-          actions={actions}
-          iconOnly
-        />
+      <Box sx={{ mt: { xs: 1.1, md: 0 } }}>{getStatusChip(application.status)}</Box>
+      <Box sx={{ mt: { xs: 1.1, md: 0 } }}>
+        <Typography sx={{ fontSize: '0.8rem', fontWeight: 650 }}>
+          {application.submittedAt ? formatDate(application.submittedAt) : 'Not submitted'}
+        </Typography>
+        <Typography sx={{ mt: 0.25, fontSize: '0.7rem', color: 'text.secondary' }}>Submitted</Typography>
+      </Box>
+      <Box sx={{ mt: { xs: 1.1, md: 0 } }}>
+        <Typography sx={{ fontSize: '0.8rem', fontWeight: 650 }}>
+          {application.desiredMoveInDate ? formatDate(application.desiredMoveInDate) : 'Not set'}
+        </Typography>
+        <Typography sx={{ mt: 0.25, fontSize: '0.7rem', color: 'text.secondary' }}>Desired move-in</Typography>
+      </Box>
+      <Box sx={{ display: 'flex', justifyContent: { xs: 'flex-end', md: 'center' } }}>
+        <Box sx={{ position: 'relative', zIndex: 2 }}>
+          <ActionsDrawer
+            id={`application-actions-${application.id ?? application.Id}`}
+            title="Application actions"
+            triggerLabel={`Actions for ${name}`}
+            actions={actions}
+            iconOnly
+          />
+        </Box>
       </Box>
     </Box>
   );
@@ -252,6 +243,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
   useFetchProperties();
   const drawer = useDrawer();
   const theme = useTheme();
+  const tableStyles = getManagementGridTableStyles(theme);
   const { presentation: screeningReadiness } = useFeatureReadiness(FEATURE_KEYS.tenantScreening);
 
   // Collection view state
@@ -440,6 +432,12 @@ export default function ApplicationsPage({ hideHeader = false }) {
     }
   }, [drawer.isOpenApplicationAdd, user?.id, loadApplications]);
 
+  const hadLeaseDrawerOpen = useRef(false);
+  useEffect(() => {
+    if (!drawer.isOpenLeaseAdd && hadLeaseDrawerOpen.current) loadApplications();
+    hadLeaseDrawerOpen.current = drawer.isOpenLeaseAdd;
+  }, [drawer.isOpenLeaseAdd, loadApplications]);
+
   // Search, unit/status filtering, and sorting are client-side so every control affects the displayed rows.
   const filteredApplications = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -513,7 +511,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
     if (!handoff) {
       openSnackbar({
         open: true,
-        message: 'A lease can only be created from an approved application with a valid property and unit.',
+        message: 'Choose an approved application with a valid property and no linked lease.',
         variant: 'alert',
         alert: { color: 'error' }
       });
@@ -965,35 +963,10 @@ export default function ApplicationsPage({ hideHeader = false }) {
         </Stack>
       </Box>
 
-      <Box
-        data-testid="application-table"
-        aria-busy={loading}
-        sx={{
-          bgcolor: 'background.paper',
-          border: `1px solid ${alpha(theme.palette.divider, 0.16)}`,
-          borderRadius: 3,
-          boxShadow: `0 8px 28px ${alpha(NAVY, 0.055)}`,
-          overflow: 'hidden'
-        }}
-      >
-        <Box
-          sx={{
-            display: { xs: 'none', lg: 'grid' },
-            gridTemplateColumns:
-              'minmax(210px, 1.5fr) minmax(180px, 1.25fr) minmax(120px, .8fr) minmax(125px, .85fr) minmax(125px, .85fr) 44px',
-            gap: 1.5,
-            px: 2,
-            py: 1.15,
-            bgcolor: alpha(theme.palette.primary.main, 0.025)
-          }}
-        >
+      <Box data-testid="application-table" aria-busy={loading} sx={tableStyles.container}>
+        <Box sx={{ ...tableStyles.header, gridTemplateColumns: APPLICATION_TABLE_COLUMNS }}>
           {['Applicant', 'Property / unit', 'Status', 'Submitted', 'Move-in', ''].map((label) => (
-            <Typography
-              key={label || 'actions'}
-              sx={{ fontSize: '0.66rem', fontWeight: 750, letterSpacing: 0.65, textTransform: 'uppercase', color: 'text.secondary' }}
-            >
-              {label}
-            </Typography>
+            <Typography key={label || 'actions'} sx={tableStyles.heading}>{label}</Typography>
           ))}
         </Box>
         {loading && !hasLoaded ? (
@@ -1054,6 +1027,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
               onStatus={handleStatusUpdate}
               onResend={handleResendInvite}
               onDelete={handleDeleteClick}
+              rowSx={tableStyles.row}
             />
           ))
         )}
@@ -1094,7 +1068,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
               <LeasingPipelinePanel
                 resourceType="application"
                 resourceId={selectedApplication?.id ?? selectedApplication?.Id}
-                onCreateLease={handleCreateLease}
+                hideCreateLeaseAction
               />
               <ConversationTimelinePanel contextKind="rentalApplication" contextId={selectedApplication?.id ?? selectedApplication?.Id} />
             </Box>
@@ -1515,6 +1489,15 @@ export default function ApplicationsPage({ hideHeader = false }) {
               sx={{ flexWrap: 'wrap', justifyContent: 'flex-end', width: { xs: '100%', md: 'auto' } }}
             >
               <Button onClick={handleCloseApplicationDialog}>Close</Button>
+              {linkedLeaseId(selectedApplication) && (
+                <Button component={RouterLink} to={`/landlord/leases/${linkedLeaseId(selectedApplication)}`} variant="outlined">View linked lease</Button>
+              )}
+              {selectedApplication && normalizeStatus(selectedApplication.status) === 3 && !linkedLeaseId(selectedApplication) && (
+                <Button onClick={handleCreateLease} variant="contained">Create lease</Button>
+              )}
+              {signedTenantId(selectedApplication) && (
+                <Button component={RouterLink} to={renterProfileRoute(signedTenantId(selectedApplication))} variant="contained">View tenant</Button>
+              )}
               {/* Show resend button for pending applications */}
               {selectedApplication && normalizeStatus(selectedApplication.status) === 8 && (
                 <Button
@@ -1538,7 +1521,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
                   Approve
                 </Button>
               )}
-              <Button
+              {selectedApplication && !leaseOwnsApplicationStatus(selectedApplication) && <Button
                 variant="contained"
                 onClick={() => {
                   const application = selectedApplication;
@@ -1547,7 +1530,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
                 }}
               >
                 Update Status
-              </Button>
+              </Button>}
             </Stack>
           </Stack>
         </DialogActions>
@@ -1567,7 +1550,7 @@ export default function ApplicationsPage({ hideHeader = false }) {
                 onChange={(e) => setStatusUpdate({ ...statusUpdate, status: e.target.value })}
                 label="Status"
               >
-                {APPLICATION_STATUSES.map((status) => (
+                {APPLICATION_STATUSES.filter((status) => status.value !== 7).map((status) => (
                   <MenuItem key={status.value} value={status.value}>
                     {status.label}
                   </MenuItem>

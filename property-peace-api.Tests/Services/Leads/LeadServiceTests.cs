@@ -1,10 +1,28 @@
+using Azure.Storage.Blobs;
 using brownstone_hub_api.Data;
+using brownstone_hub_api.Dtos.Application;
 using brownstone_hub_api.Dtos.Leads;
+using brownstone_hub_api.Dtos.Property;
 using brownstone_hub_api.Enums;
 using brownstone_hub_api.Models;
+using brownstone_hub_api.Repositories.ApplicationInvites;
+using brownstone_hub_api.Repositories.Applications;
+using brownstone_hub_api.Repositories.Properties;
+using brownstone_hub_api.Repositories.Users;
+using brownstone_hub_api.Services.ApplicationInviteService;
+using brownstone_hub_api.Services.ApplicationPdfService;
+using brownstone_hub_api.Services.AzureBlobService;
+using brownstone_hub_api.Services.EmailService;
 using brownstone_hub_api.Services.Leads;
+using brownstone_hub_api.Services.NotificationService;
+using brownstone_hub_api.Tests.Helpers;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace brownstone_hub_api.Tests.Services.Leads;
@@ -109,18 +127,34 @@ public sealed class LeadServiceTests
 
     }
 
-    [Fact]
-    public async Task Crm_is_organization_scoped_validates_enums_and_bounds_and_converts_known_data_once()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Crm_is_organization_scoped_and_invites_to_the_same_application_once(bool existingDraft)
     {
-        await using var db = Db(nameof(Crm_is_organization_scoped_validates_enums_and_bounds_and_converts_known_data_once)); Seed(db); await db.SaveChangesAsync();
+        await using var db = Db($"{nameof(Crm_is_organization_scoped_and_invites_to_the_same_application_once)}:{existingDraft}");
+        Seed(db); await db.SaveChangesAsync();
         var delivery = new FakeLeadTokenDelivery();
-        var service = Service(db, delivery);
+        var mapper = MapperFactory.Create();
+        var applications = new ApplicationRepository(db, mapper, NullLogger<ApplicationRepository>.Instance);
+        var inviteRepository = new ApplicationInviteRepository(db, mapper, NullLogger<ApplicationInviteRepository>.Instance);
+        var properties = new Mock<IPropertyRepository>();
+        properties.Setup(x => x.GetPropertyById(20)).ReturnsAsync(new LoadPropertyDto { Id = 20, OrganizationId = 1 });
+        var email = new Mock<IEmailService>();
+        email.Setup(x => x.SendEmailAsync("ada@example.com", It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var invites = new ApplicationInviteService(inviteRepository, properties.Object, Mock.Of<IUserRepository>(),
+            applications, Mock.Of<IApplicationPdfService>(), new BlobServiceClient(new Uri("https://example.invalid")),
+            Mock.Of<IAzureBlobService>(), new ConfigurationBuilder().Build(), email.Object, Mock.Of<INotificationService>(),
+            new HttpContextAccessor(), Mock.Of<IWebHostEnvironment>(), NullLogger<ApplicationInviteService>.Instance, db);
+        var service = new LeadService(db, new PermitAllLeadAbuseGuard(), TimeProvider.System, delivery, applicationInvites: invites);
         await service.SubmitInquiryAsync(10, new("Ada Lovelace","ada@example.com","5551234567",LeadSourceKind.Referral,"i",new(DateOnly.Parse("2030-02-01"),3,true,false,"7500+",null)),"ip",default);
         var lead = db.Leads.Single();
 
         await service.Invoking(x => x.UpdateLeadAsync(2, 99, lead.Id, new((LeadStatus)999,null,null,null,null),default)).Should().ThrowAsync<LeadForbiddenException>();
         await service.Invoking(x => x.UpdateLeadAsync(1, 99, lead.Id, new((LeadStatus)999,null,null,null,null),default)).Should().ThrowAsync<LeadValidationException>();
         await service.Invoking(x => x.AddNoteAsync(1,99,lead.Id,new string('x',2001),default)).Should().ThrowAsync<LeadValidationException>();
+        await service.Invoking(x => x.InviteToApplyAsync(1, 99, lead.Id, default)).Should().ThrowAsync<LeadConflictException>();
 
         await service.VerifyContactAsync(delivery.TokenFor(lead.Id, LeadTokenPurpose.ContactVerification), "ip", default, 10);
         lead.RowVersion = [1];
@@ -130,11 +164,57 @@ public sealed class LeadServiceTests
         detail.PreScreenResponse!.Occupants.Should().Be(3);
         detail.PreScreenResponse.HasPets.Should().BeTrue();
         detail.PreScreenResponse.IncomeRange.Should().Be("7500+");
+        detail.CanInviteToApply.Should().BeTrue();
         await service.UpdateLeadAsync(1, 99, lead.Id, new(LeadStatus.Qualified,null,null,detail.ConcurrencyToken,null),default);
-        var link = await service.ConvertToApplicationAsync(1, 99, lead.Id, default);
+        await service.Invoking(x => x.UpdateLeadAsync(1, 99, lead.Id,
+            new(LeadStatus.Applied, null, null, detail.ConcurrencyToken, null), default)).Should().ThrowAsync<LeadConflictException>();
+
+        if (existingDraft)
+        {
+            var legacyDraft = await applications.AddApplication(new AddRentalApplicationDto
+            {
+                PropertyId = 20, UnitId = 30, Email = "ada@example.com", FirstName = "Ada", LastName = "Lovelace",
+                NumberOfOccupants = 3, HasPets = true
+            }, landlordId: 99, organizationId: 1);
+            lead.RentalApplicationId = legacyDraft.Id;
+            lead.Status = LeadStatus.Applied;
+            lead.AppliedAtUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+
+            var legacyDetail = await service.GetLeadAsync(1, 99, lead.Id, default);
+            legacyDetail.Status.Should().Be(LeadStatus.Qualified);
+            legacyDetail.CanInviteToApply.Should().BeTrue();
+        }
+
+        var link = await service.InviteToApplyAsync(1, 99, lead.Id, default);
         var app = db.RentalApplications.Single(x => x.Id == link.ApplicationId);
+        link.Status.Should().Be("pending");
+        link.InvitationDelivered.Should().BeTrue();
         app.Email.Should().Be("ada@example.com"); app.NumberOfOccupants.Should().Be(3); app.HasPets.Should().BeTrue();
-        (await service.ConvertToApplicationAsync(1,99,lead.Id,default)).ApplicationId.Should().Be(link.ApplicationId);
+        app.Status.Should().Be(EApplicationStatus.Pending);
+        lead.Status.Should().Be(LeadStatus.InvitedToApply);
+        (await service.GetLeadAsync(1, 99, lead.Id, default)).CanInviteToApply.Should().BeFalse();
+        (await service.GetPipelineAsync(1, 99, new(null, null, null, null, null), default)).Metrics.Applications.Should().Be(0);
+
+        var replay = await service.InviteToApplyAsync(1, 99, lead.Id, default);
+        replay.ApplicationId.Should().Be(link.ApplicationId);
+        replay.InvitationDelivered.Should().BeNull();
+        email.Verify(x => x.SendEmailAsync("ada@example.com", It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+
+        var invite = db.ApplicationInvites.Single();
+        invite.ApplicationId.Should().Be(app.Id);
+        var submission = await invites.SubmitApplicationWithToken(invite.InviteToken,
+            new AddRentalApplicationDto { Email = "ada@example.com", FirstName = "Ada", LastName = "Lovelace" });
+        submission.Success.Should().BeTrue(submission.Message);
+        submission.Data!.Id.Should().Be(app.Id);
+        db.RentalApplications.Should().ContainSingle();
+        invite.IsUsed.Should().BeTrue();
+        lead.Status.Should().Be(LeadStatus.Applied);
+        lead.AppliedAtUtc.Should().Be(app.SubmittedAt);
+        (await service.GetPipelineAsync(1, 99, new(LeadStatus.Applied, null, null, null, null), default))
+            .Metrics.Applications.Should().Be(1);
+        await applications.Invoking(x => x.DeleteApplication(app.Id)).Should().ThrowAsync<ApplicationLeaseStatusException>();
     }
 
     [Fact]

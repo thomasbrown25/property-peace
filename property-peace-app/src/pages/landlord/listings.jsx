@@ -32,6 +32,7 @@ import ManagementPageHeader from 'components/headers/ManagementPageHeader';
 import { creationActionSx } from 'components/headers/managementPageHeaderStyles';
 import ListingAddWorkflowDrawer from 'components/drawers/ListingAddWorkflowDrawer';
 import ApplicationsPage from 'pages/landlord/applications';
+import Leads from 'pages/landlord/leads';
 import { useDrawer } from 'contexts/DrawerContext';
 import { deleteListing, getListings } from 'store/listing/listing.action';
 import { openSnackbar } from 'api/snackbar';
@@ -41,10 +42,13 @@ import { getRentEstimate } from 'api/rentEstimate';
 import useEntitlement from 'hooks/useEntitlement';
 import { RENT_ESTIMATE_FEATURE } from 'utils/entitlements';
 import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
+import { getManagementGridTableStyles } from 'themes/tableStyles';
+import { recordTabsSx } from 'sections/landlord/property/recordTabsStyle';
 import placeholderImage from 'assets/images/placeholder-house.png';
 import { getImages, getReadinessIssues, getReadinessScore, isActiveListing } from './listing-readiness.mjs';
 
 const PAGE_SIZE = 10;
+const LISTING_TABLE_COLUMNS = 'minmax(245px, 1.8fr) minmax(105px, .7fr) minmax(90px, .65fr) minmax(125px, .85fr) minmax(160px, 1fr) 44px';
 
 const read = (object, camel, pascal) => object?.[camel] ?? object?.[pascal];
 const getId = (listing) => read(listing, 'id', 'Id');
@@ -140,7 +144,7 @@ function ListingSelectIcon({ className }) {
   return <AppIcon name="chevronDown" size={16} className={className} />;
 }
 
-function ListingRow({ listing, onOpen, onDelete }) {
+function ListingRow({ listing, onOpen, onDelete, rowSx }) {
   const theme = useTheme();
   const title = getTitle(listing);
   const rent = getRent(listing);
@@ -155,16 +159,12 @@ function ListingRow({ listing, onOpen, onDelete }) {
   return (
     <Box
       sx={{
+        ...rowSx,
         position: 'relative',
-        px: { xs: 1.5, md: 2 },
-        py: { xs: 1.5, md: 1.35 },
         display: { xs: 'block', md: 'grid' },
-        gridTemplateColumns: 'minmax(245px, 1.8fr) minmax(105px, .7fr) minmax(90px, .65fr) minmax(125px, .85fr) minmax(160px, 1fr) 44px',
-        gap: { xs: 1.5, md: 2 },
-        alignItems: 'center',
-        borderBottom: `1px solid ${alpha(theme.palette.divider, 0.13)}`,
-        transition: 'background-color 140ms ease',
-        '&:hover': { bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.08 : 0.028) }
+        gridTemplateColumns: LISTING_TABLE_COLUMNS,
+        gap: 2,
+        alignItems: 'center'
       }}
     >
       <Box
@@ -180,7 +180,7 @@ function ListingRow({ listing, onOpen, onDelete }) {
           src={getImageUrl(listing)}
           alt=""
           sx={{
-            width: 62,
+            width: 58,
             height: 58,
             borderRadius: 1.8,
             objectFit: 'cover',
@@ -255,6 +255,7 @@ function ListingRow({ listing, onOpen, onDelete }) {
 
 function ListingsTab() {
   const theme = useTheme();
+  const tableStyles = getManagementGridTableStyles(theme);
   const dispatch = useDispatch();
   const drawer = useDrawer();
   const navigate = useNavigate();
@@ -415,34 +416,10 @@ function ListingsTab() {
         </Stack>
       </Box>
 
-      <Box
-        data-testid="listing-table"
-        sx={{
-          bgcolor: 'background.paper',
-          border: `1px solid ${alpha(theme.palette.divider, 0.16)}`,
-          borderRadius: 3,
-          boxShadow: `0 8px 28px ${alpha('#061e35', 0.055)}`,
-          overflow: 'hidden'
-        }}
-      >
-        <Box
-          sx={{
-            display: { xs: 'none', md: 'grid' },
-            gridTemplateColumns:
-              'minmax(245px, 1.8fr) minmax(105px, .7fr) minmax(90px, .65fr) minmax(125px, .85fr) minmax(160px, 1fr) 44px',
-            gap: 2,
-            px: 2,
-            py: 1.15,
-            bgcolor: alpha(theme.palette.primary.main, 0.025)
-          }}
-        >
+      <Box data-testid="listing-table" sx={tableStyles.container}>
+        <Box sx={{ ...tableStyles.header, gridTemplateColumns: LISTING_TABLE_COLUMNS }}>
           {['Listing', 'Rent', 'Status', 'Available', 'Marketing readiness', ''].map((label) => (
-            <Typography
-              key={label || 'actions'}
-              sx={{ fontSize: '0.66rem', fontWeight: 750, letterSpacing: 0.65, textTransform: 'uppercase', color: 'text.secondary' }}
-            >
-              {label}
-            </Typography>
+            <Typography key={label || 'actions'} sx={tableStyles.heading}>{label}</Typography>
           ))}
         </Box>
 
@@ -484,7 +461,9 @@ function ListingsTab() {
             </Button>
           </Stack>
         ) : (
-          paginatedListings.map((listing) => <ListingRow key={getId(listing)} listing={listing} onOpen={openListing} onDelete={setListingToDelete} />)
+          paginatedListings.map((listing) => (
+            <ListingRow key={getId(listing)} listing={listing} onOpen={openListing} onDelete={setListingToDelete} rowSx={tableStyles.row} />
+          ))
         )}
 
         {pageCount > 1 && (
@@ -518,11 +497,11 @@ function ListingsTab() {
 }
 
 export default function ListingsPage() {
-  const theme = useTheme();
   const drawer = useDrawer();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('tab') === 'applications' ? 'applications' : 'listings';
+  const requestedTab = searchParams.get('tab');
+  const activeTab = ['leads', 'applications'].includes(requestedTab) ? requestedTab : 'listings';
   const createAction = activeTab === 'applications'
     ? {
         label: 'New application', description: 'Start a rental application or invite an applicant.',
@@ -535,8 +514,8 @@ export default function ListingsPage() {
 
   const handleTabChange = (_, nextTab) => {
     const next = new URLSearchParams(searchParams);
-    if (nextTab === 'applications') next.set('tab', 'applications');
-    else next.delete('tab');
+    if (nextTab === 'listings') next.delete('tab');
+    else next.set('tab', nextTab);
     if (nextTab !== 'applications') {
       next.delete('applicationId');
       next.delete('propertyId');
@@ -549,79 +528,34 @@ export default function ListingsPage() {
       <ManagementPageHeader
         title="Listings & Applications"
         showBreadcrumbs={false}
-        actions={
+        actions={activeTab !== 'leads' && (
           <ActionsDrawer
             key={activeTab}
             id="listings-applications-actions"
             title={activeTab === 'applications' ? 'Applications actions' : 'Listings actions'}
             actions={[createAction]}
           />
-        }
+        )}
       />
 
-      <Box
-        sx={{
-          mt: 0.5,
-          mb: 2.5,
-          position: 'relative',
-          isolation: 'isolate',
-          width: '100%',
-          '&::after': {
-            content: '""',
-            position: 'absolute',
-            right: 0,
-            bottom: 0,
-            left: 0,
-            height: '1px',
-            bgcolor: alpha(theme.palette.text.primary, theme.palette.mode === 'dark' ? 0.22 : 0.12),
-            pointerEvents: 'none',
-            zIndex: 0
-          },
-          '& .MuiTabs-root': { minHeight: 42 },
-          '& .MuiTab-root': {
-            minHeight: 42,
-            px: 1.25,
-            mr: 1.5,
-            borderRadius: 1.5,
-            textTransform: 'none',
-            fontSize: '0.875rem',
-            fontWeight: 700,
-            color: 'text.secondary',
-            transition: theme.transitions.create(['background-color', 'box-shadow', 'color'], {
-              duration: theme.transitions.duration.shorter
-            }),
-            '&:hover': {
-              color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-              backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.16 : 0.08),
-              boxShadow: theme.palette.mode === 'dark' ? `inset 0 0 0 1px ${alpha(theme.palette.primary.main, 0.24)}` : 'none'
-            },
-            '&.Mui-selected': {
-              color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-              backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.12 : 0.04)
-            }
-          },
-          '& .MuiTabs-indicator': {
-            zIndex: 1,
-            height: 2,
-            borderRadius: 2,
-            backgroundColor: 'primary.main'
-          }
-        }}
-      >
+      <Box sx={recordTabsSx}>
         <Tabs
           value={activeTab}
           onChange={handleTabChange}
           variant="scrollable"
           scrollButtons="auto"
-          aria-label="Listings and applications views"
+          aria-label="Listings, leads, and applications views"
         >
           <Tab value="listings" label="Listings" id="listings-tab" aria-controls="listings-panel" />
+          <Tab value="leads" label="Leads" id="leads-tab" aria-controls="leads-panel" />
           <Tab value="applications" label="Applications" id="applications-tab" aria-controls="applications-panel" />
         </Tabs>
       </Box>
 
       <Box id={`${activeTab}-panel`} role="tabpanel" aria-labelledby={`${activeTab}-tab`}>
-        {activeTab === 'applications' ? <ApplicationsPage hideHeader /> : <ListingsTab />}
+        {activeTab === 'listings' && <ListingsTab />}
+        {activeTab === 'leads' && <Leads />}
+        {activeTab === 'applications' && <ApplicationsPage hideHeader />}
       </Box>
     </Box>
   );

@@ -197,13 +197,12 @@ public sealed class MilestoneOneBlockerRegressionTests
     [InlineData(LeasingLifecycleStage.Lead)]
     [InlineData(LeasingLifecycleStage.ShowingScheduled)]
     [InlineData(LeasingLifecycleStage.Applied)]
-    [InlineData(LeasingLifecycleStage.Screening)]
     [InlineData(LeasingLifecycleStage.Approved)]
     [InlineData(LeasingLifecycleStage.LeaseDraft)]
     [InlineData(LeasingLifecycleStage.SignaturePending)]
     [InlineData(LeasingLifecycleStage.MoveInReady)]
     [InlineData(LeasingLifecycleStage.Occupied)]
-    public async Task Actual_domain_records_derive_all_eleven_canonical_states(LeasingLifecycleStage expected)
+    public async Task Actual_domain_records_derive_leasing_states(LeasingLifecycleStage expected)
     {
         var (db, sut) = Create();
         await SeedScope(db);
@@ -220,11 +219,9 @@ public sealed class MilestoneOneBlockerRegressionTests
                 db.UnitLifecycleEvents.Add(Event(52, UnitLifecycleEventType.ShowingScheduled, now, now.AddDays(1)));
                 break;
             case LeasingLifecycleStage.Applied:
-            case LeasingLifecycleStage.Screening:
             case LeasingLifecycleStage.Approved:
                 db.RentalApplications.Add(new RentalApplication { Id = 53, PropertyId = 30, UnitId = 40, OrganizationId = 10, LandlordId = 20,
-                    Status = expected == LeasingLifecycleStage.Applied ? EApplicationStatus.Submitted :
-                        expected == LeasingLifecycleStage.Screening ? EApplicationStatus.UnderReview : EApplicationStatus.Approved,
+                    Status = expected == LeasingLifecycleStage.Applied ? EApplicationStatus.UnderReview : EApplicationStatus.Approved,
                     SubmittedAt = now, UpdatedAt = now });
                 break;
             case LeasingLifecycleStage.LeaseDraft:

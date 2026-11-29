@@ -10,6 +10,7 @@ namespace brownstone_hub_api.Dtos.Lease
         public long Id { get; set; }
         public string? Name { get; set; } // Lease name/nickname
         public ICollection<LoadTenantDto> Tenants { get; set; } = [];
+        public ApplicationLeaseSignerDto? ApplicationSigner { get; set; }
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }
         public decimal? RentAmount { get; set; }
@@ -126,3 +127,7 @@ namespace brownstone_hub_api.Dtos.Lease
         public DateTime? MoveInReportTemplateCompletedAt { get; set; }
     }
 }
+
+public sealed record ApplicationLeaseSignerDto(long ApplicationId, string Name, string Email);
+
+public sealed record RecordSignedAgreementDto(long DocumentId);

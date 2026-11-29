@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { DownOutlined, SearchOutlined } from '@ant-design/icons';
 import {
   Box,
   Typography,
@@ -10,11 +11,10 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Paper,
+  TableSortLabel,
   IconButton,
   TextField,
   CircularProgress,
-  alpha,
   useTheme,
   Dialog,
   DialogTitle,
@@ -25,14 +25,10 @@ import {
   InputLabel,
   Select,
   MenuItem,
-  Menu,
   Checkbox,
   Chip,
-  MenuList,
-  ListItemText
+  InputAdornment
 } from '@mui/material';
-import MainCard from 'components/MainCard';
-import FilterDeleteIcon from 'components/FilterDeleteIcon';
 import AppIcon from 'components/AppIcon';
 import ActionsDrawer from 'components/drawers/shared/ActionsDrawer';
 import ManagementPageHeader from 'components/headers/ManagementPageHeader';
@@ -40,9 +36,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import { openSnackbar } from 'api/snackbar';
 import { selectProperty } from 'store/property/property.selector';
 import { setProperty } from 'store/property/property.action';
+import { setLease } from 'store/lease/lease.action';
 import { selectUnit } from 'store/unit/unit.selector';
 import { setUnit } from 'store/unit/unit.action';
-import useFetchProperties from 'hooks/useFetchProperties';
 import PropertySelect from 'components/PropertySelect';
 import UnitSelect from 'components/UnitSelect';
 import { formatDate } from 'utils/formatters';
@@ -50,6 +46,15 @@ import { fileAPI, fileCategoryAPI } from 'api';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
+import { getManagementGridTableStyles } from 'themes/tableStyles';
+
+function getDefaultTimespan() {
+  const dateTo = new Date();
+  const dateFrom = new Date(dateTo);
+  dateFrom.setDate(dateFrom.getDate() - 60);
+  return { timespan: '60days', dateFrom, dateTo };
+}
 
 function CalendarIcon({ className }) {
   return <AppIcon name="calendar" className={className} />;
@@ -60,7 +65,6 @@ export default function Documents() {
   const dispatch = useDispatch();
   const selectedProperty = useSelector(selectProperty);
   const selectedUnit = useSelector(selectUnit);
-  const { properties } = useFetchProperties();
 
   const [files, setFiles] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -71,29 +75,14 @@ export default function Documents() {
   const [sortField, setSortField] = useState('lastModified');
   const [sortOrder, setSortOrder] = useState('desc');
 
-  // Filters
+  const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [startDate, setStartDate] = useState(null);
-  const [endDate, setEndDate] = useState(null);
-  
-  // Timespan filter - default to Last 60 days
-  const getDefaultTimespan = () => {
-    const now = new Date();
-    const last60Days = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
-    return {
-      timespan: '60days',
-      dateFrom: last60Days,
-      dateTo: now
-    };
-  };
-  const [timespanFilter, setTimespanFilter] = useState(getDefaultTimespan());
-  const timespanChipRef = useRef(null);
-  
-  // Filter menu states
-  const [filterAnchorEl, setFilterAnchorEl] = useState(null);
-  const [subMenuAnchorEl, setSubMenuAnchorEl] = useState(null);
-  const [activeSubMenu, setActiveSubMenu] = useState(null);
-  const [clickedChipFilter, setClickedChipFilter] = useState(null); // Track which chip filter was clicked
+  const [timespanFilter, setTimespanFilter] = useState(getDefaultTimespan);
+  const invalidDates = timespanFilter?.timespan === 'custom' && (
+    !timespanFilter.dateFrom || !timespanFilter.dateTo ||
+    !Number.isFinite(timespanFilter.dateFrom.getTime()) || !Number.isFinite(timespanFilter.dateTo.getTime()) ||
+    timespanFilter.dateFrom > timespanFilter.dateTo
+  );
 
   // Modals
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
@@ -123,6 +112,7 @@ export default function Documents() {
   }, [selectedProperty, dispatch]); // selectedUnit intentionally omitted to prevent infinite loops
 
   const fetchFiles = async () => {
+    if (invalidDates) return;
     try {
       setLoading(true);
       const filters = {
@@ -187,6 +177,10 @@ export default function Documents() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categoryFilter, timespanFilter, selectedProperty, selectedUnit]);
+
+  useEffect(() => {
+    setSelectedFiles([]);
+  }, [search, categoryFilter, timespanFilter, selectedProperty, selectedUnit]);
 
   const handleUpload = async (fileList) => {
     if (!selectedCategoryForUpload || selectedCategoryForUpload === '') {
@@ -410,9 +404,29 @@ export default function Documents() {
   }, [files, sortField, sortOrder]);
 
   const filteredFiles = useMemo(() => {
-    return sortedFiles;
-  }, [sortedFiles]);
+    if (invalidDates) return [];
+    const query = search.trim().toLowerCase();
+    if (!query) return sortedFiles;
+    return sortedFiles.filter((file) => [file.title, file.fileName, file.categoryName, file.propertyName, file.unitName]
+      .some((value) => value?.toLowerCase().includes(query)));
+  }, [invalidDates, search, sortedFiles]);
 
+  const tableStyles = getManagementGridTableStyles(theme);
+  const hasFilters = Boolean(search || selectedProperty || selectedUnit || categoryFilter !== 'all' || timespanFilter?.timespan !== '60days');
+  const resetView = () => {
+    setSearch('');
+    setCategoryFilter('all');
+    setTimespanFilter(getDefaultTimespan());
+    dispatch(setProperty(null));
+    dispatch(setUnit(null));
+    dispatch(setLease({}));
+  };
+  const changeTimespan = (event) => {
+    const value = event.target.value;
+    if (value === 'all') setTimespanFilter(null);
+    else if (value === 'custom') setTimespanFilter({ ...(timespanFilter ?? getDefaultTimespan()), timespan: 'custom' });
+    else setTimespanFilter(getDefaultTimespan());
+  };
   const matchCount = filteredFiles.length;
   const documentActions = [
     {
@@ -445,273 +459,80 @@ export default function Documents() {
           </Box>
         ) : (
           <>
-        {/* Filters */}
-        <MainCard
-          sx={{
-            mb: 3,
-            bgcolor: (t) => alpha(t.palette.background.paper, 0.8),
-            boxShadow: (t) => `0 4px 20px ${alpha(t.palette.primary.main, 0.15)}`,
-            border: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
-            borderRadius: 2,
-            overflow: 'hidden'
-          }}
-        >
-          <Box
-            sx={{
-              display: 'flex',
-              flexDirection: { xs: 'column', sm: 'row' },
-              gap: 2,
-              alignItems: { xs: 'stretch', sm: 'center' },
-              justifyContent: 'space-between'
-            }}
-          >
-            <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', flex: 1 }}>
-              <PropertySelect width={250} />
-              <UnitSelect width={250} />
-
-              <FormControl size="small" sx={{ minWidth: 200 }}>
-                <InputLabel>CATEGORY</InputLabel>
-                <Select
-                  value={categoryFilter}
-                  label="CATEGORY"
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                >
-                  <MenuItem value="all">All Categories</MenuItem>
-                  {categories.map((cat) => (
-                    <MenuItem key={cat.id} value={cat.id.toString()}>
-                      {cat.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              {/* Timespan Filter Chip */}
-              {timespanFilter && (
-                <Box ref={timespanChipRef}>
-                  <Chip
-                    label={`Timespan: ${timespanFilter?.timespan === '60days' ? 'Last 60 days' : 'Custom'}`}
-                    onClick={(e) => {
-                      setClickedChipFilter('timespan');
-                      setActiveSubMenu('timespan');
-                      setFilterAnchorEl(e.currentTarget);
-                      setSubMenuAnchorEl(e.currentTarget);
-                    }}
-                    onDelete={(e) => {
-                      e.stopPropagation();
-                      setTimespanFilter(null);
-                      setStartDate(null);
-                      setEndDate(null);
-                    }}
-                    deleteIcon={<FilterDeleteIcon fontSize={10} />}
-                    size="small"
-                    variant="outlined"
-                    sx={{
-                      flexShrink: 0,
-                      cursor: 'pointer',
-                      bgcolor: 'background.paper',
-                      borderColor: 'primary.main',
-                      color: 'primary.main',
-                      px: 0.75,
-                      '& .MuiChip-label': {
-                        color: 'primary.main',
-                        px: 0.5
-                      },
-                      '& .MuiChip-deleteIcon': {
-                        marginLeft: 0.5,
-                        marginRight: -0.5
-                      }
-                    }}
-                  />
-                </Box>
-              )}
-            </Box>
-            {/* Add Filters Button Box */}
-            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexShrink: 0 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<AppIcon name="filter" size={16} />}
-                onClick={(e) => setFilterAnchorEl(e.currentTarget)}
-                sx={{
-                  color: 'primary.main',
-                  borderColor: 'primary.main',
-                  textTransform: 'none',
-                  flexShrink: 0,
-                  '&:hover': {
-                    bgcolor: alpha(theme.palette.primary.main, 0.08),
-                    borderColor: 'primary.main'
-                  }
-                }}
-              >
-                Add filters
-              </Button>
-            </Box>
-          </Box>
-        </MainCard>
-
-        {/* Filter Menu */}
-        <Menu
-          anchorEl={filterAnchorEl}
-          open={Boolean(filterAnchorEl) && !clickedChipFilter}
-          onClose={() => {
-            setFilterAnchorEl(null);
-            setSubMenuAnchorEl(null);
-            setActiveSubMenu(null);
-            setClickedChipFilter(null);
-          }}
-          anchorOrigin={{
-            vertical: 'bottom',
-            horizontal: 'left'
-          }}
-          transformOrigin={{
-            vertical: 'top',
-            horizontal: 'left'
-          }}
-        >
-          <MenuList>
-            {/* Timespan Filter */}
-            <MenuItem
-              onClick={(e) => {
-                setActiveSubMenu('timespan');
-                setSubMenuAnchorEl(e.currentTarget);
+        <Box data-testid="documents-filters" sx={{
+          mb: 2,
+          '& .MuiOutlinedInput-root': filterControlSx,
+          '& .MuiAutocomplete-root .MuiOutlinedInput-root': { height: 32, py: 0 }
+        }}>
+          <Box sx={getFilterToolbarGridSx([150, 130, 145, 150])}>
+            <TextField
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search documents"
+              type="search"
+              size="small"
+              slotProps={{
+                htmlInput: { 'aria-label': 'Search documents by title, filename, category, property, or unit' },
+                input: { startAdornment: <InputAdornment position="start"><SearchOutlined /></InputAdornment> }
               }}
+              sx={filterToolbarSearchSx}
+            />
+            <PropertySelect label="Property" />
+            <UnitSelect label="Unit" placeholder="All units" />
+            <Select
+              size="small"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              inputProps={{ 'aria-label': 'Document category' }}
+              IconComponent={DownOutlined}
+              sx={filterControlSx}
             >
-              <ListItemText primary="Timespan" />
-              {timespanFilter && (
-                <Typography variant="caption" color="primary" sx={{ ml: 1 }}>
-                  {timespanFilter?.timespan === '60days' ? 'Last 60 days' : 'Custom'}
-                </Typography>
-              )}
-            </MenuItem>
-          </MenuList>
-        </Menu>
+              <MenuItem value="all">All categories</MenuItem>
+              {categories.map((category) => (
+                <MenuItem key={category.id} value={String(category.id)}>{category.name}</MenuItem>
+              ))}
+            </Select>
+            <Select
+              size="small"
+              value={timespanFilter?.timespan ?? 'all'}
+              onChange={changeTimespan}
+              inputProps={{ 'aria-label': 'Document timespan' }}
+              IconComponent={DownOutlined}
+              sx={filterControlSx}
+            >
+              <MenuItem value="60days">Last 60 days</MenuItem>
+              <MenuItem value="all">All dates</MenuItem>
+              <MenuItem value="custom">Custom dates</MenuItem>
+            </Select>
+          </Box>
+          {timespanFilter?.timespan === 'custom' && (
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.1} sx={{ mt: 1.1 }}>
+              <DatePicker
+                label="From date"
+                slots={{ openPickerIcon: CalendarIcon }}
+                value={timespanFilter.dateFrom}
+                onChange={(dateFrom) => setTimespanFilter((previous) => ({ ...previous, dateFrom }))}
+                slotProps={{ textField: { size: 'small', error: invalidDates } }}
+              />
+              <DatePicker
+                label="To date"
+                slots={{ openPickerIcon: CalendarIcon }}
+                value={timespanFilter.dateTo}
+                onChange={(dateTo) => setTimespanFilter((previous) => ({ ...previous, dateTo }))}
+                slotProps={{ textField: { size: 'small', error: invalidDates } }}
+              />
+            </Stack>
+          )}
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.25 }}>
+            <Typography variant="body2" color="text.secondary" aria-live="polite">
+              {matchCount} of {files.length} documents
+            </Typography>
+            {hasFilters && <Button size="small" onClick={resetView} sx={{ textTransform: 'none' }}>Reset view</Button>}
+          </Stack>
+        </Box>
 
-        {/* Submenu for Filter Options */}
-        <Menu
-          anchorEl={subMenuAnchorEl}
-          open={Boolean(subMenuAnchorEl) && activeSubMenu === 'timespan'}
-          onClose={() => {
-            setSubMenuAnchorEl(null);
-            setActiveSubMenu(null);
-            setFilterAnchorEl(null);
-            setClickedChipFilter(null);
-          }}
-          anchorOrigin={{
-            vertical: 'top',
-            horizontal: 'right'
-          }}
-          transformOrigin={{
-            vertical: 'top',
-            horizontal: 'left'
-          }}
-        >
-          <MenuList>
-            {activeSubMenu === 'timespan' && (
-              <>
-                <MenuItem
-                  onClick={() => {
-                    const now = new Date();
-                    const last60Days = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
-                    setTimespanFilter({
-                      timespan: '60days',
-                      dateFrom: last60Days,
-                      dateTo: now
-                    });
-                    setSubMenuAnchorEl(null);
-                    setActiveSubMenu(null);
-                    setFilterAnchorEl(null);
-                    setClickedChipFilter(null);
-                  }}
-                  selected={timespanFilter?.timespan === '60days'}
-              >
-                <ListItemText primary="Last 60 days" />
-              </MenuItem>
-                <MenuItem
-                  onClick={() => {
-                    const now = new Date();
-                    const last60Days = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
-                    setTimespanFilter({
-                      timespan: 'custom',
-                      dateFrom: last60Days,
-                      dateTo: now,
-                      customStartDate: last60Days,
-                      customEndDate: now
-                    });
-                    setStartDate(last60Days);
-                    setEndDate(now);
-                    // Keep submenu open for custom date pickers
-                  }}
-                  selected={timespanFilter?.timespan === 'custom'}
-                >
-                  <ListItemText primary="Custom" />
-                </MenuItem>
-              </>
-            )}
-          </MenuList>
-        </Menu>
-
-        {/* Custom date pickers submenu for timespan */}
-        {timespanFilter?.timespan === 'custom' && activeSubMenu === 'timespan' && (
-          <Menu
-            anchorEl={subMenuAnchorEl}
-            open={Boolean(subMenuAnchorEl) && activeSubMenu === 'timespan'}
-          onClose={() => {
-            setSubMenuAnchorEl(null);
-            setActiveSubMenu(null);
-            setFilterAnchorEl(null);
-            setClickedChipFilter(null);
-          }}
-            anchorOrigin={{
-              vertical: 'top',
-              horizontal: 'right'
-            }}
-            transformOrigin={{
-              vertical: 'top',
-              horizontal: 'left'
-            }}
-          >
-            <Paper sx={{ p: 2, minWidth: 320 }}>
-              <Stack spacing={2}>
-                <DatePicker
-                  label="From Date"
-                  slots={{ openPickerIcon: CalendarIcon }}
-                  value={startDate}
-                  onChange={(newDate) => {
-                    setStartDate(newDate);
-                    setTimespanFilter(prev => ({
-                      ...prev,
-                      dateFrom: newDate,
-                      customStartDate: newDate
-                    }));
-                  }}
-                  slotProps={{ textField: { size: 'small', fullWidth: true, InputLabelProps: { shrink: true } } }}
-                />
-                <DatePicker
-                  label="To Date"
-                  slots={{ openPickerIcon: CalendarIcon }}
-                  value={endDate}
-                  onChange={(newDate) => {
-                    setEndDate(newDate);
-                    setTimespanFilter(prev => ({
-                      ...prev,
-                      dateTo: newDate,
-                      customEndDate: newDate
-                    }));
-                  }}
-                  slotProps={{ textField: { size: 'small', fullWidth: true, InputLabelProps: { shrink: true } } }}
-                />
-              </Stack>
-            </Paper>
-          </Menu>
-        )}
-
-        {/* Results Summary and Bulk Actions */}
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
-          <Typography variant="body2" color="text.secondary">
-            {matchCount} matches
-          </Typography>
-          {selectedFiles.length > 0 && (
-            <Stack direction="row" spacing={1} alignItems="center">
+        {selectedFiles.length > 0 && (
+            <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" sx={{ mb: 2 }}>
               <Typography variant="body2" color="text.secondary">
                 {selectedFiles.length} selected
               </Typography>
@@ -726,26 +547,28 @@ export default function Documents() {
                 Delete Selected
               </Button>
             </Stack>
-          )}
-        </Stack>
+        )}
 
-        {/* Files Table */}
-        <MainCard
-          sx={{
-            bgcolor: (t) => alpha(t.palette.background.paper, 0.8),
-            boxShadow: (t) => `0 4px 20px ${alpha(t.palette.primary.main, 0.15)}`,
-            border: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
-            borderRadius: 2
-          }}
-        >
-          <TableContainer>
-            <Table>
+        <TableContainer data-testid="documents-table" sx={{ ...tableStyles.container, overflowX: 'auto' }}>
+            <Table
+              size="small"
+              aria-label="Documents"
+              sx={{
+                minWidth: 620,
+                '& .MuiTableCell-head': { ...tableStyles.heading, px: 2, py: 1.15 },
+                '& .MuiTableCell-paddingCheckbox': { width: 52, px: 1 },
+                '& .MuiCheckbox-root': { p: 0.5 },
+                '& .MuiTableBody-root .MuiTableRow-root:last-child .MuiTableCell-root': { borderBottom: 0 }
+              }}
+            >
               <TableHead>
                 <TableRow>
                   <TableCell padding="checkbox">
                     <Checkbox
                       indeterminate={selectedFiles.length > 0 && selectedFiles.length < filteredFiles.length}
                       checked={filteredFiles.length > 0 && selectedFiles.length === filteredFiles.length}
+                      disabled={loading || filteredFiles.length === 0}
+                      slotProps={{ input: { 'aria-label': 'Select all displayed documents' } }}
                       onChange={(e) => {
                         if (e.target.checked) {
                           setSelectedFiles(filteredFiles.map((f) => f.id));
@@ -758,22 +581,22 @@ export default function Documents() {
                   <TableCell>TITLE</TableCell>
                   <TableCell>SHARING</TableCell>
                   <TableCell>CATEGORY</TableCell>
-                  <TableCell
-                    sx={{ cursor: 'pointer', userSelect: 'none' }}
-                    onClick={() => handleSort('lastModified')}
-                  >
-                    <Stack direction="row" spacing={0.5} alignItems="center">
-                      <span>LAST MODIFIED BY</span>
-                      {sortField === 'lastModified' && (
-                        <AppIcon name="chevronDown" size={12} style={{ transform: sortOrder === 'desc' ? 'rotate(180deg)' : undefined }} />
-                      )}
-                    </Stack>
+                  <TableCell sortDirection={sortField === 'lastModified' ? sortOrder : false}>
+                    <TableSortLabel active={sortField === 'lastModified'} direction={sortOrder} onClick={() => handleSort('lastModified')}>
+                      Last modified by
+                    </TableSortLabel>
                   </TableCell>
                   <TableCell></TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {loading ? (
+                {invalidDates ? (
+                  <TableRow>
+                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                      <Typography color="text.secondary" role="status">Enter a valid date range to see documents.</Typography>
+                    </TableCell>
+                  </TableRow>
+                ) : loading ? (
                   <TableRow>
                     <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
                       <CircularProgress />
@@ -782,15 +605,18 @@ export default function Documents() {
                 ) : filteredFiles.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
-                      <Typography color="text.secondary">No documents found</Typography>
+                      <Typography color="text.secondary" role="status">
+                        {search.trim() ? 'No documents match this search' : 'No documents found'}
+                      </Typography>
                     </TableCell>
                   </TableRow>
                 ) : (
                   filteredFiles.map((file) => (
-                    <TableRow key={file.id} hover>
+                    <TableRow key={file.id} sx={tableStyles.row}>
                       <TableCell padding="checkbox">
                         <Checkbox
                           checked={selectedFiles.includes(file.id)}
+                          slotProps={{ input: { 'aria-label': `Select ${file.title || file.fileName || 'document'}` } }}
                           onChange={(e) => {
                             if (e.target.checked) {
                               setSelectedFiles([...selectedFiles, file.id]);
@@ -803,7 +629,7 @@ export default function Documents() {
                       <TableCell>
                         <Stack direction="row" spacing={1} alignItems="center">
                           <AppIcon name="document" size={18} style={{ color: theme.palette.primary.main }} />
-                          <Typography>{file.title || 'Lease document'}</Typography>
+                          <Typography variant="body2" fontWeight={700}>{file.title || file.fileName || 'Lease document'}</Typography>
                         </Stack>
                       </TableCell>
                       <TableCell>
@@ -849,8 +675,7 @@ export default function Documents() {
                 )}
               </TableBody>
             </Table>
-          </TableContainer>
-        </MainCard>
+        </TableContainer>
 
         {/* Upload Dialog */}
         <Dialog open={uploadDialogOpen} onClose={() => setUploadDialogOpen(false)} maxWidth="sm" fullWidth>

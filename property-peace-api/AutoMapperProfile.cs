@@ -243,11 +243,13 @@ public class AutoMapperProfile : Profile
         CreateMap<AddLeaseDto, Lease>();
         CreateMap<Lease, AddLeaseDto>();
         CreateMap<LoadLeaseDto, Lease>();
-        CreateMap<Lease, UpdateLeaseDto>();
+        CreateMap<Lease, UpdateLeaseDto>()
+            .ForMember(dest => dest.ApplicationId, opt => opt.Ignore());
         CreateMap<UpdateLeaseDto, Lease>()
             .ForMember(dest => dest.Unit, opt => opt.Ignore()) // Ignore Unit navigation property - we'll set it explicitly in repository
             .ForMember(dest => dest.LeaseAgreement, opt => opt.Ignore()) // LeaseAgreement is managed separately
             .ForMember(dest => dest.TenantLeases, opt => opt.Ignore()) // Ignore TenantLeases collection
+            .ForMember(dest => dest.SourceApplications, opt => opt.Ignore())
             .ForMember(dest => dest.Deposits, opt => opt.Ignore()) // Ignore Deposits collection
             .ForMember(dest => dest.LeaseFees, opt => opt.Ignore()) // Ignore LeaseFees collection - we'll handle it explicitly in repository
             .ForMember(dest => dest.LeaseLandlords, opt => opt.Ignore())
@@ -261,6 +263,7 @@ public class AutoMapperProfile : Profile
             .ForMember(dest => dest.MaintenanceResponsibilities, opt => opt.Ignore())
             .ForMember(dest => dest.LeaseKeys, opt => opt.Ignore());
         CreateMap<Lease, LoadLeaseDto>()
+            .ForMember(dest => dest.ApplicationSigner, opt => opt.Ignore())
             .ForMember(dest => dest.LeaseAgreement, opt => opt.MapFrom(src => src.LeaseAgreement))
             .ForMember(dest => dest.PropertyId, opt => opt.MapFrom(src => src.Unit.Property.Id))
             .ForMember(dest => dest.PropertyName, opt => opt.MapFrom(src => src.Unit.Property.Name))
@@ -392,6 +395,7 @@ public class AutoMapperProfile : Profile
             .ForMember(dest => dest.UnitName, opt => opt.MapFrom(src => src.Lease.Unit.Name))
             .ForMember(dest => dest.UnitId, opt => opt.MapFrom(src => src.Lease.Unit.Id))
             .ForMember(dest => dest.PropertyName, opt => opt.MapFrom(src => src.Lease.Unit.Property.Name))
+            .ForMember(dest => dest.LeaseTenantCount, opt => opt.MapFrom(src => src.Lease.TenantLeases.Count))
             .ForMember(dest => dest.TenantName, opt => opt.MapFrom(src => src.Lease.TenantLeases
                 .OrderByDescending(tenantLease => src.TenantId.HasValue && tenantLease.TenantId == src.TenantId.Value)
                 .ThenByDescending(tenantLease => !src.TenantId.HasValue && src.CreatedByUserId.HasValue && tenantLease.Tenant.UserId == src.CreatedByUserId.Value)

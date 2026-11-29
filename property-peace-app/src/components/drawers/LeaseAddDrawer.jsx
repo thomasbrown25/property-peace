@@ -202,9 +202,8 @@ export default function LeaseAddDrawer() {
       const unitId = Number(drawer.leaseAddUnitId);
       const hasSafeApplicationContext = Number.isSafeInteger(context?.applicationId) && context.applicationId > 0
         && context.propertyId === propertyId
-        && context.unitId === unitId
-        && Number.isSafeInteger(propertyId) && propertyId > 0
-        && Number.isSafeInteger(unitId) && unitId > 0;
+        && (context.unitId == null || context.unitId === unitId)
+        && Number.isSafeInteger(propertyId) && propertyId > 0;
 
       if (drawer.leaseAddProperty && Number.isSafeInteger(propertyId) && propertyId > 0) {
         formik.setFieldValue('propertyId', propertyId);
@@ -267,14 +266,15 @@ export default function LeaseAddDrawer() {
     };
 
     const fromStore = (properties || []).flatMap(toOptions);
-    if (drawer.leaseAddProperty) {
-      const preId = Number(drawer.leaseAddProperty.id ?? drawer.leaseAddProperty.Id);
-      if (!fromStore.some((o) => o.value === preId)) {
-        return [...toOptions(drawer.leaseAddProperty), ...fromStore];
-      }
-    }
-    return fromStore;
-  }, [properties, drawer.leaseAddProperty]);
+    const preId = Number(drawer.leaseAddProperty?.id ?? drawer.leaseAddProperty?.Id);
+    const options = drawer.leaseAddProperty && !fromStore.some((option) => option.value === preId)
+      ? [...toOptions(drawer.leaseAddProperty), ...fromStore]
+      : fromStore;
+    const application = drawer.leaseAddApplicationContext;
+    if (!application) return options;
+    return options.filter((option) => option.value === application.propertyId &&
+      (application.unitId == null || !option.unitId || Number(option.unitId) === application.unitId));
+  }, [properties, drawer.leaseAddProperty, drawer.leaseAddApplicationContext]);
 
   const submitLease = async (values, isDraft, { setSubmitting, resetForm }) => {
     setSubmittingAction(isDraft ? 'draft' : 'create');
@@ -315,7 +315,16 @@ export default function LeaseAddDrawer() {
       if (!resolvedUnitId) throw new Error('Select a unit before creating a lease.');
 
       const payload = buildLeaseSubmissionPayload(values, resolvedUnitId, isDraft);
+      const application = drawer.leaseAddApplicationContext;
+      if (application) {
+        if (application.propertyId !== Number(values.propertyId) ||
+            (application.unitId != null && application.unitId !== Number(resolvedUnitId))) {
+          throw new Error('Choose the property and unit on the approved application.');
+        }
+        payload.ApplicationId = application.applicationId;
+      }
       const response = await axiosServices.post('/api/lease', payload);
+      if (!response.data?.success) throw new Error(response.data?.message || 'Could not save the lease.');
       await mutate(dashboardEndpoints.summary(user.id));
       if (user?.id) await dispatch(getProperties());
 
@@ -323,7 +332,7 @@ export default function LeaseAddDrawer() {
         openSnackbar({
           open: true,
           message: drawer.leaseAddApplicationContext
-            ? 'Lease draft saved. The applicant is not assigned as a tenant yet.'
+            ? 'Lease draft saved and linked to the application.'
             : 'Lease draft saved.',
           variant: 'alert',
           alert: { color: 'success' }
@@ -336,9 +345,7 @@ export default function LeaseAddDrawer() {
       } else {
         openSnackbar({
           open: true,
-          message: drawer.leaseAddApplicationContext
-            ? 'Lease added successfully. Assign the approved applicant as a tenant next.'
-            : 'Lease added successfully.',
+          message: 'Lease added successfully.',
           variant: 'alert',
           alert: { color: 'success' }
         });
@@ -378,7 +385,8 @@ export default function LeaseAddDrawer() {
   const leaseApplicationContext = useMemo(() => {
     const context = drawer.leaseAddApplicationContext;
     if (!Number.isSafeInteger(context?.applicationId) || context.applicationId <= 0) return null;
-    if (context.propertyId !== Number(values.propertyId) || context.unitId !== Number(values.unitId)) return null;
+    if (context.propertyId !== Number(values.propertyId) ||
+        (context.unitId != null && context.unitId !== Number(values.unitId))) return null;
     return context;
   }, [drawer.leaseAddApplicationContext, values.propertyId, values.unitId]);
 
@@ -475,7 +483,11 @@ export default function LeaseAddDrawer() {
       }
     } else if (action === 'uploadAgreement') {
       drawer.closeLeaseAddDrawer();
-      navigate(`/landlord/property/${finalPropertyId}?tab=documents${applicationId ? `&applicationId=${applicationId}` : ''}`, { state: navigationState });
+      if (applicationId && lid) {
+        navigate(`/landlord/leases/${lid}?uploadAgreement=true`);
+      } else {
+        navigate(`/landlord/property/${finalPropertyId}?tab=documents`, { state: navigationState });
+      }
     } else if (action === 'createAnother') {
       drawer.openLeaseAddDrawer();
       formik.resetForm();
@@ -493,7 +505,7 @@ export default function LeaseAddDrawer() {
           {leaseApplicationContext && (
             <Alert severity="info">
               Creating this lease for <strong>{leaseApplicationContext.applicantName || 'the approved applicant'}</strong>
-              {leaseApplicationContext.applicantEmail ? ` (${leaseApplicationContext.applicantEmail})` : ''}. Applicant details are carried forward for reference only; no tenant is assigned automatically.
+              {leaseApplicationContext.applicantEmail ? ` (${leaseApplicationContext.applicantEmail})` : ''}. The applicant will appear in Tenants after the lease is fully signed.
             </Alert>
           )}
           <Stack spacing={0.75}>
@@ -505,7 +517,7 @@ export default function LeaseAddDrawer() {
               width="100%"
               value={propertyOptions.find((o) => (
                 o.value === Number(values.propertyId) && String(o.unitId || '') === String(values.unitId || '')
-              )) || propertyOptions.find((o) => o.value === Number(values.propertyId)) || null}
+              )) || (drawer.leaseAddApplicationContext?.unitId === null ? null : propertyOptions.find((o) => o.value === Number(values.propertyId))) || null}
               onChange={(_, option) => {
                 setFieldValue('propertyId', option ? option.value : '');
                 setFieldValue('unitId', option?.unitId ? String(option.unitId) : '');
@@ -971,8 +983,8 @@ export default function LeaseAddDrawer() {
             {createdLease?.name || currentProperty?.name || 'Your lease has been created successfully.'}
           </Typography>
           {leaseApplicationContext && (
-            <Alert severity="warning" sx={{ mb: 3, textAlign: 'left' }}>
-              <strong>{leaseApplicationContext.applicantName || 'The approved applicant'} is not a tenant on this lease yet.</strong> Assign the applicant as a tenant before sending an agreement.
+            <Alert severity="info" sx={{ mb: 3, textAlign: 'left' }}>
+              Create an agreement to send for signature, or upload a fully signed PDF and record it from the lease page.
             </Alert>
           )}
 

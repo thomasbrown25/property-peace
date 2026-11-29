@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dashboardEntranceDelay, dashboardRowHoverSx, dashboardSlideDownSx } from './dashboardEntrance.mjs';
+import {
+  dashboardEntranceDelay,
+  dashboardRaisedRowSx,
+  dashboardRowHoverSx,
+  dashboardRowLiftSx,
+  dashboardSidebarItemSx,
+  dashboardSidebarRowSx,
+  dashboardSlideDownSx
+} from './dashboardEntrance.mjs';
 
 test('dashboard cards deal down using the lease timeline timing and easing', () => {
   assert.deepEqual(dashboardSlideDownSx['@keyframes dashboardSlideDown'], {
@@ -23,11 +31,11 @@ test('reduced motion disables the entrance without hiding content', () => {
   assert.equal(dashboardSlideDownSx.transform, undefined);
 });
 
-test('both the loaded task card and stable-keyed property rows use the entrance', () => {
+test('both the attention list and stable-keyed property rows use the entrance', () => {
   const source = readFileSync(new URL('./OwnerTodayHome.jsx', import.meta.url), 'utf8');
-  assert.equal((source.match(/\.\.\.dashboardSlideDownSx/g) || []).length, 2);
-  assert.match(source, /key=\{property.id\} style=\{\{ '--dashboard-deal-delay': dashboardEntranceDelay\(index\) \}\}/);
-  assert.match(source, /key=\{property\.id\}[^\n]*sx=\{\{ \.\.\.dashboardSlideDownSx, bgcolor: 'background.paper'/);
+  const attention = readFileSync(new URL('./OwnerNeedsAttention.jsx', import.meta.url), 'utf8');
+  assert.match(attention, /component="ul"\s+sx=\{\{ \.\.\.dashboardSlideDownSx/);
+  assert.match(source, /key=\{property\.id\}\s+style=\{\{ '--dashboard-deal-delay': dashboardEntranceDelay\(index\) \}\}\s+sx=\{\{\s+\.\.\.dashboardSlideDownSx/);
   assert.doesNotMatch(source, /key=\{(?:index|Math\.random|Date\.now)/);
 });
 
@@ -47,16 +55,25 @@ test('recent activity rows use the same staggered entrance as property rows', ()
   assert.ok(row, 'Expected a list item keyed by activity');
   assert.match(row, /'--dashboard-deal-delay': dashboardEntranceDelay\(index\)/);
   assert.match(row, /\.\.\.dashboardSlideDownSx/);
-  assert.match(row, /bgcolor: 'background.paper'/);
-  assert.match(row, /\bborder: '1px solid',\s+borderBottomWidth: 0,/);
-  assert.match(row, /'&:last-child': \{ borderBottomWidth: 1,/);
-  assert.match(row, /'&:first-child': \{ borderTopLeftRadius: 2, borderTopRightRadius: 2 \}/);
-  assert.match(row, /borderBottomLeftRadius: 2, borderBottomRightRadius: 2/);
+  assert.match(row, /\.\.\.dashboardSidebarItemSx/);
+  assert.equal(dashboardSidebarItemSx.bgcolor, 'background.paper');
+  assert.equal(dashboardSidebarItemSx.border, '1px solid');
+  assert.equal(dashboardSidebarItemSx.borderBottomWidth, 0);
+  assert.deepEqual(dashboardSidebarItemSx['&:first-child'], { borderTopLeftRadius: '2px', borderTopRightRadius: '2px' });
+  assert.deepEqual(dashboardSidebarItemSx['&:last-child'], { borderBottomWidth: 1, borderBottomLeftRadius: '2px', borderBottomRightRadius: '2px' });
+});
+
+test('quick actions share the recent activity row spacing and corners', () => {
+  const actions = readFileSync(new URL('./OwnerQuickActions.jsx', import.meta.url), 'utf8');
+  assert.match(actions, /component="li"[^>]*sx=\{dashboardSidebarItemSx\}/);
+  assert.match(actions, /\.\.\.dashboardSidebarRowSx/);
+  assert.doesNotMatch(actions, /minHeight:/);
+  assert.equal(dashboardSidebarRowSx.py, 1);
+  assert.equal(dashboardSidebarRowSx.borderRadius, 'inherit');
 });
 
 test('recent activity shows a compact title and right-aligned time without an actor or icon fill', () => {
   const source = readFileSync(new URL('./OwnerHomeSidebar.jsx', import.meta.url), 'utf8');
-  assert.match(source, /\bpy: 1,/);
   assert.match(source, /textAlign: 'right'[^\n]*>\s*\{formatRelativeTime\(item.createdAt, now\)\}/);
   assert.doesNotMatch(source, /performedByName/);
   const icon = source.match(/<Box\s+aria-hidden="true"[\s\S]*?<AppIcon name="activity"/)?.[0];
@@ -64,11 +81,25 @@ test('recent activity shows a compact title and right-aligned time without an ac
   assert.doesNotMatch(icon, /\b(?:bgcolor|background\w*):/);
 });
 
-test('property and activity rows link their full content and use the shared hover lift', () => {
+test('property and activity rows link their full content', () => {
   const home = readFileSync(new URL('./OwnerTodayHome.jsx', import.meta.url), 'utf8');
   const sidebar = readFileSync(new URL('./OwnerHomeSidebar.jsx', import.meta.url), 'utf8');
-  assert.match(home, /<Box component=\{RouterLink\} to=\{property\.href\} key=\{property\.id\}[^\n]*\.\.\.dashboardRowHoverSx/);
-  assert.match(sidebar, /<Link\s+component=\{RouterLink\}\s+to=\{getActivityDestination\(item\)[\s\S]*?\.\.\.dashboardRowHoverSx[\s\S]*?<AppIcon name="activity"[\s\S]*?formatRelativeTime\(item.createdAt, now\)[\s\S]*?<\/Link>/);
+  assert.match(home, /<Box\s+component=\{RouterLink\}\s+to=\{property\.href\}\s+key=\{property\.id\}[^>]*\.\.\.dashboardRowLinkSx/);
+  assert.match(sidebar, /<Link\s+component=\{RouterLink\}\s+to=\{getActivityDestination\(item\)[\s\S]*?sx=\{dashboardSidebarRowSx\}[\s\S]*?<AppIcon name="activity"[\s\S]*?formatRelativeTime\(item.createdAt, now\)[\s\S]*?<\/Link>/);
+});
+
+test('property and sidebar rows share the lift and glow even when pointer capability queries report no hover', () => {
+  const home = readFileSync(new URL('./OwnerTodayHome.jsx', import.meta.url), 'utf8');
+  const hover = dashboardRowLiftSx['&:hover::before'];
+  const motion = dashboardRowLiftSx['@media (prefers-reduced-motion: no-preference)'];
+  assert.match(home, /\.\.\.dashboardRaisedRowSx,\s*\.\.\.dashboardRowLiftSx/);
+  assert.equal(dashboardRaisedRowSx['&:hover'].zIndex, 1);
+  assert.equal(dashboardSidebarItemSx['&:hover'], dashboardRaisedRowSx['&:hover']);
+  assert.equal(dashboardSidebarRowSx['&:hover::before'], hover);
+  assert.match(hover.boxShadow({ palette: { success: { main: '#41a541' } } }), /0 0 14px 2px rgba\(65, 165, 65, 0\.38\)/);
+  assert.equal(hover.translate, undefined);
+  assert.equal(motion['&:hover::before, &:hover > *'].translate, '0 -3px');
+  assert.equal(dashboardRowLiftSx['&::before'].pointerEvents, 'none');
 });
 
 test('hover lifts the content without moving or shadowing the row edges', () => {
@@ -81,13 +112,13 @@ test('hover lifts the content without moving or shadowing the row edges', () => 
 test('the animated property and activity lists have transparent containers', () => {
   const home = readFileSync(new URL('./OwnerTodayHome.jsx', import.meta.url), 'utf8');
   const sidebar = readFileSync(new URL('./OwnerHomeSidebar.jsx', import.meta.url), 'utf8');
-  assert.match(home, /style=\{\{ \.\.\.tableStyles\.container, backgroundColor: 'transparent' \}\}/);
+  assert.match(home, /style=\{\{ \.\.\.tableStyles\.container, backgroundColor: 'transparent' \}\}>/);
   assert.match(sidebar, /component="ul" sx=\{\{ m: 0, p: 0, listStyle: 'none' \}\}/);
 });
 
-test('the animated task card has no background fill', () => {
-  const source = readFileSync(new URL('./OwnerTodayHome.jsx', import.meta.url), 'utf8');
-  const card = source.match(/\{next \? \([\s\S]*?<Box sx=\{\{(.*?)\}\}>/)?.[1];
-  assert.ok(card, 'Expected a card for a scheduled task');
-  assert.doesNotMatch(card, /\b(?:bgcolor|background\w*):/);
+test('the animated attention list has no background fill', () => {
+  const source = readFileSync(new URL('./OwnerNeedsAttention.jsx', import.meta.url), 'utf8');
+  const list = source.match(/component="ul"\s+sx=\{\{(.*?)\}\}/)?.[1];
+  assert.ok(list, 'Expected a list for attention items');
+  assert.doesNotMatch(list, /\b(?:bgcolor|background\w*):/);
 });

@@ -26,6 +26,7 @@ const spriteLayerSx = { position: 'absolute', inset: 0, width: '100%', height: '
 const cycle = '4s ease-in-out infinite';
 const sizes = {
   launcher: { width: { xs: 40, sm: 48 }, height: { xs: 46, sm: 54 }, ringWidth: 24 },
+  sidebar: { width: 34, height: 44, ringWidth: 20 },
   welcome: { width: { xs: 72, sm: 96 }, height: { xs: 106, sm: 144 }, ringWidth: '60%' },
   reply: { width: 32, height: 32, ringWidth: 16 }
 };
@@ -113,5 +114,5 @@ export default function FloatingWren({ placement }) {
 }
 
 FloatingWren.propTypes = {
-  placement: PropTypes.oneOf(['launcher', 'welcome', 'reply']).isRequired
+  placement: PropTypes.oneOf(['launcher', 'sidebar', 'welcome', 'reply']).isRequired
 };

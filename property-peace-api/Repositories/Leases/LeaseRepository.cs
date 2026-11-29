@@ -13,7 +13,7 @@ using System.Data;
 
 namespace brownstone_hub_api.Repositories.Leases
 {
-    public class LeaseRepository(DataContext context, ILogger<LeaseRepository> logger, IMapper mapper) : ILeaseRepository
+    public partial class LeaseRepository(DataContext context, ILogger<LeaseRepository> logger, IMapper mapper) : ILeaseRepository
     {
         private readonly DataContext _context = context;
         private readonly ILogger<LeaseRepository> _logger = logger;
@@ -93,6 +93,8 @@ namespace brownstone_hub_api.Repositories.Leases
 
             var isDraft = lease.IsDrafted == true;
             var newLease = _mapper.Map<Lease>(lease);
+            var application = await GetApplicationForLeaseCreationAsync(lease, unit, organizationId);
+            var linkExistingTenants = application == null && !hasPriorLease;
 
             // Set only the UnitId foreign key - DO NOT set the Unit navigation property
             // Setting the navigation property causes EF Core to think we're reassigning
@@ -138,6 +140,12 @@ namespace brownstone_hub_api.Repositories.Leases
             }
 
             await _context.Leases.AddAsync(newLease);
+            if (application != null)
+            {
+                application.ConvertedToLease = newLease;
+                application.UnitId ??= unit.Id;
+                application.UpdatedAt = DateTime.UtcNow;
+            }
             await _context.SaveChangesAsync();
 
             if (lease.IsDrafted.HasValue)
@@ -154,7 +162,7 @@ namespace brownstone_hub_api.Repositories.Leases
 
             // Link only tenants already assigned to this unit (UnitId set). Imported/new tenants (UnitId null) stay org-only until the user assigns them.
             var tenantsToLink = await _context.Tenants
-                .Where(t => !hasPriorLease && t.UnitId == lease.UnitId &&
+                .Where(t => linkExistingTenants && t.UnitId == lease.UnitId &&
                            !t.IsDeleted &&
                            !t.TenantLeases.Any(tl => tl.LeaseId == newLease.Id))
                 .ToListAsync();
@@ -257,7 +265,10 @@ namespace brownstone_hub_api.Repositories.Leases
             await AddDefaultUtilityAndMaintenanceForLeaseAsync(newLease.Id, newLease.OrganizationId);
             if (transaction != null) await transaction.CommitAsync();
 
-            return _mapper.Map<LoadLeaseDto>(newLease);
+            var result = _mapper.Map<LoadLeaseDto>(newLease);
+            if (application != null)
+                result.ApplicationSigner = ToApplicationSigner(application);
+            return result;
         }
 
         private static readonly (string Name, bool IsRequired)[] DefaultUtilities =
@@ -1025,11 +1036,9 @@ namespace brownstone_hub_api.Repositories.Leases
                         agreement.LandlordSignedAt, 0, false);
                 }
                 if (statusTransitionApplied)
-                {
                     agreement.SignatureStatus = update.Status;
-                    if (update.Status == ESignatureStatus.Completed)
-                        agreement.SignatureCompletedAt = update.CompletedAt;
-                }
+                if (update.Status == ESignatureStatus.Completed && agreement.SignatureStatus == ESignatureStatus.Completed)
+                    agreement.SignatureCompletedAt ??= update.CompletedAt;
                 if (update.ExpiresAt.HasValue && !agreement.SignatureExpiresAt.HasValue)
                     agreement.SignatureExpiresAt = update.ExpiresAt;
                 if (update.LandlordSignedAt.HasValue && !agreement.LandlordSignedAt.HasValue)
@@ -1063,7 +1072,11 @@ namespace brownstone_hub_api.Repositories.Leases
                     }
                 }
 
-                var changed = _context.ChangeTracker.Entries().Count(entry => entry.State == EntityState.Modified);
+                if (update.Status == ESignatureStatus.Completed && agreement.SignatureCompletedAt is DateTime completedAt)
+                    await PromoteSignedApplicantAsync(agreement, organizationId, completedAt,
+                        update.SignedRecipients, cancellationToken);
+
+                var changed = _context.ChangeTracker.Entries().Count(entry => entry.State is EntityState.Modified or EntityState.Added);
                 if (changed > 0 && await _context.SaveChangesAsync(cancellationToken) != changed)
                     throw new DbUpdateException("Signature synchronization update count did not match.");
                 if (transaction != null) await transaction.CommitAsync(cancellationToken);
@@ -1136,6 +1149,12 @@ namespace brownstone_hub_api.Repositories.Leases
                 ?? throw new KeyNotFoundException($"Lease with ID {id} not found");
 
             var now = DateTime.UtcNow;
+            var pendingApplication = await ApprovedApplicationForLease(id, organizationId).SingleOrDefaultAsync();
+            if (pendingApplication != null)
+            {
+                pendingApplication.ConvertedToLeaseId = null;
+                pendingApplication.UpdatedAt = now;
+            }
             var handoffs = await _context.LeaseTransitionChecklists
                 .Where(checklist => checklist.LeaseId == id && checklist.OrganizationId == organizationId).ToListAsync();
             foreach (var handoff in handoffs) handoff.LeaseId = null;
@@ -1213,7 +1232,7 @@ namespace brownstone_hub_api.Repositories.Leases
                         l.Unit.Property.OrganizationId == organizationId && !l.IsDeleted)
                     .FirstOrDefaultAsync();
 
-                return _mapper.Map<LoadLeaseDto>(lease);
+                return await MapWithApplicationSignerAsync(lease, organizationId, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -1244,7 +1263,7 @@ namespace brownstone_hub_api.Repositories.Leases
                     candidate.Unit.Property.OrganizationId == organizationId &&
                     candidate.OrganizationId == organizationId,
                     cancellationToken);
-            return lease == null ? null : _mapper.Map<LoadLeaseDto>(lease);
+            return await MapWithApplicationSignerAsync(lease, organizationId, cancellationToken);
         }
 
         public async Task<LoadLeaseDto> SetMoveInReportTemplateCompletedAt(long leaseId, long organizationId)
@@ -1360,11 +1379,12 @@ namespace brownstone_hub_api.Repositories.Leases
                     agreement.SignatureStatus = update.Status;
                     changedEntries++;
                 }
-                if (statusTransitionApplied && update.Status == ESignatureStatus.Completed)
+                if (update.Status == ESignatureStatus.Completed && agreement.SignatureStatus == ESignatureStatus.Completed &&
+                    agreement.SignatureCompletedAt == null && (update.CompletedAt ?? update.EventOccurredAt) is DateTime completedDate)
                 {
-                    // Only the winning transition to Completed owns this value. A lower/equal
-                    // replay can therefore never alter the completion timestamp.
-                    agreement.SignatureCompletedAt = update.CompletedAt ?? update.EventOccurredAt;
+                    // Fill missing provider evidence without changing a recorded completion time.
+                    agreement.SignatureCompletedAt = completedDate;
+                    if (!statusTransitionApplied) changedEntries++;
                 }
 
                 var tenantUpdates = 0;
@@ -1392,6 +1412,16 @@ namespace brownstone_hub_api.Repositories.Leases
                         tenantUpdates++;
                         changedEntries++;
                     }
+                }
+
+                if (update.Status == ESignatureStatus.Completed && agreement.SignatureCompletedAt is DateTime completedAt)
+                {
+                    var changesBeforeHandoff = _context.ChangeTracker.Entries().Count(entry =>
+                        entry.State is EntityState.Modified or EntityState.Added);
+                    await PromoteSignedApplicantAsync(agreement, mapping.OrganizationId, completedAt,
+                        update.SignedRecipients, cancellationToken);
+                    changedEntries += _context.ChangeTracker.Entries().Count(entry =>
+                        entry.State is EntityState.Modified or EntityState.Added) - changesBeforeHandoff;
                 }
 
                 if (changedEntries > 0)

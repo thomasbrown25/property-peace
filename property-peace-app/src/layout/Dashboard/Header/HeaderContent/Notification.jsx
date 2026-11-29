@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import PropTypes from 'prop-types';
+import { BellOutlined } from '@ant-design/icons';
+import { Link, useNavigate } from 'react-router-dom';
 import axiosServices from 'utils/axios';
 import { openSnackbar } from 'api/snackbar';
 
@@ -12,6 +14,7 @@ import { List } from '@mui/material';
 import { ListItem } from '@mui/material';
 import { ListItemButton } from '@mui/material';
 import { ListItemAvatar } from '@mui/material';
+import { ListItemIcon } from '@mui/material';
 import { ListItemText } from '@mui/material';
 import { Paper } from '@mui/material';
 import { Popper } from '@mui/material';
@@ -25,11 +28,10 @@ import MainCard from 'components/MainCard';
 import IconButton from 'components/@extended/IconButton';
 import Transitions from 'components/@extended/Transitions';
 import useFetchNotifications, { useFetchUnreadCount } from 'hooks/useFetchNotifications';
-import useFetchRentCollection from 'hooks/useFetchRentCollection';
 import { formatRelativeTime } from 'utils/formatters';
 import useIsAdmin from 'hooks/useIsAdmin';
 import useAuth from 'hooks/useAuth';
-import { getUnreadRecentNotificationIds } from './notificationDropdown.mjs';
+import { getUnreadRecentNotificationIds, SIDEBAR_NOTIFICATION_PREVIEW_LIMIT } from './notificationDropdown.mjs';
 
 // assets
 import AppIcon from 'components/AppIcon';
@@ -57,15 +59,17 @@ const actionSX = {
 // ==============================|| HEADER CONTENT - NOTIFICATION ||============================== //
 
 export default function Notification() {
+  const { unreadCount, refetch } = useFetchUnreadCount();
+  return <NotificationDropdown unreadCountFromAPI={unreadCount} refetchUnreadCount={refetch} />;
+}
+
+export function NotificationDropdown({ sidebar, unreadCountFromAPI = 0, refetchUnreadCount }) {
   const downMD = useMediaQuery((theme) => theme.breakpoints.down('md'));
   const navigate = useNavigate();
   const auth = useAuth();
   const isAdmin = useIsAdmin();
-  const { unreadCount: unreadCountFromAPI, refetch: refetchUnreadCount } = useFetchUnreadCount();
-  const { notifications, unreadCount: unreadCountFromList, refetch } = useFetchNotifications();
+  const { notifications, unreadCount: unreadCountFromList, notificationsLoading, notificationsError, refetch } = useFetchNotifications();
   
-  // Fetch rent records to look up propertyId by leaseId
-  const { rentRecords } = useFetchRentCollection(null, true);
   
   // Get user roles to determine base path
   const userRoles = Array.isArray(auth?.user?.Roles) 
@@ -79,17 +83,24 @@ export default function Notification() {
   const hasTenantRole = normalizedRoles.includes('tenant');
   
   // Determine base path based on user role (priority: Admin > Tenant > Landlord)
-  const basePath = isAdmin ? '/admin' : hasTenantRole ? '/tenant' : '/landlord';
+  const basePath = sidebar ? '/landlord' : isAdmin ? '/admin' : hasTenantRole ? '/tenant' : '/landlord';
 
   const anchorRef = useRef(null);
+  const pendingReadIds = useRef(new Set());
   const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const previewLimit = sidebar ? SIDEBAR_NOTIFICATION_PREVIEW_LIMIT : 5;
+  const notificationsPath = sidebar?.to || `${basePath}/notifications`;
+  const popupId = sidebar ? 'sidebar-notification-preview' : 'header-notification-preview';
+  const focusPreview = useCallback((node) => node?.focus({ preventScroll: true }), []);
 
-  // The API returns newest first, and these are the same five items shown in the dropdown.
-  const recentNotifications = notifications?.slice(0, 5) || [];
+  const recentNotifications = preview?.map((item) => notifications.find(({ id }) => id === item.id) ?? item) ?? [];
 
-  const markRecentNotificationsAsRead = async () => {
-    const notificationIds = getUnreadRecentNotificationIds(notifications);
+  const markRecentNotificationsAsRead = useCallback(async (items) => {
+    const pending = pendingReadIds.current;
+    const notificationIds = getUnreadRecentNotificationIds(items, items.length).filter((id) => !pending.has(id));
     if (notificationIds.length === 0) return;
+    notificationIds.forEach((id) => pending.add(id));
 
     const results = await Promise.allSettled(
       notificationIds.map((notificationId) => axiosServices.post(`/api/notifications/mark-read/${notificationId}`))
@@ -99,8 +110,18 @@ export default function Notification() {
       openSnackbar({ open: true, message: 'Unable to mark recent notifications as read.', variant: 'alert', alert: { color: 'error' } });
     }
 
-    await Promise.allSettled([refetch(), refetchUnreadCount()]);
-  };
+    await Promise.allSettled([refetch(), refetchUnreadCount?.()]);
+    notificationIds.forEach((id) => pending.delete(id));
+  }, [refetch, refetchUnreadCount]);
+
+  useEffect(() => {
+    if (!open || preview !== null || (notificationsLoading && notifications.length === 0)) return;
+
+    // Keep the rows and the read requests scoped to the same opening.
+    const items = notifications.slice(0, previewLimit);
+    setPreview(items);
+    void markRecentNotificationsAsRead(items);
+  }, [open, preview, notificationsLoading, notifications, previewLimit, markRecentNotificationsAsRead]);
 
   const handleToggle = () => {
     if (open) {
@@ -108,8 +129,8 @@ export default function Notification() {
       return;
     }
 
+    setPreview(null);
     setOpen(true);
-    void markRecentNotificationsAsRead();
   };
 
   const handleMarkAllRead = async () => {
@@ -129,16 +150,24 @@ export default function Notification() {
     setOpen(false);
   };
 
+  const handleEscape = (event) => {
+    if (event.key !== 'Escape' || !open) return;
+    event.stopPropagation();
+    setOpen(false);
+    anchorRef.current?.focus();
+  };
+
   const handleViewAll = () => {
     setOpen(false);
-    navigate(`${basePath}/notifications`);
+    sidebar?.onNavigate?.();
   };
 
   const handleNotificationClick = async (notification) => {
     setOpen(false);
+    sidebar?.onNavigate?.();
     
     // Mark as read when clicked
-    if (!notification.isRead) {
+    if (!sidebar && !notification.isRead && !pendingReadIds.current.has(notification.id)) {
       try {
         await axiosServices.post(`/api/notifications/mark-read/${notification.id}`);
         await refetch(); // Refresh notifications
@@ -148,7 +177,7 @@ export default function Notification() {
     }
 
     // Navigate based on notification type and user role
-    if (hasTenantRole) {
+    if (!sidebar && hasTenantRole) {
       // Tenant-specific routes
       switch (notification.type) {
         case 'rent':
@@ -184,34 +213,9 @@ export default function Notification() {
       // Landlord/Admin routes
       switch (notification.type) {
         case 'rent':
-        case 'payment': {
-          // For rent and payment types, we need propertyId
-          // Check if propertyId is directly available, otherwise look it up from rent records
-          let propertyId = notification.propertyId || notification.metadata?.propertyId;
-          
-          // If propertyId not found, relatedId might be a leaseId - look it up in rent records
-          if (!propertyId && notification.relatedId && rentRecords.length > 0) {
-            // Find rent record by leaseId (relatedId might be leaseId)
-            const rentRecord = rentRecords.find(
-              (record) => record.leaseId === notification.relatedId || record.id === notification.relatedId
-            );
-            
-            // Get propertyId from the rent record
-            if (rentRecord?.propertyId) {
-              propertyId = rentRecord.propertyId;
-            } else if (notification.relatedId) {
-              // Fallback: assume relatedId is propertyId if not found in rent records
-              propertyId = notification.relatedId;
-            }
-          } else if (!propertyId) {
-            // Last fallback: use relatedId as propertyId
-            propertyId = notification.relatedId;
-          }
-          
-          // Rent overdue and Payment Received notifications should go to leases page
+        case 'payment':
           navigate(`${basePath}/leases`);
           break;
-        }
         case 'maintenance':
           if (notification.relatedId) {
             navigate(`${basePath}/maintenance/${notification.relatedId}`);
@@ -229,7 +233,7 @@ export default function Notification() {
           break;
 
         case 'support':
-          if (isAdmin) {
+          if (!sidebar && isAdmin) {
             navigate(`/admin/messages?tab=support${notification.relatedId ? `&ticket=${notification.relatedId}` : ''}`);
           } else {
             navigate(`/landlord/support/ticket${notification.relatedId ? `?ticket=${notification.relatedId}` : ''}`);
@@ -251,34 +255,59 @@ export default function Notification() {
   const unreadCount = calculatedUnreadCount > 0 
     ? calculatedUnreadCount 
     : (unreadCountFromList || unreadCountFromAPI || 0);
+  const compactRowSx = { width: '100%', minHeight: sidebar?.rowSx?.minHeight, px: 2, py: 0 };
 
   return (
-    <Box sx={{ flexShrink: 0, ml: 0.75 }}>
-      <IconButton
-        color="secondary"
-        variant="light"
-        sx={(theme) => ({
-          color: theme.palette.mode === 'dark' ? 'common.white' : 'text.primary',
-          bgcolor: open ? (theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'action.selected') : 'transparent',
-          transition: theme.transitions.create(['background-color', 'box-shadow'], {
-            duration: theme.transitions.duration.shorter
-          }),
-          '&:hover': {
-            bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'action.hover',
-            boxShadow: 'none'
-          },
-          ...theme.applyStyles('dark', { bgcolor: open ? 'rgba(255, 255, 255, 0.1)' : 'transparent' })
-        })}
-        aria-label="open notifications"
-        ref={anchorRef}
-        aria-controls={open ? 'profile-grow' : undefined}
-        aria-haspopup="true"
-        onClick={handleToggle}
-      >
-        <Badge badgeContent={unreadCount > 0 ? unreadCount : null} color="primary" max={99}>
-          <AppIcon name="notification" />
-        </Badge>
-      </IconButton>
+    <Box sx={sidebar ? undefined : { flexShrink: 0, ml: 0.75 }}>
+      {sidebar ? (
+        <ListItemButton
+          component="button"
+          type="button"
+          ref={anchorRef}
+          selected={sidebar.active || open}
+          aria-current={sidebar.active ? 'page' : undefined}
+          aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : undefined}
+          aria-controls={open ? popupId : undefined}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          onClick={handleToggle}
+          onKeyDown={handleEscape}
+          sx={{ ...sidebar.rowSx, width: (theme) => `calc(100% - ${theme.spacing(2.5)})` }}
+        >
+          <ListItemIcon sx={{ minWidth: 36, color: 'inherit', justifyContent: 'center' }}>
+            <Badge badgeContent={unreadCount} color="primary" max={99} aria-hidden="true">
+              <BellOutlined style={{ fontSize: 18 }} />
+            </Badge>
+          </ListItemIcon>
+          <ListItemText primary="Notifications" sx={{ my: 0 }} primaryTypographyProps={{ fontSize: 14, fontWeight: sidebar.active || open ? 600 : 400 }} />
+        </ListItemButton>
+      ) : (
+        <IconButton
+          color="secondary"
+          variant="light"
+          sx={(theme) => ({
+            color: theme.palette.mode === 'dark' ? 'common.white' : 'text.primary',
+            bgcolor: open ? (theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'action.selected') : 'transparent',
+            transition: theme.transitions.create(['background-color', 'box-shadow'], {
+              duration: theme.transitions.duration.shorter
+            }),
+            '&:hover': {
+              bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'action.hover',
+              boxShadow: 'none'
+            },
+            ...theme.applyStyles('dark', { bgcolor: open ? 'rgba(255, 255, 255, 0.1)' : 'transparent' })
+          })}
+          aria-label="open notifications"
+          ref={anchorRef}
+          aria-controls={open ? popupId : undefined}
+          aria-expanded={open}
+          onClick={handleToggle}
+        >
+          <Badge badgeContent={unreadCount > 0 ? unreadCount : null} color="primary" max={99}>
+            <AppIcon name="notification" />
+          </Badge>
+        </IconButton>
+      )}
       <Popper
         placement={downMD ? 'bottom' : 'bottom-end'}
         open={open}
@@ -287,15 +316,30 @@ export default function Notification() {
         transition
         disablePortal
         popperOptions={{ modifiers: [{ name: 'offset', options: { offset: [downMD ? -5 : 0, 9] } }] }}
+        {...sidebar?.popperProps}
       >
         {({ TransitionProps }) => (
           <Transitions type="grow" position={downMD ? 'top' : 'top-right'} in={open} {...TransitionProps}>
-            <Paper sx={(theme) => ({ boxShadow: theme.customShadows.z1, width: '100%', minWidth: 285, maxWidth: { xs: 285, md: 420 } })}>
+            <Paper
+              id={popupId}
+              role={sidebar ? 'dialog' : undefined}
+              aria-label={sidebar ? 'Recent notifications' : undefined}
+              tabIndex={sidebar ? -1 : undefined}
+              ref={sidebar && open ? focusPreview : undefined}
+              onKeyDown={sidebar ? handleEscape : undefined}
+              sx={(theme) => ({
+                boxShadow: theme.customShadows.z1,
+                ...(sidebar
+                  ? { width: 320, maxHeight: 'calc(100dvh - 16px)', overflowY: 'auto' }
+                  : { width: '100%', minWidth: 285, maxWidth: { xs: 285, md: 420 } })
+              })}
+            >
               <ClickAwayListener onClickAway={handleClose}>
                 <MainCard
                   title="Notifications"
+                  sx={sidebar ? { '& > .MuiCardHeader-root': { ...compactRowSx, boxSizing: 'border-box' } } : undefined}
                   secondary={
-                    unreadCount > 0 ? (
+                    !sidebar && unreadCount > 0 ? (
                       <Button size="small" color="primary" onClick={handleMarkAllRead} sx={{ textTransform: 'none' }}>
                         Mark all as read
                       </Button>
@@ -309,28 +353,53 @@ export default function Notification() {
                     component="nav"
                     sx={{
                       p: 0,
-                      '& .MuiListItemButton-root': {
-                        py: 0.5,
-                        px: 2,
-                        '&.Mui-selected': { bgcolor: 'grey.50', color: 'text.primary' },
-                        '&:hover': { bgcolor: 'transparent' },
-                        '& .MuiAvatar-root': avatarSX,
-                        '& .MuiListItemSecondaryAction-root': { ...actionSX, position: 'relative' }
-                      }
+                      ...(!sidebar && {
+                        '& .MuiListItemButton-root': {
+                          py: 0.5,
+                          px: 2,
+                          '&.Mui-selected': { bgcolor: 'grey.50', color: 'text.primary' },
+                          '&:hover': { bgcolor: 'transparent' },
+                          '& .MuiAvatar-root': avatarSX,
+                          '& .MuiListItemSecondaryAction-root': { ...actionSX, position: 'relative' }
+                        }
+                      })
                     }}
                   >
                     {recentNotifications.length === 0 ? (
                       <ListItem>
                         <ListItemText
                           primary={
-                            <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 2 }}>
-                              No notifications
+                            <Typography role="status" variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 2 }}>
+                              {preview === null && !notificationsError
+                                ? 'Loading notifications…'
+                                : notificationsError ? 'Could not load notifications' : 'No notifications'}
                             </Typography>
                           }
                         />
                       </ListItem>
                     ) : (
-                      recentNotifications.map((notification, index) => (
+                      recentNotifications.map((notification, index) => sidebar ? (
+                        <ListItemButton
+                          key={notification.id}
+                          component="button"
+                          type="button"
+                          divider={index < recentNotifications.length - 1}
+                          selected={!notification.isRead}
+                          onClick={() => handleNotificationClick(notification)}
+                          sx={{ ...compactRowSx, gap: 1.25 }}
+                        >
+                          <AppIcon name="notification" size={16} />
+                          <Typography
+                            component="span"
+                            variant="body2"
+                            noWrap
+                            title={notification.title}
+                            sx={{ fontSize: 14, fontWeight: notification.isRead ? 400 : 600 }}
+                          >
+                            {notification.title}
+                          </Typography>
+                        </ListItemButton>
+                      ) : (
                         <ListItem
                           key={notification.id}
                           component={ListItemButton}
@@ -368,11 +437,12 @@ export default function Notification() {
                         </ListItem>
                       ))
                     )}
-                    <ListItemButton sx={{ textAlign: 'center', py: `${12}px !important` }} onClick={handleViewAll}>
+                    <ListItemButton component={Link} to={notificationsPath} onClick={handleViewAll} sx={sidebar ? { ...compactRowSx, textAlign: 'center' } : { textAlign: 'center', py: '12px !important' }}>
                       <ListItemText
+                        sx={sidebar ? { my: 0 } : undefined}
                         primary={
-                          <Typography variant="h6" color="primary">
-                            View All
+                          <Typography variant={sidebar ? 'body2' : 'h6'} color="primary" sx={sidebar ? { fontSize: 14 } : undefined}>
+                            View all
                           </Typography>
                         }
                       />
@@ -387,3 +457,15 @@ export default function Notification() {
     </Box>
   );
 }
+
+NotificationDropdown.propTypes = {
+  sidebar: PropTypes.shape({
+    to: PropTypes.string.isRequired,
+    active: PropTypes.bool,
+    rowSx: PropTypes.object,
+    onNavigate: PropTypes.func,
+    popperProps: PropTypes.object
+  }),
+  unreadCountFromAPI: PropTypes.number,
+  refetchUnreadCount: PropTypes.func
+};

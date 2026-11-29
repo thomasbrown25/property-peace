@@ -1,9 +1,9 @@
-export const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'showingScheduled', 'applied', 'lost'];
+export const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'showingScheduled', 'invitedToApply', 'applied', 'lost'];
 export const SHOWING_STATUSES = ['confirmed', 'cancelled', 'completed', 'noShow'];
 const LEAD_TRANSITIONS = {
   new: ['contacted', 'qualified', 'lost'], contacted: ['qualified', 'lost'],
-  qualified: ['showingScheduled', 'applied', 'lost'], showingScheduled: ['qualified', 'applied', 'lost'],
-  applied: [], lost: ['new']
+  qualified: ['showingScheduled', 'lost'], showingScheduled: ['qualified', 'lost'],
+  invitedToApply: [], applied: [], lost: ['new']
 };
 export const allowedLeadStatuses = (current) => [current, ...(LEAD_TRANSITIONS[current] || [])]
   .filter((value, index, all) => all.indexOf(value) === index);
@@ -105,4 +105,6 @@ export function getLeadErrorMessage(error, fallback = 'The request could not be 
   return fallback;
 }
 
-export const titleCaseStatus = (value) => String(value || '').replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase());
+export const titleCaseStatus = (value) => value === 'invitedToApply'
+  ? 'Invited to apply'
+  : String(value || '').replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase());

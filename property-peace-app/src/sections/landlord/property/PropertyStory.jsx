@@ -12,10 +12,13 @@ import {
 } from '@ant-design/icons';
 import MainCard from 'components/MainCard';
 import { selectAllPayments } from 'store/payment/payment.selector';
-import { selectMaintenanceRequests } from 'store/maintenance/maintenance.selector';
-import { format, parseISO, formatDistanceToNow } from 'date-fns';
+import { selectHistoryMaintenances, selectMaintenanceRequests } from 'store/maintenance/maintenance.selector';
+import { format, formatDistanceToNow } from 'date-fns';
 import { formatCurrency } from 'utils/formatters';
+import PropertyRecentActivity from './PropertyRecentActivity';
+import { groupRecentPropertyActivity, parseActivityDate } from './propertyActivityDates.mjs';
 import { darkModeActionButtonSx } from './propertyAccentSx';
+import { paymentActivityTitle } from './propertyFinances.mjs';
 
 const MAINT_STATUS_META = {
   reported:     { label: 'Reported',     color: 'error' },
@@ -36,7 +39,7 @@ const getMaintenanceStatusMeta = (status) => {
 };
 
 const TYPE_META = {
-  money:       { label: 'RENT RECEIVED', icon: <DollarOutlined /> },
+  money:       { label: 'MONEY RECEIVED', icon: <DollarOutlined /> },
   maintenance: { label: 'MAINTENANCE',   color: '#d97706', icon: <ToolOutlined /> },
   lease:       { label: 'LEASE STARTED', color: '#1464CC', icon: <FileTextOutlined /> },
   agent:       { label: 'AGENT',         color: '#7c3aed', icon: <RobotOutlined /> },
@@ -100,18 +103,12 @@ function TimelineDot({ type, isLast }) {
   );
 }
 
-function formatEventDate(raw) {
-  try {
-    const d = typeof raw === 'string' ? parseISO(raw) : new Date(raw);
-    return `${format(d, 'MMM dd, yyyy').toUpperCase()} · ${formatDistanceToNow(d, { addSuffix: true })}`;
-  } catch {
-    return '';
-  }
+function formatEventDate(date) {
+  return `${format(date, 'MMM dd, yyyy').toUpperCase()} · ${formatDistanceToNow(date, { addSuffix: true })}`;
 }
 
 function StoryItem({ item, isLast }) {
   const theme = useTheme();
-  const navigate = useNavigate();
 
   return (
     <Stack direction="row" spacing={0.5} alignItems="stretch" sx={{ position: 'relative' }}>
@@ -144,78 +141,88 @@ function StoryItem({ item, isLast }) {
           <Typography variant="subtitle2" fontWeight={700} sx={{ fontSize: '0.9375rem', mb: item.description ? 0.25 : 0 }}>
             {item.title}
           </Typography>
-          {item.description && (
-            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.8rem', display: 'block', mb: item.children?.length || item.attachments || item.actions?.length ? 1 : 0 }}>
-              {item.description}
-            </Typography>
-          )}
-
-          {/* Attachments */}
-          {item.attachments > 0 && (
-            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
-              <PaperClipOutlined style={{ fontSize: 12, color: theme.palette.text.secondary }} />
-              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.78rem' }}>
-                {item.attachments} attachment{item.attachments !== 1 ? 's' : ''}
-              </Typography>
-            </Stack>
-          )}
-
-          {/* Sub-items (grouped maintenance tickets) */}
-          {item.children?.length > 0 && (
-            <Stack spacing={0.5} sx={{ mb: 1.25 }}>
-              {item.children.map((child, i) => (
-                <Stack key={i} direction="row" alignItems="center" justifyContent="space-between"
-                  sx={{ bgcolor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'dark' ? 0.045 : 0.025), borderRadius: 1, px: 1.25, py: 0.75 }}>
-                  <Stack direction="row" alignItems="center" spacing={0.75}>
-                    <Chip
-                      label={child.priority}
-                      size="small"
-                      color={child.priority === 'high' ? 'error' : child.priority === 'low' ? 'default' : 'warning'}
-                      sx={{ height: 18, fontSize: '0.6rem', '& .MuiChip-label': { px: 0.5 } }}
-                    />
-                    {child.maintenanceStatus && (
-                      <Chip
-                        label={getMaintenanceStatusMeta(child.maintenanceStatus).label}
-                        size="small"
-                        color={getMaintenanceStatusMeta(child.maintenanceStatus).color}
-                        sx={{ height: 18, fontSize: '0.6rem', '& .MuiChip-label': { px: 0.5 } }}
-                      />
-                    )}
-                    <Typography variant="caption" sx={{ fontSize: '0.8rem' }}>{child.title}</Typography>
-                  </Stack>
-                  <Typography variant="caption" color="text.disabled" sx={{ fontSize: '0.72rem', flexShrink: 0, ml: 1 }}>
-                    {child.status}
-                  </Typography>
-                </Stack>
-              ))}
-            </Stack>
-          )}
-
-          {/* Action buttons */}
-          {item.actions?.length > 0 && (
-            <Stack direction="row" spacing={1} sx={{ mt: item.children?.length ? 0 : 0.5 }}>
-              {item.actions.map((action, i) => (
-                <Button
-                  key={i}
-                  size="small"
-                  variant="outlined"
-                  onClick={() => action.path && navigate(action.path)}
-                  sx={darkModeActionButtonSx(theme.palette.primary.main, {
-                    textTransform: 'none',
-                    fontWeight: 600,
-                    fontSize: '0.8rem',
-                    px: 2,
-                    color: 'text.primary'
-                  })}
-                >
-                  {action.label} {i === 0 ? '→' : ''}
-                </Button>
-              ))}
-            </Stack>
-          )}
+          <StoryItemDetails item={item} />
         </Box>
       </Box>
     </Stack>
+  );
+}
+
+function StoryItemDetails({ item }) {
+  const theme = useTheme();
+  const navigate = useNavigate();
+
+  return (
+    <>
+      {item.description && (
+        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.8rem', display: 'block', overflowWrap: 'anywhere', mb: item.children?.length || item.attachments || item.actions?.length ? 1 : 0 }}>
+          {item.description}
+        </Typography>
+      )}
+
+      {item.attachments > 0 && (
+        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+          <PaperClipOutlined style={{ fontSize: 12, color: theme.palette.text.secondary }} />
+          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.78rem' }}>
+            {item.attachments} attachment{item.attachments !== 1 ? 's' : ''}
+          </Typography>
+        </Stack>
+      )}
+
+      {item.children?.length > 0 && (
+        <Stack spacing={0.5} sx={{ mb: 1.25 }}>
+          {item.children.map((child, i) => (
+            <Stack key={i} direction="row" alignItems="center" justifyContent="space-between" gap={0.5} flexWrap="wrap"
+              sx={{ bgcolor: (t) => alpha(t.palette.text.primary, t.palette.mode === 'dark' ? 0.045 : 0.025), borderRadius: 1, px: 1.25, py: 0.75 }}>
+              <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap" sx={{ minWidth: 0 }}>
+                {child.priority && (
+                  <Chip
+                    label={child.priority}
+                    size="small"
+                    color={child.priority === 'high' ? 'error' : child.priority === 'low' ? 'default' : 'warning'}
+                    sx={{ height: 18, fontSize: '0.6rem', '& .MuiChip-label': { px: 0.5 } }}
+                  />
+                )}
+                {child.maintenanceStatus && (
+                  <Chip
+                    label={getMaintenanceStatusMeta(child.maintenanceStatus).label}
+                    size="small"
+                    color={getMaintenanceStatusMeta(child.maintenanceStatus).color}
+                    sx={{ height: 18, fontSize: '0.6rem', '& .MuiChip-label': { px: 0.5 } }}
+                  />
+                )}
+                <Typography variant="caption" sx={{ fontSize: '0.8rem', overflowWrap: 'anywhere' }}>{child.title}</Typography>
+              </Stack>
+              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.72rem' }}>
+                {child.status}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      )}
+
+      {item.actions?.length > 0 && (
+        <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: item.children?.length ? 0 : 0.5 }}>
+          {item.actions.map((action, i) => (
+            <Button
+              key={i}
+              size="small"
+              variant="outlined"
+              onClick={() => action.path && navigate(action.path)}
+              sx={darkModeActionButtonSx(theme.palette.primary.main, {
+                textTransform: 'none',
+                fontWeight: 600,
+                fontSize: '0.8rem',
+                px: 2,
+                color: 'text.primary'
+              })}
+            >
+              {action.label} {i === 0 ? '→' : ''}
+            </Button>
+          ))}
+        </Stack>
+      )}
+    </>
   );
 }
 
@@ -226,13 +233,9 @@ const RANGES = [
 ];
 
 export default function PropertyStory({ property, propertyId, compact = false }) {
-  const theme = useTheme();
-  const navigate = useNavigate();
-  const [filter, setFilter] = useState('all');
-  const [rangeIdx, setRangeIdx] = useState(0);
-
   const allPayments = useSelector(selectAllPayments);
   const allMaintenance = useSelector(selectMaintenanceRequests);
+  const historyMaintenance = useSelector(selectHistoryMaintenances);
 
   const units = property?.units || property?.Units || [];
   const firstUnit = units[0];
@@ -246,15 +249,11 @@ export default function PropertyStory({ property, propertyId, compact = false })
 
     // ── Rent payment events ──
     (allPayments || [])
-      .filter((p) => (p.propertyId || p.PropertyId) === numericPropertyId)
+      .filter((p) => Number(p.propertyId ?? p.PropertyId) === numericPropertyId)
       .forEach((p) => {
-        const raw = p.paymentDate || p.PaymentDate;
-        if (!raw) return;
-        const tenants = lease?.tenants || lease?.Tenants || [];
-        const t = tenants[0];
-        const tenantName = t
-          ? `${t.firstname || t.Firstname || ''} ${t.lastname || t.Lastname || ''}`.trim()
-          : 'Tenant';
+        const date = parseActivityDate(p.paymentDate ?? p.PaymentDate);
+        if (!date) return;
+        const amount = Number(p.amount ?? p.Amount) || 0;
         const method = p.method || p.Method;
         const markedByLandlord = !!(p.createdByUserId || p.CreatedByUserId);
         const methodLabel = method || (markedByLandlord ? 'Manual entry' : 'ACH');
@@ -262,21 +261,21 @@ export default function PropertyStory({ property, propertyId, compact = false })
         events.push({
           id: `pay-${p.id || p.Id}`,
           type: 'money',
-          date: raw,
-          title: `${tenantName} paid ${formatCurrency(p.amount || p.Amount)} rent`,
-          description: `${methodLabel} · ${source} · auto-applied to ${format(new Date(raw), 'MMMM yyyy')} cycle`,
-          amount: parseFloat(p.amount || p.Amount) || 0
+          date,
+          title: paymentActivityTitle(p, property),
+          description: `${methodLabel} · ${source} · auto-applied to ${format(date, 'MMMM yyyy')} cycle`,
+          amount
         });
       });
 
     // ── Lease start event ──
     if (lease) {
-      const startDate = lease.startDate || lease.StartDate;
-      const endDate = lease.endDate || lease.EndDate;
+      const startDate = parseActivityDate(lease.startDate ?? lease.StartDate);
+      const endDate = parseActivityDate(lease.endDate ?? lease.EndDate);
       const rawLength = lease.leaseLength || lease.LeaseLength;
       const leaseLength = rawLength
         || (startDate && endDate
-          ? Math.round(Math.abs((new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24 * 30.44)))
+          ? Math.round(Math.abs((endDate - startDate) / (1000 * 60 * 60 * 24 * 30.44)))
           : null);
       const autoRenew = lease.autoRenew || lease.AutoRenew || false;
       const tenants = lease.tenants || lease.Tenants || [];
@@ -297,88 +296,92 @@ export default function PropertyStory({ property, propertyId, compact = false })
             rentAmt > 0 ? `${formatCurrency(rentAmt)}/mo` : null,
             deposit > 0 ? `${formatCurrency(deposit)} deposit` : null,
             `auto-renew ${autoRenew ? 'on' : 'off'}`,
-            endDate ? `ends ${format(parseISO(endDate), 'MMM d, yyyy')}` : null
+            endDate ? `ends ${format(endDate, 'MMM d, yyyy')}` : null
           ].filter(Boolean).join(' · '),
         });
       }
     }
 
-    // ── Maintenance events — group same-day tickets into one item ──
-    const propertyMaint = (allMaintenance || []).filter(
-      (m) => (m.propertyId || m.PropertyId) === numericPropertyId
-    );
-
-    // Group by calendar day (YYYY-MM-DD)
-    const maintByDay = {};
-    propertyMaint.forEach((m) => {
-      const raw = m.createdAt || m.CreatedAt || m.dateSubmitted || m.DateSubmitted;
-      if (!raw) return;
-      const dayKey = format(new Date(raw), 'yyyy-MM-dd');
-      if (!maintByDay[dayKey]) maintByDay[dayKey] = [];
-      maintByDay[dayKey].push({ ...m, _raw: raw });
-    });
-
-    Object.entries(maintByDay).forEach(([dayKey, dayItems]) => {
-      const earliest = dayItems[0]._raw; // use earliest as the event date
-      if (dayItems.length === 1) {
-        const m = dayItems[0];
-        const priority = (m.priority || '').toLowerCase();
-        const hasVendor = !!(m.vendorId || m.VendorId || m.vendorName || m.VendorName);
-        const timeStr = format(new Date(m._raw), 'h:mm a');
-        events.push({
-          id: `maint-${m.id || m.Id}`,
-          type: 'maintenance',
-          date: m._raw,
-          title: m.title || m.Title || 'Maintenance request',
-          description: m.description || m.Description || '',
-          children: [{
-            priority,
-            maintenanceStatus: (m.status || m.Status || '').toLowerCase(),
-            title: m.title || m.Title || 'Request',
-            status: hasVendor ? `vendor assigned · ${timeStr}` : `${timeStr}`
-          }],
-          actions: [{ label: 'View ticket', path: `/landlord/maintenance/${m.id || m.Id}` }]
-        });
+    // Overview lists individual tickets; full history retains its per-day summaries.
+    const maintenanceByDay = new Map();
+    for (const m of [...(allMaintenance ?? []), ...(historyMaintenance ?? [])]) {
+      if (Number(m.propertyId ?? m.PropertyId) !== numericPropertyId) continue;
+      const date = parseActivityDate(m.createdAtUtc ?? m.CreatedAtUtc ?? m.createdAt ?? m.CreatedAt ?? m.dateSubmitted ?? m.DateSubmitted);
+      if (!date) continue;
+      const id = m.id ?? m.Id;
+      const title = m.title || m.Title || 'Maintenance request';
+      const hasVendor = Boolean(m.vendorId || m.VendorId || m.vendorName || m.VendorName);
+      const time = format(date, 'h:mm a');
+      const item = {
+        id: `maint-${id}`,
+        type: 'maintenance',
+        date,
+        title,
+        description: m.description || m.Description || '',
+        children: [{
+          priority: (m.priority || m.Priority || '').toLowerCase(),
+          maintenanceStatus: (m.status || m.Status || '').toLowerCase(),
+          title,
+          status: hasVendor ? `vendor assigned · ${time}` : time
+        }],
+        actions: [{ label: 'View ticket', path: `/landlord/maintenance/${id}` }]
+      };
+      if (compact) {
+        events.push(item);
       } else {
-        // Multiple tickets on same day — combine
-        const titles = dayItems.map((m) => m.title || m.Title || 'Request').join(' · ');
-        events.push({
-          id: `maint-day-${dayKey}`,
-          type: 'maintenance',
-          date: earliest,
-          title: `${dayItems.length} maintenance tickets opened`,
-          description: titles,
-          children: dayItems.map((m) => {
-            const priority = (m.priority || '').toLowerCase();
-            const hasVendor = !!(m.vendorId || m.VendorId || m.vendorName || m.VendorName);
-            const timeStr = format(new Date(m._raw), 'h:mm a');
-            return {
-              priority,
-              maintenanceStatus: (m.status || m.Status || '').toLowerCase(),
-              title: m.title || m.Title || 'Request',
-              status: hasVendor ? `vendor assigned · ${timeStr}` : timeStr
-            };
-          }),
-          actions: [{ label: 'Assign vendors', path: `/landlord/maintenances` }]
-        });
+        const key = format(date, 'yyyy-MM-dd');
+        if (!maintenanceByDay.has(key)) maintenanceByDay.set(key, []);
+        maintenanceByDay.get(key).push(item);
       }
-    });
+    }
 
-    return events.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [allPayments, allMaintenance, numericPropertyId, lease, leaseId, firstUnit]);
+    for (const [key, dayItems] of maintenanceByDay) {
+      if (dayItems.length === 1) {
+        events.push(dayItems[0]);
+        continue;
+      }
+      const [latest] = dayItems.sort((a, b) => b.date - a.date);
+      events.push({
+        id: `maint-day-${key}`,
+        type: 'maintenance',
+        date: latest.date,
+        title: `${dayItems.length} maintenance tickets opened`,
+        description: dayItems.map((item) => item.title).join(' · '),
+        children: dayItems.flatMap((item) => item.children),
+        actions: [{ label: 'Assign vendors', path: '/landlord/maintenances' }]
+      });
+    }
 
-  // Apply time range filter
+    return events.sort((a, b) => b.date - a.date);
+  }, [allPayments, allMaintenance, historyMaintenance, numericPropertyId, property, lease, leaseId, firstUnit, compact]);
+
+  if (compact) {
+    return (
+      <PropertyRecentActivity
+        groups={groupRecentPropertyActivity(items)}
+        propertyId={propertyId}
+        getIcon={(type) => (TYPE_META[type] || TYPE_META.maintenance).icon}
+        renderDetails={(item) => <StoryItemDetails item={item} />}
+      />
+    );
+  }
+
+  return <PropertyActivityHistory items={items} />;
+}
+
+function PropertyActivityHistory({ items }) {
+  const theme = useTheme();
+  const [filter, setFilter] = useState('all');
+  const [rangeIdx, setRangeIdx] = useState(0);
   const rangeFiltered = useMemo(() => {
     const months = RANGES[rangeIdx].months;
     if (!months) return items;
     const cutoff = new Date();
     cutoff.setMonth(cutoff.getMonth() - months);
-    return items.filter((i) => new Date(i.date) >= cutoff);
+    return items.filter((i) => i.date >= cutoff);
   }, [items, rangeIdx]);
 
   const filtered = filter === 'all' ? rangeFiltered : rangeFiltered.filter((i) => i.type === filter);
-  // Keep derivation and filters identical on both pages; only the overview trims the result.
-  const visibleItems = compact ? filtered.slice(0, 5) : filtered;
 
   // Range toggle (CashFlow style)
   const rangeToggle = (
@@ -450,18 +453,7 @@ export default function PropertyStory({ property, propertyId, compact = false })
           </Typography>
         </Box>
       }
-      secondary={
-        <Stack direction="row" alignItems="center" spacing={1}>
-          {rangeToggle}
-          <Typography
-            component="span"
-            onClick={() => navigate(`/landlord/property-activity/${propertyId}`)}
-            sx={{ fontSize: '0.8rem', fontWeight: 500, color: 'primary.main', cursor: 'pointer', whiteSpace: 'nowrap', '&:hover': { textDecoration: 'underline' } }}
-          >
-            View all →
-          </Typography>
-        </Stack>
-      }
+      secondary={rangeToggle}
       contentSX={{ pt: 1 }}
       border={false}
       sx={{
@@ -481,8 +473,8 @@ export default function PropertyStory({ property, propertyId, compact = false })
         </Box>
       ) : (
         <Stack>
-          {visibleItems.map((item, idx) => (
-            <StoryItem key={item.id} item={item} isLast={idx === visibleItems.length - 1} />
+          {filtered.map((item, idx) => (
+            <StoryItem key={item.id} item={item} isLast={idx === filtered.length - 1} />
           ))}
         </Stack>
       )}

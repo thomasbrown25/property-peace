@@ -355,7 +355,7 @@ export default function UpcomingTab({ propertyId, mutationVersion, onMutation, r
   const propertyScopeControl = (
     <Box
       aria-label="Property scope"
-      sx={{ height: 40, px: 1.4, display: 'flex', alignItems: 'center', border: `1px solid ${theme.palette.divider}`, borderRadius: 1.75 }}
+      sx={{ minHeight: 32, px: 1.4, display: 'flex', alignItems: 'center', bgcolor: 'background.paper', border: `1px solid ${theme.palette.divider}`, borderRadius: 1.75 }}
     >
       <Typography noWrap sx={{ fontSize: '0.82rem', color: 'text.secondary' }}>
         {propertyId ? `Selected property (${propertyId})` : 'All properties'}

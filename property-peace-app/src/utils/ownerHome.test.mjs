@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { getOwnerNextStep, getOwnerProperties, getPropertyMonthRent } from './ownerHome.js';
+import { getOwnerAttentionItems, getOwnerNextStep, getOwnerProperties, getPropertyMonthRent } from './ownerHome.js';
 import { buildTodayReminders } from './taskWorkspace.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +35,54 @@ test('an empty or loading portfolio never creates a task card without a reminder
   assert.equal(getOwnerNextStep({ properties: [] }), null);
 });
 
+test('needs attention prioritizes urgent maintenance and real overdue rent while preserving today’s reminder', () => {
+  const items = getOwnerAttentionItems({
+    maintenanceRequests: [
+      { Id: 8, Title: 'Repair furnace', Priority: 'high', Status: 'inProgress' },
+      { id: 9, priority: 'high', status: 'resolved' },
+      { id: 10, priority: 'medium', status: 'submitted' }
+    ],
+    rentSummary: { expectedThisMonth: 1200, collectedThisMonth: 1200, overdue: 350 },
+    reminders: [
+      { title: 'Rent due · Elm House', type: 'rent', leaseId: 'lease/30' },
+      { title: 'Check smoke alarm', type: 'maintenance' }
+    ]
+  });
+
+  assert.deepEqual(items, [
+    { key: 'urgent-maintenance', label: '1 urgent maintenance request', detail: 'Repair furnace', href: '/landlord/maintenance/8' },
+    { key: 'overdue-rent', label: '$350.00 in overdue rent', href: '/landlord/leases?view=overdue' },
+    { key: 'scheduled-today', label: 'Rent due · Elm House', detail: 'Scheduled for today', href: '/landlord/leases/lease%2F30' }
+  ]);
+  assert.deepEqual(getOwnerAttentionItems({ rentSummary: { expectedThisMonth: 1200, collectedThisMonth: 0, overdue: 0 } }), []);
+  assert.deepEqual(getOwnerAttentionItems({ rentSummary: { propertyId: 1, expectedThisMonth: 1200, collectedThisMonth: 0, overdue: 1200 } }), []);
+});
+
+test('needs attention groups leases ending within 90 days and distinguishes long-term vacancies from other units', () => {
+  const now = new Date('2026-11-29T22:00:00Z');
+  const currentLease = { isActive: true, startDate: '2026-01-01' };
+  const items = getOwnerAttentionItems({
+    properties: [
+      { id: 1, name: 'Oak', units: [
+        { id: 11, lease: { ...currentLease, id: 101, endDate: '2026-11-29' } },
+        { id: 12, leases: [{ ...currentLease, id: 102, endDate: '2027-02-27' }] },
+        { id: 13, lease: { ...currentLease, id: 103, endDate: '2027-02-28' } }
+      ] },
+      { Id: 2, Name: 'Elm', Units: [{ Id: 21, Lease: { ...currentLease, IsDeleted: true } }] },
+      { id: 3, units: [{ id: 31, rentalMode: 'shortTerm' }] },
+      { id: 4, units: [{ id: 41, leases: [{ ...currentLease, startDate: '2026-12-15' }] }] },
+      { id: 5, isActive: false, units: [{ id: 51 }] },
+      { id: 6, units: [{ id: 61, status: 'draft' }] },
+      { id: 7, units: [] }
+    ]
+  }, now);
+
+  assert.deepEqual(items, [
+    { key: 'expiring-leases', label: '2 leases expiring soon', detail: undefined, href: '/landlord/leases?view=renewals' },
+    { key: 'unleased-properties', label: '1 property without an active lease', detail: 'Elm', href: '/landlord/property/2' }
+  ]);
+});
+
 test('property rows support PascalCase data and address fallbacks', () => {
   assert.deepEqual(getOwnerProperties([{ Id: 'A', Name: 'Oak', Units: [{ Id: 'U', rentalMode: 'shortTerm' }] }]), [
     { id: 'A', name: 'Oak', address: '', imageUrl: null, original: { Id: 'A', Name: 'Oak', Units: [{ Id: 'U', rentalMode: 'shortTerm' }] }, isSingleUnit: false, activeLeaseCount: 0, href: '/landlord/property/A', shortStayHref: '/landlord/property/A/unit/U/short-stay' }
@@ -44,7 +92,7 @@ test('property rows support PascalCase data and address fallbacks', () => {
   ]);
 });
 
-test('today chooses a house for single-unit properties and a building for multifamily properties', () => {
+test('today uses the branded house and building artwork with matching fallback icons', () => {
   const properties = getOwnerProperties([
     { id: 1, propertyType: 'single-family' },
     { id: 2, PropertyType: 'SingleFamily' },
@@ -54,7 +102,9 @@ test('today chooses a house for single-unit properties and a building for multif
   ]);
 
   assert.deepEqual(properties.map(({ id, isSingleUnit }) => [id, isSingleUnit]), [[1, true], [2, true], [3, false], [4, false], [5, false]]);
-  assert.match(source('sections/landlord/dashboard/OwnerTodayHome.jsx'), /<AppIcon name=\{property\.isSingleUnit \? 'house' : 'properties'\} size=\{property\.isSingleUnit \? 18 : undefined\}/);
+  const home = source('sections/landlord/dashboard/OwnerTodayHome.jsx');
+  assert.match(home, /const propertyIcon = property\.isSingleUnit \? 'house' : 'properties'/);
+  assert.match(home, /<BrandedIcon name=\{propertyIcon\}[^\n]*fallback=\{<AppIcon name=\{propertyIcon\}/);
 });
 
 test('today properties put active leases first and sort names alphabetically within each group', () => {
@@ -114,10 +164,9 @@ test('today property list links the property name and shows rent paid and due da
   assert.match(overview, /rentRecords=\{rentRecords\}/);
 });
 
-test('today home has a single next-step action and no workspaces section', () => {
+test('today home keeps workspaces outside the dashboard overview', () => {
   const home = source('sections/landlord/dashboard/OwnerTodayHome.jsx');
   assert.doesNotMatch(home, /View tasks|Owner workspaces|>Workspaces<|workspaceLinks/);
-  assert.match(home, /to=\{next\.href\}/);
 });
 
 test('overview puts sparse owner home first and keeps advanced cards behind a settings-controlled disclosure', () => {

@@ -1,4 +1,5 @@
 using brownstone_hub_api.Dtos.Application;
+using System.Data;
 using brownstone_hub_api.Data;
 using brownstone_hub_api.Dtos.Notification;
 using brownstone_hub_api.Enums;
@@ -8,6 +9,7 @@ using brownstone_hub_api.Repositories.Units;
 using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Services.ApplicationPdfService;
 using brownstone_hub_api.Services.NotificationService;
+using brownstone_hub_api.Services.Leads;
 using brownstone_hub_api.Services.Timelines;
 using brownstone_hub_api.Services.ActivationFunnel;
 using Azure.Storage.Blobs;
@@ -88,6 +90,10 @@ namespace brownstone_hub_api.Services.ApplicationService
         {
             try
             {
+                if (application.Status == EApplicationStatus.LeaseSigned)
+                    return ServiceResponse<LoadRentalApplicationDto>.CreateError(
+                        "Record the signed lease from the lease page.", "", "", 409);
+
                 var landlordId = await GetCurrentUserIdAsync();
                 if (!landlordId.HasValue)
                 {
@@ -343,6 +349,9 @@ namespace brownstone_hub_api.Services.ApplicationService
                     {
                         return ServiceResponse<LoadRentalApplicationDto>.CreateError("Invalid operation", "You can only update draft applications", "", 400);
                     }
+
+                    if (application.Status is not (null or EApplicationStatus.Draft or EApplicationStatus.Submitted))
+                        return ServiceResponse<LoadRentalApplicationDto>.CreateError("You can save or submit your application.", "", "", 403);
                 }
                 else if (isLandlordOrAdmin)
                 {
@@ -357,8 +366,12 @@ namespace brownstone_hub_api.Services.ApplicationService
                     return ServiceResponse<LoadRentalApplicationDto>.CreateError("Unauthorized", "User does not have permission to update applications", "", 403);
                 }
 
-                await using var activationTransaction = await BeginActivationTransactionAsync();
+                await using var activationTransaction = await BeginActivationTransactionAsync(IsolationLevel.Serializable);
+                if (_dataContext is not null && application.Status == EApplicationStatus.Submitted)
+                    await LeadApplicationLifecycle.LockForApplicationAsync(_dataContext, application.Id);
                 var result = await _applicationRepository.UpdateApplication(application);
+                if (_dataContext is not null)
+                    await LeadApplicationLifecycle.MarkSubmittedAsync(_dataContext, result);
 
                 if (result.Status == EApplicationStatus.Submitted)
                     await TryRecordApplicationCompletedAsync(result, currentUser.Id);
@@ -387,6 +400,10 @@ namespace brownstone_hub_api.Services.ApplicationService
                     Message = "Application updated successfully"
                 };
             }
+            catch (ApplicationLeaseStatusException ex)
+            {
+                return ServiceResponse<LoadRentalApplicationDto>.CreateError(ex.Message, "", "", 409);
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error updating application");
@@ -394,12 +411,12 @@ namespace brownstone_hub_api.Services.ApplicationService
             }
         }
 
-        private async Task<IDbContextTransaction?> BeginActivationTransactionAsync()
+        private async Task<IDbContextTransaction?> BeginActivationTransactionAsync(IsolationLevel isolationLevel = IsolationLevel.ReadCommitted)
         {
             if (_dataContext is null || !_dataContext.Database.IsRelational())
                 return null;
 
-            return await _dataContext.Database.BeginTransactionAsync();
+            return await _dataContext.Database.BeginTransactionAsync(isolationLevel);
         }
 
         private async Task TryRecordApplicationCompletedAsync(LoadRentalApplicationDto result, long actorUserId)
@@ -526,7 +543,9 @@ namespace brownstone_hub_api.Services.ApplicationService
                     };
                 }
 
+                await using var transaction = await BeginActivationTransactionAsync(IsolationLevel.Serializable);
                 var result = await _applicationRepository.DeleteApplication(id);
+                if (transaction is not null) await transaction.CommitAsync();
                 
                 return new ServiceResponse<bool>
                 {
@@ -534,6 +553,10 @@ namespace brownstone_hub_api.Services.ApplicationService
                     Data = result,
                     Message = result ? "Application deleted successfully" : "Failed to delete application"
                 };
+            }
+            catch (ApplicationLeaseStatusException ex)
+            {
+                return ServiceResponse<bool>.CreateError(ex.Message, "", "", 409);
             }
             catch (Exception ex)
             {

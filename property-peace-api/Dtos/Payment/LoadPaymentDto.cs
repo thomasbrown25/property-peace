@@ -33,6 +33,7 @@ namespace brownstone_hub_api.Dtos.Payment
 
         // convenience data for UI
         public string? TenantName { get; set; }
+        public int LeaseTenantCount { get; set; }
         public string? UnitName { get; set; }
         public long? UnitId { get; set; }
         public string? PropertyName { get; set; }

@@ -137,17 +137,21 @@ export function buildApprovedApplicationLeaseContext(application, properties) {
 
   const applicationId = positiveId(application.id ?? application.Id);
   const propertyId = positiveId(application.propertyId ?? application.PropertyId);
-  const unitId = positiveId(application.unitId ?? application.UnitId);
-  if (!applicationId || !propertyId || !unitId) return null;
+  const requestedUnitId = application.unitId ?? application.UnitId;
+  if (!applicationId || !propertyId || (requestedUnitId != null && !positiveId(requestedUnitId)) ||
+      positiveId(application.convertedToLeaseId ?? application.ConvertedToLeaseId)) return null;
 
   const property = properties.find((item) => positiveId(item?.id ?? item?.Id) === propertyId);
   if (!property) return null;
   const units = property.units ?? property.Units;
+  const unitId = requestedUnitId == null
+    ? (units?.length === 1 ? positiveId(units[0].id ?? units[0].Id) : null)
+    : positiveId(requestedUnitId);
   const hasScopedUnits = Array.isArray(units) && units.length > 0;
   const unit = hasScopedUnits
     ? units.find((item) => positiveId(item?.id ?? item?.Id) === unitId)
     : null;
-  if (hasScopedUnits && !unit) return null;
+  if (unitId && hasScopedUnits && !unit) return null;
 
   const applicationContext = { applicationId, propertyId, unitId };
   const firstName = safeTrimmedText(application.firstName ?? application.FirstName, 100);

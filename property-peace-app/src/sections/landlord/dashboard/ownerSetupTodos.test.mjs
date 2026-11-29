@@ -121,7 +121,7 @@ test('blocked browser storage does not throw when reading or clearing a legacy d
   assert.doesNotThrow(() => clearOnlinePaymentSetupDismissal('scope', storage));
 });
 
-test('the setup card sits above Tasks in the desktop right column and provides manual step navigation', () => {
+test('the setup card sits above Needs attention in the desktop right column and provides manual step navigation', () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
   const home = read('./OwnerTodayHome.jsx');
   const todos = read('./OwnerSetupTodos.jsx');

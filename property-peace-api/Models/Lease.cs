@@ -83,6 +83,7 @@ namespace brownstone_hub_api.Models
 
         public Unit Unit { get; set; }
         public ICollection<TenantLease> TenantLeases { get; set; } = [];
+        public ICollection<RentalApplication> SourceApplications { get; set; } = [];
         public ICollection<LeaseLandlord> LeaseLandlords { get; set; } = [];
         public ICollection<LeaseCoSigner> LeaseCoSigners { get; set; } = [];
         public ICollection<LeaseAdditionalSigner> LeaseAdditionalSigners { get; set; } = [];

@@ -28,7 +28,7 @@ const formatDetailDate = (value) => value
   ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value))
   : null;
 
-export default function LeasingPipelinePanel({ resourceType, resourceId, unitId, title = 'Leasing progress', onCreateListing, onCreateLease, showSignatureDetails = true }) {
+export default function LeasingPipelinePanel({ resourceType, resourceId, unitId, title = 'Leasing progress', onCreateListing, onCreateLease, showSignatureDetails = true, hideCreateLeaseAction = false }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const { pipeline, error, isLoading, retry, canLoad } = useLeasingPipeline(resourceType, resourceId, unitId);
@@ -86,7 +86,7 @@ export default function LeasingPipelinePanel({ resourceType, resourceId, unitId,
             <Typography component="h2" variant="h6" fontWeight={750}>{title}</Typography>
             <Typography variant="caption" color="text.secondary">Current lifecycle status for this resource</Typography>
           </Box>
-          {action && (
+          {action && !(hideCreateLeaseAction && pipeline.primaryAction?.code === 'createLease') && (
             <Button
               variant="contained"
               size="small"

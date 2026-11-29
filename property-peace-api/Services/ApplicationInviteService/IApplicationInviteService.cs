@@ -6,6 +6,9 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
     public interface IApplicationInviteService
     {
         Task<ServiceResponse<LoadApplicationInviteDto>> CreateInvite(AddApplicationInviteDto invite);
+        Task<LoadApplicationInviteDto> CreatePendingInviteAsync(AddApplicationInviteDto invite,
+            AddRentalApplicationDto application, long createdBy, long organizationId, long? existingApplicationId = null);
+        Task<bool> SendInviteEmailAsync(LoadApplicationInviteDto invite);
         Task<ServiceResponse<ValidateApplicationInviteTokenDto>> ValidateInviteToken(string token);
         Task<ServiceResponse<List<LoadApplicationInviteDto>>> GetInvitesByPropertyId(long propertyId);
         Task<ServiceResponse<List<LoadApplicationInviteDto>>> GetInvitesByLandlordId();

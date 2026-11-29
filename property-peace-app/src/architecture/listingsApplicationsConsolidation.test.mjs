@@ -4,14 +4,18 @@ import { access, readFile } from 'node:fs/promises';
 
 const source = async (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
-test('Listings owns the combined header and URL-addressable Listings and Applications tabs', async () => {
+test('Listings owns the combined header and URL-addressable Listings, Leads, and Applications tabs', async () => {
   const listings = await source('../pages/landlord/listings.jsx');
 
   assert.match(listings, /title="Listings & Applications"/);
   assert.doesNotMatch(listings, /title="Listing & Applications"/);
   assert.match(listings, /<Tab value="listings" label="Listings"/);
+  assert.match(listings, /<Tab value="leads" label="Leads"/);
   assert.match(listings, /<Tab value="applications" label="Applications"/);
-  assert.match(listings, /searchParams\.get\('tab'\) === 'applications'/);
+  assert.match(listings, /const requestedTab = searchParams\.get\('tab'\)/);
+  assert.match(listings, /\['leads', 'applications'\]\.includes\(requestedTab\)/);
+  assert.match(listings, /next\.set\('tab', nextTab\)/);
+  assert.match(listings, /activeTab === 'leads' && <Leads \/>/);
   assert.match(listings, /<ApplicationsPage hideHeader \/>/);
   assert.match(listings, /const createAction = activeTab === 'applications'[\s\S]*?label: 'New application'[\s\S]*?openApplicationAddDrawer\(\)[\s\S]*?label: 'Add listing'[\s\S]*?navigate\('\/landlord\/listings\/add'\)/);
   assert.match(listings, /<ActionsDrawer\s+key=\{activeTab\}[\s\S]*?actions=\{\[createAction\]\}/);

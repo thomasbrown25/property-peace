@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 
 import {
   LEAD_STATUSES,
+  allowedLeadStatuses,
   buildLeadQuery,
   formatZonedDateTime,
   getLeadErrorMessage,
   normalizeInquiryResult,
+  titleCaseStatus,
   toUtcIso,
   toZonedLocalInput
 } from './leads.js';
@@ -15,7 +17,15 @@ test('buildLeadQuery sends only the lead pipeline contract filters', () => {
   assert.equal(buildLeadQuery({ status: 'qualified', ownerUserId: '12', listingId: 34, followUpFromUtc: '2026-08-06T00:00:00Z', source: 'referral' }),
     '?status=qualified&ownerUserId=12&listingId=34&followUpFromUtc=2026-08-06T00%3A00%3A00Z');
   assert.equal(buildLeadQuery({ status: 'all', ownerUserId: '', listingId: 0 }), '');
-  assert.deepEqual(LEAD_STATUSES, ['new', 'contacted', 'qualified', 'showingScheduled', 'applied', 'lost']);
+  assert.deepEqual(LEAD_STATUSES, ['new', 'contacted', 'qualified', 'showingScheduled', 'invitedToApply', 'applied', 'lost']);
+  assert.equal(buildLeadQuery({ status: 'invitedToApply' }), '?status=invitedToApply');
+});
+
+test('invitation and application submission statuses follow saved actions', () => {
+  assert.equal(titleCaseStatus('invitedToApply'), 'Invited to apply');
+  assert.deepEqual(allowedLeadStatuses('qualified'), ['qualified', 'showingScheduled', 'lost']);
+  assert.deepEqual(allowedLeadStatuses('invitedToApply'), ['invitedToApply']);
+  assert.deepEqual(allowedLeadStatuses('applied'), ['applied']);
 });
 
 test('formats UTC instants in an explicit timezone and never relabels local input as UTC', () => {

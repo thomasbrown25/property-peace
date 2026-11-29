@@ -6,7 +6,9 @@ namespace brownstone_hub_api.Services.ESignatureService;
 public static class LeaseSignatureAnchors
 {
     public const string Landlord = "Landlord Signature";
-    public static string Tenant(long tenantId) => $"Tenant Signature {tenantId}";
+    public static string Tenant(long tenantId) => tenantId < 0
+        ? $"Applicant Signature {-tenantId}"
+        : $"Tenant Signature {tenantId}";
 }
 
 public sealed record LeaseSignatureSlot(string Anchor, long TenantId);

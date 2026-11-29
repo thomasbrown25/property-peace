@@ -156,6 +156,13 @@ describe('buildLeaseChecklistCards', () => {
 });
 
 describe('buildLeaseMoveInReadiness', () => {
+  it('recognizes a recorded signed PDF without fabricating individual signer events', () => {
+    const readiness = buildLeaseMoveInReadiness({
+      leaseAgreement: { signatureStatus: 4, signatureCompletedAt: '2026-11-29T17:00:00Z', signedDocumentBlobName: 'signed.pdf' }
+    });
+    assert.equal(readiness.steps.find((step) => step.key === 'signatures').detail, 'Signed agreement recorded');
+  });
+
   const completeInput = {
     lease: {
       Id: 136,

@@ -30,7 +30,7 @@ public sealed record LeadPipelineResult(IReadOnlyList<LeadPipelineItem> Items, L
 public sealed record LeadDetail(long Id, long ListingId, long PropertyId, long? UnitId, string Name, string Email,
     string? Phone, bool ContactVerified, LeadStatus Status, long? OwnerUserId, long? AssignedTeamMemberId,
     DateTime? NextFollowUpAtUtc, long? RentalApplicationId, DateTime CreatedAtUtc, DateTime UpdatedAtUtc,
-    string ConcurrencyToken, LeadPreScreenResponseDto? PreScreenResponse = null);
+    string ConcurrencyToken, LeadPreScreenResponseDto? PreScreenResponse = null, bool CanInviteToApply = false);
 public sealed record LeadPreScreenResponseDto(DateOnly? MoveInDate, int? Occupants, bool? HasPets, bool? Smoking,
     string? IncomeRange, DateTime? RequestedShowingAtUtc);
 public sealed record PreScreenQuestion(string Key, string Explanation, bool Optional,
@@ -63,7 +63,7 @@ public sealed record RescheduleShowingRequest(long AvailabilityId, string TimeZo
 public sealed record CompleteShowingRequest(bool NoShow, string ConcurrencyToken);
 public sealed record ShowingDto(long Id, long LeadId, long ListingId, long AvailabilityId,
     DateTime StartsAtUtc, DateTime EndsAtUtc, ShowingStatus Status, string ConcurrencyToken);
-public sealed record ApplicationLinkDto(long ApplicationId, long LeadId, string Status);
+public sealed record ApplicationLinkDto(long ApplicationId, long LeadId, string Status, bool? InvitationDelivered = null);
 
 public static class PreScreenQuestionCatalog
 {

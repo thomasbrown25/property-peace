@@ -8,6 +8,8 @@ namespace brownstone_hub_api.Services.LeaseService
         Task<ServiceResponse<LoadLeaseDto>> AddOrUpdateLease(UpdateLeaseDto lease);
         Task<ServiceResponse<LoadLeaseDto>> GetLease(long unitId);
         Task<ServiceResponse<LoadLeaseDto>> GetLeaseById(long leaseId);
+        Task<ServiceResponse<LoadLeaseDto>> RecordSignedApplicationLeaseAsync(
+            long leaseId, long documentId, CancellationToken cancellationToken);
         Task<ServiceResponse<List<LoadLeaseDto>>> GetLeasesByLandlordId(long landlordId);
         Task<ServiceResponse<LoadLeaseDto>> GetActiveLease(long propertyId);
         Task<ServiceResponse<LoadLeaseDto>> DeleteLease(long leaseId, DeleteLeaseOptionsDto? options = null);

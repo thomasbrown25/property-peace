@@ -18,6 +18,7 @@ import {
   useTheme
 } from '@mui/material';
 import { DollarOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
 
 import { useOrganization } from 'contexts/OrganizationContext';
 import axiosServices from 'utils/axios';
@@ -227,28 +228,27 @@ export default function OnlinePaymentTransactions() {
 
       {dashboardError && <Alert severity="error" sx={{ mb: 2 }}>{dashboardError}</Alert>}
 
-      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.1} sx={{ mb: 2.5, width: '100%' }}>
+      <Box sx={{ ...getFilterToolbarGridSx([155, 175]), mb: 2 }}>
         <OutlinedInput
           value={search}
           onChange={changeSearch}
           placeholder="Search payments, properties, renters, methods, or Stripe IDs"
+          type="search"
           size="small"
-          startAdornment={<InputAdornment position="start"><SearchOutlined style={{ fontSize: 14, opacity: 0.55 }} /></InputAdornment>}
+          startAdornment={<InputAdornment position="start"><SearchOutlined /></InputAdornment>}
           inputProps={{ 'aria-label': 'Search Stripe payment transactions' }}
-          sx={{ width: '100%', height: 36, flex: { lg: '0 1 390px' }, minWidth: { lg: 260 }, borderRadius: 1.75, bgcolor: 'background.paper', fontSize: '0.8rem' }}
+          sx={{ ...filterControlSx, ...filterToolbarSearchSx }}
         />
-        <Stack direction="row" spacing={1} sx={{ minWidth: 0, overflowX: 'auto', pb: { xs: 0.25, lg: 0 } }}>
-          <Select value={status} onChange={changeStatus} size="small" sx={{ minWidth: 155, height: 36, borderRadius: 1.75, bgcolor: 'background.paper' }} inputProps={{ 'aria-label': 'Filter by payment status' }}>
-            {STATUS_OPTIONS.map(([value, label]) => (
-              <MenuItem key={value} value={value}>{label}</MenuItem>
-            ))}
-          </Select>
-          <Select value={propertyId} onChange={changeProperty} size="small" sx={{ minWidth: 175, maxWidth: 240, height: 36, borderRadius: 1.75, bgcolor: 'background.paper' }} inputProps={{ 'aria-label': 'Filter by property' }}>
-            <MenuItem value="all">All properties</MenuItem>
-            {properties.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
-          </Select>
-        </Stack>
-      </Stack>
+        <Select value={status} onChange={changeStatus} size="small" sx={filterControlSx} inputProps={{ 'aria-label': 'Filter by payment status' }}>
+          {STATUS_OPTIONS.map(([value, label]) => (
+            <MenuItem key={value} value={value}>{label}</MenuItem>
+          ))}
+        </Select>
+        <Select value={propertyId} onChange={changeProperty} size="small" sx={{ ...filterControlSx, maxWidth: { md: 240 } }} inputProps={{ 'aria-label': 'Filter by property' }}>
+          <MenuItem value="all">All properties</MenuItem>
+          {properties.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
+        </Select>
+      </Box>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2.5 }}>
         <SummaryCard

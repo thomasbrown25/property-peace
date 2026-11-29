@@ -51,10 +51,10 @@ const nextRentDueDate = (leases, billingDueByLease) => {
 function SummaryFact({ label, value }) {
   return (
     <Box sx={{ minWidth: 0 }}>
-      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+      <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', lineHeight: 1.35 }}>
         {label}
       </Typography>
-      <Typography variant="body2" fontWeight={800} sx={{ color: 'text.primary', overflowWrap: 'anywhere' }}>
+      <Typography variant="body2" fontWeight={800} sx={{ color: 'text.primary', lineHeight: 1.4, overflowWrap: 'anywhere' }}>
         {value}
       </Typography>
     </Box>
@@ -102,7 +102,9 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
     billingDueByLease.get(String(lease.id ?? lease.Id))?.paidInFull);
   const nextDueLabel = nextDue ? dateLabel(nextDue) : paidInFull ? 'Paid in full' : hasRentLease ? '—' : 'No lease';
   const billingRentDue = getPropertyBillingRentDue(rentRecords, propertyId);
+  const balance = billingRentDue ?? dueAmount;
   const rentPaid = collectionAvailable && billingRentDue === 0;
+  const showPeriodRemaining = collectionAvailable && expected > 0 && remaining !== balance;
   const showingOverdue = collectionAvailable && !billingProgress && overduePercent < 0;
   const progressPercent = showingOverdue ? overduePercent : percent;
   const collectionValue = (value) => (collectionAvailable ? formatCurrency(value) : '—');
@@ -137,7 +139,6 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
               borderRadius: 3,
               width: '100%',
               height: '100%',
-              minHeight: 300,
               bgcolor: 'brand.forest',
               color: 'common.white'
             }}
@@ -159,7 +160,10 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
                   `linear-gradient(0deg, ${alpha(theme.palette.brand.forest, 0.92)} 0%, ${alpha(theme.palette.brand.forest, 0.52)} 38%, transparent 75%)`
               }}
             />
-            <Stack justifyContent="space-between" sx={{ position: 'relative', height: '100%', minHeight: 300, boxSizing: 'border-box', p: { xs: 2, sm: 2.5 } }}>
+            <Stack
+              justifyContent="space-between"
+              sx={{ position: 'relative', height: '100%', minHeight: { xs: 210, md: 272 }, gap: 2, boxSizing: 'border-box', p: { xs: 2, sm: 2.5 } }}
+            >
               <Chip
                 size="small"
                 icon={<AppIcon name={propertyIcon} size={18} />}
@@ -176,18 +180,18 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
                 <Typography
                   variant="h2"
                   fontWeight={900}
-                  sx={{ mb: 0.5, color: 'common.white', letterSpacing: '-0.04em', overflowWrap: 'anywhere', fontSize: { xs: '1.75rem', sm: '2.25rem' } }}
+                  sx={{ mb: 0.5, color: 'common.white', letterSpacing: '-0.04em', overflowWrap: 'anywhere', fontSize: { xs: '1.5rem', sm: '1.875rem' } }}
                 >
                   {title}
                 </Typography>
                 <Stack direction="row" spacing={1} alignItems="flex-start">
                   <EnvironmentOutlined style={{ marginTop: 3, flexShrink: 0 }} />
-                  <Typography variant="body1" sx={{ color: 'common.white' }}>
+                  <Typography variant="body1" sx={{ color: 'common.white', overflowWrap: 'anywhere' }}>
                     {address || 'No address provided'}
                   </Typography>
                 </Stack>
                 {isSingle && tenantName && (
-                  <Typography variant="body2" sx={{ mt: 1, color: 'common.white' }}>
+                  <Typography variant="body2" sx={{ mt: 0.5, color: 'common.white', overflowWrap: 'anywhere' }}>
                     Tenant · {tenantName}
                   </Typography>
                 )}
@@ -204,119 +208,111 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
           </Box>
         </Grid>
         <Grid size={{ xs: 12, md: 5 }}>
-          <Box sx={{ height: '100%', minHeight: 300, boxSizing: 'border-box', p: { xs: 2, sm: 2.5 }, borderRadius: 3, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' }}>
-            <Stack spacing={1.5}>
-              <Box>
-                <Stack spacing={1.5}>
-                  <Stack direction="row" alignItems="center" spacing={1.5}>
-                    <Box
-                      aria-hidden="true"
-                      sx={{
-                        width: 48,
-                        height: 48,
-                        display: 'grid',
-                        placeItems: 'center',
-                        color: 'brand.teal',
-                        flexShrink: 0
-                      }}
-                    >
-                      <AppIcon name="moneys" size={26} />
-                    </Box>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography variant="caption" sx={{ color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.7 }}>
-                        Due amount
-                      </Typography>
-                      <Typography variant="h3" fontWeight={900} sx={{ color: 'text.primary', lineHeight: 1.1, overflowWrap: 'anywhere' }}>
-                        {collectionValue(billingRentDue ?? dueAmount)}
-                      </Typography>
-                      {!hasLongTermUnits && (
-                        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                          No long-term rent scheduled
-                        </Typography>
-                      )}
-                    </Box>
-                  </Stack>
-                  <Divider />
-                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
-                    <SummaryFact label={`Remaining this ${period}`} value={collectionValue(remaining)} />
-                    <SummaryFact label={`Collected this ${period}`} value={collectionValue(collected)} />
-                    <SummaryFact label="Next due date" value={nextDueLabel} />
-                    <SummaryFact label="Leased rent" value={hasRentLease ? formatLeasedRent(longTermUnits) : 'No lease'} />
-                    <SummaryFact
-                      label={isSingle ? 'Lease start' : 'Units'}
-                      value={isSingle ? dateLabel(firstLease?.startDate ?? firstLease?.StartDate) : String(units.length)}
-                    />
-                    <SummaryFact
-                      label={isSingle ? 'Lease end' : 'Occupied units'}
-                      value={isSingle ? dateLabel(firstLease?.endDate ?? firstLease?.EndDate) : `${occupiedUnits} / ${units.length}`}
-                    />
-                  </Box>
-                  <Box>
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 0.75 }}>
-                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                        Rent collection · {collectionPeriodLabel}
-                      </Typography>
-                      <Typography variant="caption" fontWeight={800} sx={{ color: showingOverdue ? 'error.main' : 'text.primary' }}>
-                        {collectionAvailable && (expected > 0 || showingOverdue) ? `${Math.round(progressPercent)}%` : '—'}
-                      </Typography>
-                    </Stack>
-                    <LinearProgress
-                      aria-label={`Rent collection for ${collectionPeriodLabel}`}
-                      variant={rentLoading ? 'indeterminate' : 'determinate'}
-                      value={collectionAvailable ? Math.abs(progressPercent) : 0}
-                      sx={{
-                        height: 8,
-                        borderRadius: 999,
-                        bgcolor: showingOverdue ? (theme) => alpha(theme.palette.error.main, 0.16) : 'brand.mint',
-                        '& .MuiLinearProgress-bar': { borderRadius: 999, bgcolor: showingOverdue ? 'error.main' : 'brand.teal' }
-                      }}
-                    />
-                    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 1, gap: 1 }}>
-                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                        {rentLoading
-                          ? 'Loading rent collection…'
-                          : rentError || propertyId == null
-                            ? 'Rent collection is unavailable.'
-                            : showingOverdue
-                              ? `${formatCurrency(pastDue)} overdue · ${formatCurrency(collected)} of ${formatCurrency(expected)} collected this month`
-                              : expected > 0
-                                ? `${formatCurrency(collected)} of ${formatCurrency(expected)} collected`
-                                : `No rent scheduled for this ${period}.`}
-                      </Typography>
-                      {rentPaid && (
-                        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: 'success.main', flexShrink: 0 }}>
-                          <CheckOutlined aria-hidden="true" />
-                          <Typography variant="body2" fontWeight={700}>Paid</Typography>
-                        </Stack>
-                      )}
-                    </Stack>
-                  </Box>
-                  {hasLongTermUnits && (
-                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                      <Button
-                        variant="contained"
-                        startIcon={<AppIcon name="dollarCircle" />}
-                        onClick={() => drawer.openPaymentAddDrawer({ property: property || { id: propertyId } })}
-                        sx={{ textTransform: 'none' }}
-                      >
-                        Record a payment
-                      </Button>
-                      {onlinePaymentAction?.showInRentCard && (
-                        <Button
-                          variant="outlined"
-                          startIcon={<AppIcon name={onlinePaymentAction.icon} />}
-                          onClick={onlinePaymentAction.onSelect}
-                          sx={{ textTransform: 'none' }}
-                        >
-                          {onlinePaymentAction.label}
-                        </Button>
-                      )}
-                    </Stack>
-                  )}
-                </Stack>
+          <Stack
+            spacing={1}
+            sx={{ height: '100%', boxSizing: 'border-box', p: 2, borderRadius: 3, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' }}
+          >
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Box aria-hidden="true" sx={{ display: 'flex', color: 'brand.teal', flexShrink: 0 }}>
+                <AppIcon name="moneys" size={26} />
               </Box>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.7 }}>
+                  Due amount
+                </Typography>
+                <Typography variant="h3" fontWeight={900} sx={{ color: 'text.primary', lineHeight: 1.1, overflowWrap: 'anywhere' }}>
+                  {collectionValue(balance)}
+                </Typography>
+                {!hasLongTermUnits && (
+                  <Typography variant="caption" color="text.secondary">
+                    No long-term rent scheduled
+                  </Typography>
+                )}
+              </Box>
+              {rentPaid && (
+                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: 'success.main', flexShrink: 0 }}>
+                  <CheckOutlined aria-hidden="true" />
+                  <Typography variant="body2" fontWeight={700}>Paid</Typography>
+                </Stack>
+              )}
             </Stack>
-          </Box>
+            <Divider />
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 1.5, rowGap: 0.75 }}>
+              <SummaryFact label="Next due date" value={nextDueLabel} />
+              <SummaryFact label="Leased rent" value={hasRentLease ? formatLeasedRent(longTermUnits) : 'No lease'} />
+              <SummaryFact
+                label={isSingle ? 'Lease start' : 'Units'}
+                value={isSingle ? dateLabel(firstLease?.startDate ?? firstLease?.StartDate) : String(units.length)}
+              />
+              <SummaryFact
+                label={isSingle ? 'Lease end' : 'Occupied units'}
+                value={isSingle ? dateLabel(firstLease?.endDate ?? firstLease?.EndDate) : `${occupiedUnits} / ${units.length}`}
+              />
+            </Box>
+            <Stack spacing={0.5}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                <Typography variant="caption" color="text.secondary">
+                  Rent collection · {collectionPeriodLabel}
+                </Typography>
+                <Typography variant="caption" fontWeight={800} sx={{ color: showingOverdue ? 'error.main' : 'text.primary' }}>
+                  {collectionAvailable && (expected > 0 || showingOverdue) ? `${Math.round(progressPercent)}%` : '—'}
+                </Typography>
+              </Stack>
+              <LinearProgress
+                aria-label={`Rent collection for ${collectionPeriodLabel}`}
+                variant={rentLoading ? 'indeterminate' : 'determinate'}
+                value={collectionAvailable ? Math.abs(progressPercent) : 0}
+                sx={{
+                  height: 6,
+                  borderRadius: 999,
+                  bgcolor: showingOverdue ? (theme) => alpha(theme.palette.error.main, 0.16) : 'brand.mint',
+                  '& .MuiLinearProgress-bar': { borderRadius: 999, bgcolor: showingOverdue ? 'error.main' : 'brand.teal' }
+                }}
+              />
+              <Stack direction="row" justifyContent="space-between" gap={0.5} flexWrap="wrap">
+                <Typography variant="caption" color="text.secondary">
+                  {rentLoading
+                    ? 'Loading rent collection…'
+                    : rentError || propertyId == null
+                      ? 'Rent collection is unavailable.'
+                      : showingOverdue
+                        ? `${formatCurrency(pastDue)} overdue · ${formatCurrency(collected)} of ${formatCurrency(expected)} collected this month`
+                        : expected > 0
+                          ? `${formatCurrency(collected)} of ${formatCurrency(expected)} collected`
+                          : `No rent scheduled for this ${period}.`}
+                </Typography>
+                {showPeriodRemaining && (
+                  <Typography variant="caption" color="text.secondary">
+                    {formatCurrency(remaining)} remaining this {period}
+                  </Typography>
+                )}
+              </Stack>
+            </Stack>
+            {hasLongTermUnits && (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button
+                  variant="contained"
+                  startIcon={<AppIcon name="dollarCircle" />}
+                  size="small"
+                  onClick={() => drawer.openPaymentAddDrawer({ property: property || { id: propertyId } })}
+                  sx={{ textTransform: 'none', minHeight: 32 }}
+                >
+                  Record a payment
+                </Button>
+                {onlinePaymentAction?.showInRentCard && (
+                  <Button
+                    variant="outlined"
+                    startIcon={<AppIcon name={onlinePaymentAction.icon} />}
+                    size="small"
+                    onClick={onlinePaymentAction.onSelect}
+                    sx={{ textTransform: 'none', minHeight: 32 }}
+                  >
+                    {onlinePaymentAction.label}
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </Stack>
         </Grid>
       </Grid>
     </Box>

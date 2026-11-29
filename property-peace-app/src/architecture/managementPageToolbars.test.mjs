@@ -76,6 +76,77 @@ test('application controls use the shared field surface on a bare toolbar above 
   assert.doesNotMatch(applications, /\{hideHeader && scopedApplications\.length > 0 && \([\s\S]{0,500}New application/);
 });
 
+test('Listings and Applications share the Properties table styles and align headers with rows', async () => {
+  for (const [pageName, tableName] of [['listings', 'listing'], ['applications', 'application']]) {
+    const page = await source(`../pages/landlord/${pageName}.jsx`);
+    const columns = `${tableName.toUpperCase()}_TABLE_COLUMNS`;
+
+    assert.match(page, /const tableStyles = getManagementGridTableStyles\(theme\)/);
+    assert.match(page, new RegExp(`data-testid="${tableName}-table"[^>]*sx=\\{tableStyles.container\\}`));
+    assert.match(page, new RegExp(`\\.\\.\\.tableStyles.header, gridTemplateColumns: ${columns}`));
+    assert.match(page, new RegExp(`\\.\\.\\.rowSx,[\\s\\S]*?md: 'grid'[\\s\\S]*?gridTemplateColumns: ${columns}`));
+    assert.match(page, /sx=\{tableStyles.heading\}/);
+    assert.match(page, /rowSx=\{tableStyles.row\}/);
+  }
+});
+
+test('Notifications uses the shared search and filter layout above its list', async () => {
+  const notifications = await source('../pages/landlord/notifications.jsx');
+  const start = notifications.indexOf('data-testid="notification-filters"');
+  const end = notifications.indexOf('{/* Notification list */}', start);
+
+  assert.ok(start >= 0 && end > start);
+  const toolbar = notifications.slice(start, end);
+  assert.match(toolbar, /'& \.MuiOutlinedInput-root': filterControlSx/);
+  assert.match(toolbar, /<Box sx=\{getFilterToolbarGridSx\(/);
+  assert.match(toolbar, /placeholder="Search notifications"[\s\S]*?sx=\{filterToolbarSearchSx\}/);
+  assert.match(toolbar, /<PropertySelect[\s\S]*?value=\{filterType\}[\s\S]*?value=\{dateFrom\}[\s\S]*?value=\{dateTo\}/);
+  assert.match(toolbar, /onClick=\{resetFilters\}/);
+});
+
+test('Documents uses the Properties toolbar and table styles while keeping its document filters', async () => {
+  const documents = await source('../pages/landlord/documents.jsx');
+  expectBareFiltersBeforeTable(documents, 'documents-filters', 'documents-table', 'Search documents');
+  assert.match(documents, /getFilterToolbarGridSx\([^)]+\)[\s\S]*?sx=\{filterToolbarSearchSx\}/);
+  assert.match(documents, /<PropertySelect[\s\S]*?<UnitSelect[\s\S]*?value=\{categoryFilter\}[\s\S]*?value=\{timespanFilter\?\.timespan/);
+  assert.match(documents, /getManagementGridTableStyles\(theme\)/);
+  assert.match(documents, /data-testid="documents-table"[\s\S]*?\.\.\.tableStyles.container/);
+  assert.match(documents, /<TableRow key=\{file\.id\} sx=\{tableStyles\.row\}/);
+});
+
+test('Notifications, Finances, and Leases share the Listings & Applications tab styling', async () => {
+  const pages = ['notifications', 'finances', 'leases', 'listings'];
+  const sources = await Promise.all(pages.map((page) => source(`../pages/landlord/${page}.jsx`)));
+
+  for (const [index, page] of sources.entries()) {
+    assert.match(page, /sx=\{recordTabsSx\}>\s*<Tabs\s+value=\{(?:activeTab|filterReadStatus)\}/, pages[index]);
+  }
+});
+
+test('Notifications shares the Properties table styles while retaining compact rows', async () => {
+  const notifications = await source('../pages/landlord/notifications.jsx');
+  const list = notifications.slice(notifications.indexOf('data-testid="notification-list"'));
+
+  assert.match(notifications, /const tableStyles = getManagementGridTableStyles\(theme\)/);
+  assert.match(list, /data-testid="notification-list" sx=\{tableStyles.container\}/);
+  assert.match(list, /\.\.\.tableStyles.header, display: 'block'/);
+  assert.match(list, /sx=\{tableStyles.heading\}>\{group.label\}/);
+  assert.match(list, /\.\.\.tableStyles.row,[\s\S]*?py: 0\.875/);
+  assert.doesNotMatch(list, /<Avatar\b|<Divider\b/);
+});
+
+test('Notifications paginates the filtered date-ordered list and resets the page when filters change', async () => {
+  const notifications = await source('../pages/landlord/notifications.jsx');
+  const list = notifications.slice(notifications.indexOf('data-testid="notification-list"'));
+
+  assert.match(notifications, /const PAGE_SIZE = 10;/);
+  assert.match(notifications, /setPage\(0\);\s*\}, \[searchQuery, filterType, filterReadStatus, selectedPropertyId, dateFrom, dateTo\]\)/);
+  assert.match(notifications, /groupNotifications\(filteredNotifications\)\.flatMap[\s\S]*?paginateRows\(orderedNotifications, page, PAGE_SIZE\)/);
+  assert.match(notifications, /const groupedNotifications = groupNotifications\(visibleNotifications\)/);
+  assert.match(list, /\{pageCount > 1 && \([\s\S]*?Showing \{start\}–\{end\} of \{filteredNotifications.length\}/);
+  assert.match(list, /<Pagination count=\{pageCount\} page=\{visiblePage \+ 1\}/);
+});
+
 test('core management controls are bare and separate from their result surfaces', async () => {
   const pages = await Promise.all([
     source('../pages/landlord/maintenances.jsx'),
@@ -134,6 +205,22 @@ test('finance tab controls are bare and separate from finance result surfaces', 
   expectations.forEach(([filterId, tableId, placeholder], index) => {
     expectBareFiltersBeforeTable(tabs[index], filterId, tableId, placeholder);
   });
+});
+
+test('Finances and Leases use the Properties search and filter styles', async () => {
+  const [finances, transactions, stripe, leases] = await Promise.all([
+    source('../pages/landlord/finances.jsx'),
+    source('../components/filters/TransactionFilterToolbar.jsx'),
+    source('../sections/landlord/payments/OnlinePaymentTransactions.jsx'),
+    source('../pages/landlord/leases.jsx')
+  ]);
+
+  assert.match(finances, /data-testid="finance-scope-filters"[\s\S]*?getFilterToolbarGridSx/);
+  for (const toolbar of [transactions, stripe, leases]) {
+    assert.match(toolbar, /getFilterToolbarGridSx\([\s\S]*?<OutlinedInput[\s\S]*?\.\.\.filterControlSx, \.\.\.filterToolbarSearchSx/);
+  }
+  assert.match(transactions, /<Popover[\s\S]*?<AdvancedFilterFields filters=\{filters\}[\s\S]*?<Drawer[\s\S]*?<AdvancedFilterFields filters=\{filters\}/);
+  assert.match(leases, /data-testid="lease-agreement-filters"[\s\S]*?fullWidth[\s\S]*?sx=\{filterControlSx\}/);
 });
 
 test('tax center expense controls are bare and separate from the expense table', async () => {

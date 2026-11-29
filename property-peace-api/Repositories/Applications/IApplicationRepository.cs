@@ -3,6 +3,8 @@ using brownstone_hub_api.Enums;
 
 namespace brownstone_hub_api.Repositories.Applications
 {
+    public sealed class ApplicationLeaseStatusException(string message) : InvalidOperationException(message);
+
     public interface IApplicationRepository
     {
         Task<LoadRentalApplicationDto> AddApplication(AddRentalApplicationDto application, long landlordId, long? organizationId = null);
