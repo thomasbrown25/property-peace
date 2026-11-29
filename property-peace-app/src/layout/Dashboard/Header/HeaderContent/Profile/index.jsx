@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import PropTypes from 'prop-types';
 import { useNavigate } from 'react-router';
 
 // material-ui
@@ -30,9 +31,17 @@ import { useOrganization } from 'contexts/OrganizationContext';
 import LogoutOutlined from '@ant-design/icons/LogoutOutlined';
 import avatar1 from 'assets/images/users/avatar-1.png';
 
+const sidebarMenuRowSx = {
+  height: 40,
+  px: 2,
+  py: 0,
+  '& .MuiListItemIcon-root': { minWidth: 32, flexShrink: 0, justifyContent: 'center' },
+  '& .MuiListItemText-root': { my: 0 }
+};
+
 // ==============================|| HEADER CONTENT - PROFILE ||============================== //
 
-export default function Profile() {
+export default function Profile({ sidebar = false, popperProps } = {}) {
   const navigate = useNavigate();
 
   const { logout, user } = useAuth();
@@ -121,7 +130,10 @@ export default function Profile() {
     }
   };
 
-  const displayName = `${user?.firstname || user?.FirstName || ''} ${user?.lastname || user?.LastName || ''}`.trim();
+  const firstName = user?.firstname || user?.firstName || user?.FirstName;
+  const lastName = user?.lastname || user?.lastName || user?.LastName;
+  const displayName = [firstName, lastName].filter(Boolean).join(' ').trim();
+  const accountName = displayName || user?.name || user?.email || user?.Email;
   const profileImageUrl = user?.ProfileImageUrl || user?.profileImageUrl;
   // Use profile image if available, otherwise use default avatar
   const avatarSrc = profileImageUrl || avatar1;
@@ -136,10 +148,11 @@ export default function Profile() {
   };
 
   return (
-    <Box sx={{ flexShrink: 0, ml: 0.75 }}>
+    <Box sx={sidebar ? { flex: 1, minWidth: 0 } : { flexShrink: 0, ml: 0.75 }}>
       <ButtonBase
         sx={(theme) => ({
           p: 0.25,
+          ...(sidebar && { width: '100%', justifyContent: 'flex-start', textAlign: 'left' }),
           color: theme.palette.mode === 'dark' ? 'common.white' : 'text.primary',
           bgcolor: open ? (theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'action.selected') : 'transparent',
           borderRadius: 1,
@@ -156,35 +169,23 @@ export default function Profile() {
             '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.1)' }
           })
         })}
-        aria-label="open profile"
+        aria-label={sidebar && accountName ? `Open account menu for ${accountName}` : 'open profile'}
         ref={anchorRef}
         aria-controls={open ? 'profile-grow' : undefined}
         aria-haspopup="true"
         onClick={handleToggle}
       >
-        <Stack direction="row" sx={{ gap: 1.25, alignItems: 'center', p: 0.5 }}>
-          {profileImageUrl ? (
-            <Avatar 
-              alt={displayName || 'profile user'} 
-              src={profileImageUrl} 
-              size="sm"
-            >
-              {initials}
-            </Avatar>
-          ) : (
-            <Avatar 
-              alt={displayName || 'profile user'} 
-              src={avatar1} 
-              size="sm"
-            >
-              {initials}
-            </Avatar>
-          )}
+        <Stack direction="row" sx={{ gap: 1.25, alignItems: 'center', minWidth: 0, p: 0.5 }}>
+          <Avatar alt={displayName || 'profile user'} src={avatarSrc} size="sm" sx={{ flexShrink: 0 }}>
+            {initials}
+          </Avatar>
           <Typography
-            variant="subtitle1"
-            sx={(theme) => ({ textTransform: 'capitalize', color: theme.palette.mode === 'dark' ? 'common.white' : 'text.primary' })}
+            variant={sidebar ? 'body2' : 'subtitle1'}
+            sx={(theme) => sidebar
+              ? { color: 'inherit', fontSize: 14, lineHeight: 1.3, minWidth: 0, overflowWrap: 'anywhere' }
+              : { textTransform: 'capitalize', color: theme.palette.mode === 'dark' ? 'common.white' : 'text.primary' }}
           >
-            {displayName || user?.name || user?.email || user?.Email}
+            {accountName}
           </Typography>
         </Stack>
       </ButtonBase>
@@ -205,6 +206,7 @@ export default function Profile() {
             }
           ]
         }}
+        {...popperProps}
       >
         {({ TransitionProps }) => (
           <Transitions type="grow" position="top-right" in={open} {...TransitionProps}>
@@ -274,6 +276,7 @@ export default function Profile() {
                               sx={{
                                 py: 1.25,
                                 px: 2.5,
+                                ...(sidebar && sidebarMenuRowSx),
                                 '&:hover': { bgcolor: 'action.hover' },
                                 ...(isCurrent && {
                                   bgcolor: 'action.selected',
@@ -282,25 +285,24 @@ export default function Profile() {
                               }}
                             >
                               <Box sx={{ display: 'flex', alignItems: 'center', width: '100%' }}>
-                                <Box
-                                  sx={{
-                                    width: 32,
-                                    height: 32,
-                                    borderRadius: '50%',
-                                    bgcolor: 'primary.lighter',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    mr: 1.5,
-                                    flexShrink: 0
-                                  }}
-                                >
-                                  <Typography variant="caption" sx={{ fontWeight: 600, color: 'primary.main' }}>
-                                    {org.name?.charAt(0)?.toUpperCase() || 'O'}
-                                  </Typography>
-                                </Box>
+                                <ListItemIcon sx={{ mr: sidebar ? 0 : 1.5 }}>
+                                  <Box
+                                    sx={{
+                                      width: sidebar ? 24 : 32,
+                                      height: sidebar ? 24 : 32,
+                                      borderRadius: '50%',
+                                      bgcolor: 'primary.lighter',
+                                      display: 'grid',
+                                      placeItems: 'center'
+                                    }}
+                                  >
+                                    <Typography variant="caption" sx={{ fontWeight: 600, color: 'primary.main' }}>
+                                      {org.name?.charAt(0)?.toUpperCase() || 'O'}
+                                    </Typography>
+                                  </Box>
+                                </ListItemIcon>
                                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                                  <Typography variant="body2" sx={{ fontWeight: isCurrent ? 600 : 400 }}>
+                                  <Typography variant={sidebar ? 'body1' : 'body2'} noWrap={sidebar} title={sidebar ? org.name : undefined} sx={{ fontWeight: isCurrent ? 600 : 400 }}>
                                     {org.name}
                                   </Typography>
                                   {org.description && (
@@ -319,26 +321,30 @@ export default function Profile() {
                           );
                         })}
                       </List>
-                      <Divider sx={{ my: 1 }} />
+                      <Divider sx={{ my: sidebar ? 0 : 1 }} />
                     </>
                   )}
 
                   {/* Account actions */}
                   <List component="nav" sx={{ p: 0, '& .MuiListItemIcon-root': { minWidth: 32 } }}>
-                    <ListItemButton onClick={() => handleNavigate(`${basePath}/settings?tab=profile`)}>
+                    <ListItemButton sx={sidebar ? sidebarMenuRowSx : undefined} onClick={() => handleNavigate(`${basePath}/settings?tab=profile`)}>
                       <ListItemIcon><UserOutlined /></ListItemIcon>
                       <ListItemText primary="Profile" />
                     </ListItemButton>
-                    <ListItemButton onClick={() => handleNavigate(`${basePath}/settings`)}>
-                      <ListItemIcon><SettingOutlined /></ListItemIcon>
-                      <ListItemText primary="Settings" />
-                    </ListItemButton>
-                    <ListItemButton onClick={() => handleNavigate(supportPath)}>
-                      <ListItemIcon><QuestionCircleOutlined /></ListItemIcon>
-                      <ListItemText primary="Support" />
-                    </ListItemButton>
+                    {!sidebar && (
+                      <>
+                        <ListItemButton onClick={() => handleNavigate(`${basePath}/settings`)}>
+                          <ListItemIcon><SettingOutlined /></ListItemIcon>
+                          <ListItemText primary="Settings" />
+                        </ListItemButton>
+                        <ListItemButton onClick={() => handleNavigate(supportPath)}>
+                          <ListItemIcon><QuestionCircleOutlined /></ListItemIcon>
+                          <ListItemText primary="Support" />
+                        </ListItemButton>
+                      </>
+                    )}
                     <Divider />
-                    <ListItemButton onClick={handleLogout}>
+                    <ListItemButton sx={sidebar ? sidebarMenuRowSx : undefined} onClick={handleLogout}>
                       <ListItemIcon>
                         <LogoutOutlined />
                       </ListItemIcon>
@@ -354,3 +360,5 @@ export default function Profile() {
     </Box>
   );
 }
+
+Profile.propTypes = { sidebar: PropTypes.bool, popperProps: PropTypes.object };

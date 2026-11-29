@@ -19,7 +19,7 @@ test('tenant directory is a guarded standalone page with the existing directory 
   assert.match(page, /<TenantsContent \/>/);
   assert.match(page, /<TenantAddDrawer \/>/);
   assert.doesNotMatch(page, /<Tabs\b|<Tab\b/);
-  assert.match(directory, /<ManagementPageHeader[\s\S]*title="Tenants"[\s\S]*description=/);
+  assert.match(directory, /<ManagementPageHeader\s+title="Tenants"\s+showBreadcrumbs=\{false\}/);
   assert.match(directory, /data-testid="tenant-filters"[\s\S]*data-testid="tenant-table"/);
 });
 

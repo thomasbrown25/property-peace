@@ -8,14 +8,22 @@ import {
   managementPageHeaderTitleSx
 } from './managementPageHeaderStyles';
 
-export default function ManagementPageHeader({ title, description, actions, breadcrumbLabel = title, showBreadcrumbs = true, marginBottom = 2.5 }) {
+export default function ManagementPageHeader({
+  title,
+  titleComponent = 'h3',
+  description,
+  actions,
+  breadcrumbLabel = title,
+  showBreadcrumbs = true,
+  marginBottom = 2.5
+}) {
   return (
     <Box sx={{ ...managementPageHeaderContainerSx, mb: marginBottom }}>
       {showBreadcrumbs && <PageBreadcrumbs items={[{ label: 'Dashboard', path: '/landlord/dashboard' }, { label: breadcrumbLabel }]} />}
 
       <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" spacing={2}>
         <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography variant="h3" sx={managementPageHeaderTitleSx}>
+          <Typography component={titleComponent} variant="h3" sx={managementPageHeaderTitleSx}>
             {title}
           </Typography>
           {description && (
@@ -33,6 +41,7 @@ export default function ManagementPageHeader({ title, description, actions, brea
 
 ManagementPageHeader.propTypes = {
   title: PropTypes.string.isRequired,
+  titleComponent: PropTypes.elementType,
   description: PropTypes.node,
   actions: PropTypes.node,
   breadcrumbLabel: PropTypes.string,

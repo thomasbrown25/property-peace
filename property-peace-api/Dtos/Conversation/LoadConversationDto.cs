@@ -17,6 +17,7 @@ namespace brownstone_hub_api.Dtos.Conversation
         // Related entities
         public long? PropertyId { get; set; }
         public string? PropertyName { get; set; }
+        public string? PropertyType { get; set; }
         public long? LeaseId { get; set; }
         public long? TenantId { get; set; }
         public string? TenantName { get; set; }

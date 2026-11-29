@@ -196,6 +196,9 @@ public static class WrenDataBoundary
         }
 
         response.Content = Safe(response.Content, MaxContentLength);
+        response.FollowUpQuestion = string.IsNullOrWhiteSpace(response.FollowUpQuestion)
+            ? null
+            : Safe(response.FollowUpQuestion, MaxStatusLength).Trim();
         response.ConversationTitle = Safe(response.ConversationTitle, MaxLabelLength);
         response.ActivityLabel = Safe(response.ActivityLabel, MaxLabelLength);
         response.ActivityStatus = Safe(response.ActivityStatus, MaxStatusLength);

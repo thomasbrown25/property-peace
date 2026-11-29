@@ -1,5 +1,6 @@
 'use client';
 import ThemeAdaptiveDrawer from 'components/drawers/shared/ThemeAdaptiveDrawer';
+import ManagementPageHeader from 'components/headers/ManagementPageHeader';
 import { useEffect, useMemo, useState } from 'react';
 import {
   alpha, Box, Button, Chip, Drawer, FormControl, IconButton,
@@ -27,7 +28,6 @@ import useFetchAllPayments from 'hooks/useFetchAllPayments';
 import { checklistAPI } from 'api';
 import { getRecurringExpenses } from 'api/recurringExpense';
 import useAuth from 'hooks/useAuth';
-import DashboardHeader from 'sections/landlord/dashboard/DashboardHeader';
 import TaskEditorDrawer from 'sections/landlord/tasks/TaskEditorDrawer';
 import { buildRecurringExpenseTaskEvents } from 'utils/taskWorkspace';
 
@@ -681,7 +681,7 @@ function EventDetailsDrawer({ event, onClose, onEditTask, onDeleteTask, onNaviga
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-export default function CalendarPage({ embedded = false }) {
+export default function CalendarPage() {
   const { user } = useAuth();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
@@ -847,9 +847,7 @@ export default function CalendarPage({ embedded = false }) {
 
   return (
     <Box>
-      {!embedded && <DashboardHeader userName={user?.firstname || user?.Firstname} />}
-
-      {!embedded && <Box sx={{ mb: 2.25 }}><Typography variant="h3" fontWeight={750}>Calendar</Typography></Box>}
+      <ManagementPageHeader title="Calendar" titleComponent="h1" showBreadcrumbs={false} />
 
       {/* Filter bar */}
       <Box sx={{ mb: 2, p: 1.5, border: (t) => `1px solid ${subtleBorder(t)}`, borderRadius: 2, bgcolor: 'background.paper' }}>

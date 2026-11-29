@@ -2,7 +2,6 @@ import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { useEffect, useMemo, useState } from 'react';
 import {
   alpha,
-  Avatar,
   Box,
   Button,
   Chip,
@@ -38,6 +37,7 @@ import { useNavigate } from 'react-router-dom';
 
 import ManagementPageHeader from 'components/headers/ManagementPageHeader';
 import { managementPageHeaderActionSx } from 'components/headers/managementPageHeaderStyles';
+import TenantAvatar from 'components/tenant/TenantAvatar';
 import TenantEditDrawer from 'components/drawers/TenantEditDrawer';
 import AddToLeaseDrawer from 'components/drawers/AddToLeaseDrawer';
 import ConfirmationDialog from 'components/dialogs/ConfirmationDialog';
@@ -119,16 +119,6 @@ function TenantRow({ tenant, tenantInvites, onOpen, onActions }) {
   const propertyDisplay = getPropertyDisplay(tenant);
   const leaseStart = formatDate(read(tenant, 'leaseStartDate', 'LeaseStartDate'));
   const leaseEnd = formatDate(read(tenant, 'leaseEndDate', 'LeaseEndDate'));
-  const initials =
-    fullName === 'Unnamed tenant'
-      ? '?'
-      : fullName
-          .split(' ')
-          .slice(0, 2)
-          .map((part) => part[0])
-          .join('')
-          .toUpperCase();
-
   const handleKeyDown = (event) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
@@ -158,18 +148,7 @@ function TenantRow({ tenant, tenantInvites, onOpen, onActions }) {
       }}
     >
       <Stack direction="row" spacing={1.25} alignItems="center" minWidth={0}>
-        <Avatar
-          sx={{
-            width: 40,
-            height: 40,
-            bgcolor: alpha(theme.palette.primary.main, 0.1),
-            color: theme.palette.mode === 'dark' ? 'primary.light' : NAVY,
-            fontSize: '0.78rem',
-            fontWeight: 750
-          }}
-        >
-          {initials}
-        </Avatar>
+        <TenantAvatar tenant={tenant} name={fullName} />
         <Box minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={0.75}>
             <Typography fontWeight={700} noWrap>
@@ -428,7 +407,7 @@ export default function TenantsContent({ embedded = false }) {
       {!embedded && (
         <ManagementPageHeader
           title="Tenants"
-          description="Manage renter relationships, lease placement, contact details, and portal access from one workspace."
+          showBreadcrumbs={false}
           actions={
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <TenantCsvImportButton

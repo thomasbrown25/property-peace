@@ -112,6 +112,7 @@ public sealed class WrenDataBoundaryTests
         var response = new WrenChatResponseDto
         {
             Content = "Leak tenant@example.com and Bearer raw-token-value " + new string('c', 20_000),
+            FollowUpQuestion = "Want me to look up Jane Q Doe at tenant@example.com? " + new string('f', 1_000),
             ActivityLabel = new string('l', 1_000),
             ActivityStatus = "Jane Q Doe at 742 Evergreen Terrace " + new string('s', 1_000),
             Metrics = Enumerable.Range(0, 20).Select(i => new WrenMetricDto
@@ -129,6 +130,8 @@ public sealed class WrenDataBoundaryTests
             new[] { "Jane Q Doe", "742 Evergreen Terrace" });
 
         response.Content.Should().NotContainAny("tenant@example.com", "raw-token-value");
+        response.FollowUpQuestion.Should().NotContainAny("Jane Q Doe", "tenant@example.com");
+        response.FollowUpQuestion!.Length.Should().BeLessThanOrEqualTo(WrenDataBoundary.MaxStatusLength);
         response.ActivityStatus.Should().NotContainAny("Jane Q Doe", "742 Evergreen Terrace");
         response.Content.Length.Should().BeLessThanOrEqualTo(WrenDataBoundary.MaxContentLength);
         response.ActivityLabel!.Length.Should().BeLessThanOrEqualTo(WrenDataBoundary.MaxLabelLength);

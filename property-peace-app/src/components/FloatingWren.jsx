@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types';
 import { alpha, Box, keyframes } from '@mui/material';
 import wrenMascot from 'assets/images/logos/wren-floating-forest.webp';
+import wrenShoulderFill from 'assets/images/logos/wren-shoulder-fill.webp';
 import { brand } from 'themes/brand';
 
 const hover = keyframes({
@@ -13,15 +14,25 @@ const pulse = keyframes({
   '50%': { transform: 'scale(0.88)', opacity: 0.64 }
 });
 
+// The fill sits behind the original torso and only shows where the front wing lifts away.
+const shoulderFillMask =
+  'polygon(0 62%, 24% 61%, 29% 57%, 39% 53.5%, 53% 53.5%, 57% 57%, 57% 68%, 54% 74%, 49% 80%, 42% 86%, 34% 91%, 0 91%)';
+const bodyMask =
+  'polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 89%, 33% 89%, 41% 84%, 47% 79%, 52% 73%, 55% 67%, 55% 58%, 52% 55%, 46% 57.5%, 40% 55%, 36% 56%, 29% 59%, 25% 63%, 0 64%)';
+const wingMask =
+  'polygon(40% 55%, 46% 55%, 50% 54.5%, 52% 57%, 53.5% 62%, 53% 68%, 51% 73%, 47% 79%, 41% 84%, 35% 87%, 30% 88%, 25% 87%, 22% 84%, 20% 81%, 21% 79%, 19.5% 77.5%, 18% 74%, 19% 70.5%, 21% 68%, 21% 66%, 26% 61%, 33% 57%)';
+const spriteLayerSx = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
+
 const cycle = '4s ease-in-out infinite';
 const sizes = {
-  sidebar: { width: 44, height: 44, ringWidth: 20 },
+  launcher: { width: { xs: 40, sm: 48 }, height: { xs: 46, sm: 54 }, ringWidth: 24 },
   welcome: { width: { xs: 72, sm: 96 }, height: { xs: 106, sm: 144 }, ringWidth: '60%' },
   reply: { width: 32, height: 32, ringWidth: 16 }
 };
 
 export default function FloatingWren({ placement }) {
   const compact = placement !== 'welcome';
+  const launcher = placement === 'launcher';
   const { ringWidth, ...stageSize } = sizes[placement];
 
   return (
@@ -39,24 +50,46 @@ export default function FloatingWren({ placement }) {
         mt: compact ? 0 : 2,
         pt: 'var(--wren-rise)',
         '@media (prefers-reduced-motion: reduce)': {
-          '&& > *': { animation: 'none' }
+          '&&, && *': { animation: 'none !important' }
         }
       }}
     >
       <Box
-        component="img"
-        src={wrenMascot}
-        alt=""
+        data-wren-figure="true"
         sx={{
-          display: 'block',
-          width: '100%',
+          position: 'relative',
+          width: launcher ? 'auto' : '100%',
           height: '100%',
           minHeight: 0,
-          objectFit: 'contain',
-          objectPosition: 'center bottom',
+          ...(launcher && { aspectRatio: '308 / 432', pointerEvents: 'none' }),
           animation: `${hover} ${cycle}`
         }}
-      />
+      >
+        {launcher && <Box component="img" src={wrenShoulderFill} alt="" sx={{ ...spriteLayerSx, clipPath: shoulderFillMask }} />}
+        <Box
+          component="img"
+          src={wrenMascot}
+          alt=""
+          sx={{
+            display: 'block',
+            width: '100%',
+            height: '100%',
+            minHeight: 0,
+            objectFit: 'contain',
+            objectPosition: 'center bottom',
+            ...(launcher && { position: 'relative', clipPath: bodyMask })
+          }}
+        />
+        {launcher && (
+          <Box
+            component="img"
+            src={wrenMascot}
+            alt=""
+            data-wren-wing="true"
+            sx={{ ...spriteLayerSx, clipPath: wingMask, transformOrigin: '46% 54%' }}
+          />
+        )}
+      </Box>
       <Box
         sx={(theme) => {
           const darkSurface = theme.palette.mode === 'dark';
@@ -80,5 +113,5 @@ export default function FloatingWren({ placement }) {
 }
 
 FloatingWren.propTypes = {
-  placement: PropTypes.oneOf(['sidebar', 'welcome', 'reply']).isRequired
+  placement: PropTypes.oneOf(['launcher', 'welcome', 'reply']).isRequired
 };

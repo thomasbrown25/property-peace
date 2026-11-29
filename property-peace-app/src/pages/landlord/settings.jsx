@@ -86,5 +86,5 @@ export default function Settings() {
     }
   };
 
-  return <SettingsLayout tabs={tabConfig} selectedIndex={tab} onTabChange={updateTab} />;
+  return <SettingsLayout tabs={tabConfig} selectedIndex={tab} onTabChange={updateTab} headerOffset={0} />;
 }

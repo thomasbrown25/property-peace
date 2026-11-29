@@ -49,7 +49,13 @@ public sealed class WrenChatIdempotencyTests
     {
         await using var db = Db();
         SeedAuthority(db);
+        const string nextQuestion = "Want a breakdown by property?";
         var model = Model();
+        model.Setup(x => x.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800))
+            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new()
+            {
+                Content = "Portfolio answer", ConversationTitle = "Portfolio overview", FollowUpQuestion = nextQuestion
+            }));
         var service = Service(db, model.Object);
         var request = new WrenChatRequestDto { ClientRequestId = "stable-chat-key-001", Message = "Could you give me a quick portfolio overview?" };
 
@@ -59,6 +65,7 @@ public sealed class WrenChatIdempotencyTests
 
         first.Success.Should().BeTrue();
         first.Data!.ConversationTitle.Should().Be("Portfolio overview");
+        first.Data.FollowUpQuestion.Should().Be(nextQuestion);
         second.Data.Should().BeEquivalentTo(first.Data);
         (await db.WrenMessages.CountAsync()).Should().Be(2);
         var operation = await db.WrenChatOperations.AsNoTracking().SingleAsync();
@@ -80,11 +87,18 @@ public sealed class WrenChatIdempotencyTests
         {
             ClientRequestId = "stable-chat-follow-up-001",
             ConversationId = first.Data.ConversationId,
-            Message = "Include more detail"
+            Message = "Yes, please."
         });
 
         followUp.Data!.ConversationTitle.Should().Be("Portfolio overview");
-        (await service.GetConversationAsync(OrganizationId, UserId, first.Data.ConversationId)).Data!.Title.Should().Be("Portfolio overview");
+        model.Verify(x => x.GenerateJsonAsync<AICopilotService.WrenReadPlan>(
+            It.Is<string>(prompt => prompt.Contains("Want a breakdown by property")), 300), Times.Once);
+        model.Verify(x => x.GenerateJsonAsync<WrenChatResponseDto>(
+            It.Is<string>(prompt => prompt.Contains("Want a breakdown by property")), 1800), Times.Once);
+        var persisted = (await service.GetConversationAsync(OrganizationId, UserId, first.Data.ConversationId)).Data!;
+        persisted.Title.Should().Be("Portfolio overview");
+        persisted.Messages.Single(message => message.Id == first.Data.AssistantMessageId).FollowUpQuestion.Should().Be(nextQuestion);
+        followUp.Data.FollowUpQuestion.Should().BeNull();
         (await service.ListConversationsAsync(OrganizationId, UserId)).Data!.Should().ContainSingle()
             .Which.Title.Should().Be("Portfolio overview");
     }

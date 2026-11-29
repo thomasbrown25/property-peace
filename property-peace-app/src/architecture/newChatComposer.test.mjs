@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { iconsaxIcons } from '@property-peace/shared/iconsax-icons';
+import { isSingleFamilyPropertyType } from '../utils/propertyType.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const page = fs.readFileSync(path.join(root, 'pages/landlord/messages.jsx'), 'utf8');
@@ -24,15 +26,33 @@ test('landlord and tenant chat send buttons use the branded icon and a transpare
     assert.equal(buttons.length, expectedCount, file);
     for (const [button] of buttons) {
       assert.match(button, /sx=\{(?:\{ \.\.\.)?chatSendButtonSx\b/);
-      assert.match(button, /<AppIcon name="send"/);
+      assert.match(button, /<AppIcon\s+name="send"/);
     }
   }
+});
+
+test('landlord composers match bubble text size and fill the icon when the draft can be sent', () => {
+  assert.match(page, /messageFontSize = theme\.typography\.body2\.fontSize/);
+  assert.equal([...page.matchAll(/fontSize: messageFontSize/g)].length, 2);
+  for (const ready of ['canSendFirstMessage', 'canSendMessage']) {
+    assert.match(page, new RegExp(`disabled=\\{!${ready}\\}[\\s\\S]*?variant=\\{${ready} \\? 'bold' : 'linear'\\}`));
+  }
+  assert.equal(iconsaxIcons.send.bold.paths[0].fill, 'currentColor');
+});
+
+test('the conversation header and both tenant snapshots omit the unit for single-family properties', () => {
+  for (const type of ['singleFamily', 'SingleFamily', 'single-family']) assert.equal(isSingleFamilyPropertyType(type), true);
+  for (const type of ['multiUnit', 'condominium', undefined]) assert.equal(isSingleFamilyPropertyType(type), false);
+  assert.match(page, /snapshotPropertyLabel = isSingleFamilyConversationProperty \? 'Property' : 'Property \/ unit'/);
+  assert.match(page, /!isSingleFamilyConversationProperty && formatUnitLabel\(activeUnitName\)/);
+  assert.match(page, /const locationParts = \[\s*streetAddress,\s*!isSingleFamilyConversationProperty && formatUnitLabel\(unitName\)/);
+  assert.equal([...page.matchAll(/\{snapshotPropertyLabel\}/g)].length, 2);
 });
 
 test('new Chat opens a recipient dropdown with the specified prompt and scrollable four-row preview', () => {
   assert.match(page, /Enter tenant name, email or lease/);
   assert.match(page, /id="tenant-recipient-options"[\s\S]*?maxHeight: 280[\s\S]*?overflowY: 'auto'[\s\S]*?scrollbarWidth: 'none'/);
-  assert.match(page, /profileImageUrl \|\| tenant\.ProfileImageUrl/);
+  assert.match(page, /id="tenant-recipient-options"[\s\S]*?<TenantAvatar tenant=\{tenant\} name=\{name\}/);
   assert.match(page, /No active lease/);
   assert.match(page, /You’re starting a new conversation/);
   assert.match(page, /Type your first message below\./);
@@ -51,5 +71,5 @@ test('recipient lease subtitle is based on a genuinely current lease, not a hist
   assert.match(dto, /ActiveLeaseId/);
   assert.match(mapper, /dest\.ActiveLeaseId[\s\S]*?!tl\.Lease\.IsDeleted && tl\.Lease\.IsActive/);
   assert.match(mapper, /tl\.Lease\.EndDate == null \|\| tl\.Lease\.EndDate >= DateTime\.UtcNow/);
-  assert.match(page, /tenant\.activeLeaseId\s*\? \[propertyName, formatUnitLabel\(tenant\.unitName\)\]/);
+  assert.match(page, /const isSingleFamily = isSingleFamilyPropertyType\([\s\S]*?tenant\.propertyType[\s\S]*?\);\s*const propertyLine = tenant\.activeLeaseId\s*\? \[propertyName, !isSingleFamily && formatUnitLabel\(tenant\.unitName\)\]/);
 });

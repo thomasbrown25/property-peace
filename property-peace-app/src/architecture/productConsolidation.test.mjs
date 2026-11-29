@@ -64,8 +64,7 @@ test('maintenance header uses the canonical request workflow rather than the ret
   const maintenances = await source('pages/landlord/maintenances.jsx');
 
   assert.doesNotMatch(maintenances, /\/landlord\/ai-center\/maintenance-agent|Agent settings/);
-  assert.match(maintenances, /navigate\('\/landlord\/maintenances\/add'\)/);
-  assert.match(maintenances, />New request<\/Button>/);
+  assert.match(maintenances, /onClick=\{\(\) => drawer\.openMaintenanceAddDrawer\(\)\}[^>]*>New request<\/Button>/);
 });
 
 test('collection history copy remains available and its breadcrumb returns to leases', async () => {
@@ -93,8 +92,9 @@ test('landlord finance lists consolidate into one Accounting workspace', async (
   );
   assert.deepEqual(
     accounting?.children.map(({ title }) => title),
-    ['Finances', 'Tax Center', 'Reports']
+    ['Online Payments', 'Finances', 'Tax Center', 'Reports']
   );
+  assert.equal(accounting?.children.find(({ id }) => id === 'online-payments')?.url, '/landlord/settings?tab=payments');
 });
 
 test('retired MoneyCenter reference detection covers aliases and relative paths without scanning tests or fixtures', () => {
@@ -161,24 +161,49 @@ test('retired standalone finance modules are absent and no production source ref
 
 test('Wren starter prompts and composer fail closed when the runtime is unavailable', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
-  const mobilePanel = aiCenter.slice(aiCenter.indexOf('{mobilePanelOpen &&'));
 
   assert.doesNotMatch(aiCenter, /settings\?tab=aiSummary|Wren settings/);
   assert.doesNotMatch(aiCenter, /Property Peace data reviewed/);
-  assert.match(aiCenter, /disabled=\{!aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| thinking \|\| conversationLoading\}/);
-  assert.match(aiCenter, /disabled=\{!aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| summaryLoading \|\| conversationLoading\}/);
-  assert.match(mobilePanel, /to="\/landlord\/ai-center\/collections-history"/);
-  assert.match(mobilePanel, />\s*Activity history\s*<\/Button>/);
+  assert.match(aiCenter, /const chatSendBlocked = !aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| thinking \|\| conversationLoading/);
+  assert.match(aiCenter, /if \(!prompt \|\| chatSendBlocked\) return/);
+  assert.match(aiCenter, /disabled=\{chatSendBlocked\}\s+onClick=\{\(\) => handleSend\(starter\.prompt\)\}/);
+  assert.match(aiCenter, /disabled=\{!aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| summaryLoading \|\| conversationLoading/);
+  assert.match(aiCenter, /disabled=\{chatSendBlocked \|\| !input\.trim\(\)\}/);
 });
 
-test('Wren floats in the sidebar, welcome screen, and assistant replies and streams in one assistant row', async () => {
+test('Wren sidebar quick questions send the same prompts as the welcome screen', async () => {
+  const aiCenter = await source('pages/landlord/ai-center.jsx');
+  const quickQuestions = aiCenter.split('Quick questions')[1]?.split('</Stack>')[0] ?? '';
+
+  assert.doesNotMatch(aiCenter, /Built-in tools|Tool shortcuts|Activity history|\/landlord\/ai-center\/collections-history/);
+  assert.match(quickQuestions, /STARTER_PROMPTS\.map/);
+  assert.match(quickQuestions, /disabled=\{chatSendBlocked\}/);
+  assert.match(quickQuestions, /onClick=\{\(\) => handleSend\(starter\.prompt\)\}/);
+  assert.match(quickQuestions, /\{starter\.prompt\}/);
+});
+
+test('Wren property scope is attached to the composer and opens a searchable menu above it', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
   const sidebar = await source('layout/Dashboard/LandlordSidebar.jsx');
+
+  assert.doesNotMatch(aiCenter, /Wren AI workspace|Workspace details/);
+  assert.match(aiCenter, /aria-label=\{`Property scope: \$\{selectedScopeLabel\}`\}/);
+  assert.match(aiCenter, /placeholder="Search properties"/);
+  assert.match(aiCenter, /availableProperties\.length >= 2[\s\S]*?>\s*All properties\s*<\/Button>/);
+  assert.match(aiCenter, /anchorOrigin=\{\{ vertical: 'top', horizontal: 'left' \}\}/);
+  assert.match(aiCenter, /transformOrigin=\{\{ vertical: 'bottom', horizontal: 'left' \}\}/);
+  assert.match(sidebar, /const newChatPath = '\/landlord\/ai-center\?new=1'/);
+});
+
+test('Wren floats in the launcher, welcome screen, and assistant replies and streams in one assistant row', async () => {
+  const aiCenter = await source('pages/landlord/ai-center.jsx');
+  const launcher = await source('layout/Dashboard/WrenLauncher.jsx');
   const mascot = await source('components/FloatingWren.jsx');
 
   assert.match(aiCenter, /<FloatingWren placement="welcome"/);
   assert.match(aiCenter, /<FloatingWren placement="reply"/);
-  assert.match(sidebar, /<FloatingWren placement="sidebar"/);
+  assert.match(launcher, /to="\/landlord\/ai-center\?new=1"\s+aria-label="Wren AI"[\s\S]*?<FloatingWren placement="launcher"/);
+  assert.match(launcher, /position: 'fixed',\s+right: .*safe-area-inset-right.*\s+bottom: .*safe-area-inset-bottom/);
   assert.match(mascot, /import wrenMascot from 'assets\/images\/logos\/wren-floating-forest\.webp'/);
   assert.match(mascot, /src=\{wrenMascot\}/);
   await access(path.join(srcRoot, 'assets/images/logos/wren-floating-forest.webp'));
@@ -186,7 +211,8 @@ test('Wren floats in the sidebar, welcome screen, and assistant replies and stre
   assert.match(aiCenter, /How can I help today\?/);
   assert.match(mascot, /theme\.palette\.mode === 'dark'/);
   assert.match(aiCenter, /streaming: true/);
-  assert.match(aiCenter, /<AssistantMessage[\s\S]*?progressText=\{progressText\}/);
+  assert.match(aiCenter, /<AssistantMessage[\s\S]*?message=\{message\}/);
+  assert.match(aiCenter, /message\.streaming && !message\.content[\s\S]*?\{message\.loadingReply\}/);
   assert.doesNotMatch(aiCenter, /\{thinking && \(\s*<Stack direction="row" spacing=\{1\.5\}/);
   assert.doesNotMatch(aiCenter, /RobotOutlined/);
 });

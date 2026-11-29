@@ -24,15 +24,6 @@ export function isAICenterRuntimeReady({ runtime, stateGeneration }) {
   return Boolean(runtime?.eligible && stateGeneration === runtime.generation);
 }
 
-export function getAICenterReadinessMarker(presentation) {
-  const active = presentation?.canInvoke === true;
-  return Object.freeze({
-    label: presentation?.title || 'Unavailable',
-    active,
-    toolDetail: active ? 'Organization-scoped tools available' : 'Unavailable until Wren AI readiness opens'
-  });
-}
-
 export function createAICenterScopeGuard() {
   let generation = 0;
   let currentScopeKey = null;

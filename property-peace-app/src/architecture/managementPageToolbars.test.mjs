@@ -49,7 +49,7 @@ test('tenant controls are bare and tenant actions are no longer embedded above t
   assert.equal((tenants.match(/borderRadius: 1\.75, bgcolor: 'background\.paper'/g) || []).length, 6);
 });
 
-test('listing controls are bare and separate from the listings table component', async () => {
+test('listing controls use the shared field surface on a bare toolbar above the table', async () => {
   const listings = await source('../pages/landlord/listings.jsx');
 
   expectBareFiltersBeforeTable(
@@ -58,9 +58,11 @@ test('listing controls are bare and separate from the listings table component',
     'listing-table',
     'Search listings, addresses, units, or listing numbers'
   );
+  assert.match(listings, /data-testid="listing-filters"[^>]*'& \.MuiOutlinedInput-root': filterControlSx/);
+  assert.match(listings, /getFilterToolbarGridSx\(\[126, 160, 156, 158\]\)[\s\S]*?<OutlinedInput[\s\S]*?sx=\{filterToolbarSearchSx\}/);
 });
 
-test('application controls are bare and separate from the applications table component', async () => {
+test('application controls use the shared field surface on a bare toolbar above the table', async () => {
   const applications = await source('../pages/landlord/applications.jsx');
 
   expectBareFiltersBeforeTable(
@@ -69,6 +71,8 @@ test('application controls are bare and separate from the applications table com
     'application-table',
     'Search applicants, email, property, or unit'
   );
+  assert.match(applications, /data-testid="application-filters"[^>]*'& \.MuiOutlinedInput-root': filterControlSx/);
+  assert.match(applications, /getFilterToolbarGridSx\(\[180, 150, 160, 170\]\)[\s\S]*?<OutlinedInput[\s\S]*?sx=\{filterToolbarSearchSx\}/);
   assert.doesNotMatch(applications, /\{hideHeader && scopedApplications\.length > 0 && \([\s\S]{0,500}New application/);
 });
 

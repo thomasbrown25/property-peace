@@ -4,6 +4,26 @@ export const filterControlSx = {
   '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: 'primary.main' }
 };
 
+export function getFilterToolbarGridSx(filterWidths) {
+  const filterColumns = filterWidths.map((width) => `minmax(${width}px, max-content)`).join(' ');
+
+  return {
+    display: 'grid',
+    gridTemplateColumns: {
+      xs: 'repeat(2, minmax(0, 1fr))',
+      md: `minmax(0, 1fr) ${filterColumns}`
+    },
+    gap: 1.1,
+    alignItems: 'center',
+    '& > *': { minWidth: 0 }
+  };
+}
+
+export const filterToolbarSearchSx = {
+  gridColumn: { xs: '1 / -1', md: 'auto' },
+  minWidth: 0
+};
+
 export const leaseSelectorLabelSx = {
   color: 'text.secondary',
   fontWeight: 700,

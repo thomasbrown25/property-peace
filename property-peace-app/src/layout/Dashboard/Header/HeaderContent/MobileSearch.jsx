@@ -4,8 +4,6 @@ import { ClickAwayListener, IconButton, Paper, Popper, Tooltip } from '@mui/mate
 import AppIcon from 'components/AppIcon';
 import Search from './Search';
 
-// Search stays out of the toolbar until requested. The panel is anchored below
-// the icon rather than taking over the page or pushing header content sideways.
 export default function MobileSearch() {
   const [anchor, setAnchor] = useState(null);
   const { pathname } = useLocation();

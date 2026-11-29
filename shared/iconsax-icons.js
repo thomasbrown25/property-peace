@@ -482,6 +482,12 @@ export const iconsaxIcons = {
         {"d":"M10.11 13.6505L13.69 10.0605","stroke":"currentColor","strokeWidth":1.5,"strokeLinecap":"round","strokeLinejoin":"round"},
       ],
     },
+    bold: {
+      viewBox: '0 0 24 24',
+      paths: [
+        {"d":"M7.40005 6.32015L15.8901 3.49015C19.7001 2.22015 21.7701 4.30015 20.5101 8.11015L17.6801 16.6002C15.7801 22.3102 12.6601 22.3102 10.7601 16.6002L9.92005 14.0802L7.40005 13.2402C1.69005 11.3402 1.69005 8.23015 7.40005 6.32015Z M10.12 12.57L13.16 9.53A.75 .75 0 0 1 14.22 10.59L11.18 13.63A.75 .75 0 0 1 10.12 12.57Z","fill":"currentColor","fillRule":"evenodd"},
+      ],
+    },
   },
   // settings
   settings: {

@@ -31,10 +31,9 @@ test('Calendar has its own canonical URL while the old dashboard tab redirects t
   assert.match(routesSource, /path: 'landlord\/tasks',[\s\S]{0,120}<Navigate to="\/landlord\/dashboard\?tab=tasks" replace \/>/);
 });
 
-test('calendar omits the top-right Add task button while keeping contextual task actions', () => {
-  const calendarHeading = calendarSource.match(/<Box sx=\{\{ mb: 2\.25 \}\}>[\s\S]*?<\/Box>\r?\n\r?\n      \{\/\* Filter bar \*\/\}/)?.[0] || '';
-
-  assert.doesNotMatch(calendarHeading, /Add task/);
+test('calendar renders a plain Calendar heading in the workspace and keeps contextual task actions', () => {
+  assert.match(calendarSource, /<Box>\s*<ManagementPageHeader title="Calendar" titleComponent="h1" showBreadcrumbs=\{false\} \/>\s*\{\/\* Filter bar \*\/\}/);
+  assert.doesNotMatch(calendarSource, /DashboardHeader|!embedded/);
   assert.match(calendarSource, /function Sidebar\([\s\S]*?Add task[\s\S]*?function EventDetailsDrawer/);
 });
 

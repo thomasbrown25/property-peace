@@ -3,7 +3,7 @@ import { Box, FormControl, MenuItem, Select, Stack, Typography, alpha, useMediaQ
 import MainCard from 'components/MainCard';
 import { HEADER_HEIGHT } from 'layout/Dashboard/Header';
 
-export default function SettingsLayout({ tabs, selectedIndex, onTabChange }) {
+export default function SettingsLayout({ tabs, selectedIndex, onTabChange, headerOffset = HEADER_HEIGHT.sm }) {
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down('md'));
   const activeTab = tabs[selectedIndex] ?? tabs[0];
   const ActiveIcon = activeTab.icon;
@@ -30,8 +30,8 @@ export default function SettingsLayout({ tabs, selectedIndex, onTabChange }) {
         <Box
           sx={{
             position: { md: 'sticky' },
-            top: { md: HEADER_HEIGHT.sm },
-            maxHeight: { md: `calc(100dvh - ${HEADER_HEIGHT.sm}px)` },
+            top: { md: headerOffset },
+            maxHeight: { md: `calc(100dvh - ${headerOffset}px)` },
             overflowY: { md: 'auto' }
           }}
         >
@@ -149,5 +149,6 @@ SettingsLayout.propTypes = {
     component: PropTypes.elementType.isRequired
   })).isRequired,
   selectedIndex: PropTypes.number.isRequired,
-  onTabChange: PropTypes.func.isRequired
+  onTabChange: PropTypes.func.isRequired,
+  headerOffset: PropTypes.number
 };

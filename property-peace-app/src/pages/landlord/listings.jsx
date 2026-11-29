@@ -40,6 +40,7 @@ import { formatCurrency } from 'utils/formatters';
 import { getRentEstimate } from 'api/rentEstimate';
 import useEntitlement from 'hooks/useEntitlement';
 import { RENT_ESTIMATE_FEATURE } from 'utils/entitlements';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
 import placeholderImage from 'assets/images/placeholder-house.png';
 import { getImages, getReadinessIssues, getReadinessScore, isActiveListing } from './listing-readiness.mjs';
 
@@ -357,89 +358,61 @@ function ListingsTab() {
 
   return (
     <Box sx={{ pb: 3 }}>
-      <Typography sx={{ mb: 2.5, color: 'text.secondary', maxWidth: 760 }}>
-        Create and manage rental listings with rent, availability, photos, and marketing details. Use the filters below to find drafts and listings that need attention.
-      </Typography>
-
-      <Box data-testid="listing-filters" sx={{ mb: 2 }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.1} alignItems={{ md: 'center' }}>
-            <OutlinedInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search listings, addresses, units, or listing numbers"
-              size="small"
-              startAdornment={
-                <InputAdornment position="start">
-                  <AppIcon name="magnifier" />
-                </InputAdornment>
-              }
-              sx={{ flex: 1, minWidth: { md: 260 }, borderRadius: 1.75 }}
-            />
-            <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', pb: { xs: 0.25, md: 0 } }}>
-              <Select
-                size="small"
-                value={status}
-                onChange={(event) => setStatus(event.target.value)}
-                IconComponent={ListingSelectIcon}
-                sx={{ minWidth: 126, borderRadius: 1.75 }}
-              >
-                <MenuItem value="all">All status</MenuItem>
-                <MenuItem value="active">Active</MenuItem>
-                <MenuItem value="draft">Draft</MenuItem>
-              </Select>
-              <Select
-                size="small"
-                value={readiness}
-                onChange={(event) => setReadiness(event.target.value)}
-                IconComponent={ListingSelectIcon}
-                sx={{ minWidth: 160, borderRadius: 1.75 }}
-              >
-                <MenuItem value="all">All readiness</MenuItem>
-                <MenuItem value="ready">Ready to market</MenuItem>
-                <MenuItem value="attention">Needs attention</MenuItem>
-                <MenuItem value="photos">Missing photos</MenuItem>
-                <MenuItem value="rent">Missing rent</MenuItem>
-                <MenuItem value="address">Missing address</MenuItem>
-                <MenuItem value="description">Missing description</MenuItem>
-              </Select>
-              <Select
-                size="small"
-                value={availability}
-                onChange={(event) => setAvailability(event.target.value)}
-                IconComponent={ListingSelectIcon}
-                sx={{ minWidth: 156, borderRadius: 1.75 }}
-              >
-                <MenuItem value="all">All availability</MenuItem>
-                <MenuItem value="now">Available now</MenuItem>
-                <MenuItem value="upcoming">Next 60 days</MenuItem>
-                <MenuItem value="unset">Date not set</MenuItem>
-              </Select>
-              <Select
-                size="small"
-                value={sort}
-                onChange={(event) => setSort(event.target.value)}
-                IconComponent={ListingSelectIcon}
-                sx={{ minWidth: 158, borderRadius: 1.75 }}
-              >
-                <MenuItem value="updated">Sort: Recently updated</MenuItem>
-                <MenuItem value="readiness">Sort: Needs attention</MenuItem>
-                <MenuItem value="availability">Sort: Availability</MenuItem>
-                <MenuItem value="rent-desc">Sort: Rent high</MenuItem>
-                <MenuItem value="rent-asc">Sort: Rent low</MenuItem>
-                <MenuItem value="name">Sort: Name</MenuItem>
-              </Select>
-            </Stack>
-          </Stack>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.4 }}>
-            <Typography sx={{ fontSize: '0.76rem', color: 'text.secondary' }}>
-              {filteredListings.length} of {listings.length} listings
-            </Typography>
-            {hasFilters && (
-              <Button size="small" onClick={clearFilters} sx={{ textTransform: 'none' }}>
-                Reset view
-              </Button>
-            )}
-          </Stack>
+      <Box data-testid="listing-filters" sx={{ mb: 2, '& .MuiOutlinedInput-root': filterControlSx }}>
+        <Box sx={getFilterToolbarGridSx([126, 160, 156, 158])}>
+          <OutlinedInput
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search listings, addresses, units, or listing numbers"
+            type="search"
+            inputProps={{ 'aria-label': 'Search listings' }}
+            size="small"
+            startAdornment={
+              <InputAdornment position="start">
+                <AppIcon name="magnifier" />
+              </InputAdornment>
+            }
+            sx={filterToolbarSearchSx}
+          />
+          <Select size="small" value={status} onChange={(event) => setStatus(event.target.value)} IconComponent={ListingSelectIcon}>
+            <MenuItem value="all">All status</MenuItem>
+            <MenuItem value="active">Active</MenuItem>
+            <MenuItem value="draft">Draft</MenuItem>
+          </Select>
+          <Select size="small" value={readiness} onChange={(event) => setReadiness(event.target.value)} IconComponent={ListingSelectIcon}>
+            <MenuItem value="all">All readiness</MenuItem>
+            <MenuItem value="ready">Ready to market</MenuItem>
+            <MenuItem value="attention">Needs attention</MenuItem>
+            <MenuItem value="photos">Missing photos</MenuItem>
+            <MenuItem value="rent">Missing rent</MenuItem>
+            <MenuItem value="address">Missing address</MenuItem>
+            <MenuItem value="description">Missing description</MenuItem>
+          </Select>
+          <Select size="small" value={availability} onChange={(event) => setAvailability(event.target.value)} IconComponent={ListingSelectIcon}>
+            <MenuItem value="all">All availability</MenuItem>
+            <MenuItem value="now">Available now</MenuItem>
+            <MenuItem value="upcoming">Next 60 days</MenuItem>
+            <MenuItem value="unset">Date not set</MenuItem>
+          </Select>
+          <Select size="small" value={sort} onChange={(event) => setSort(event.target.value)} IconComponent={ListingSelectIcon}>
+            <MenuItem value="updated">Sort: Recently updated</MenuItem>
+            <MenuItem value="readiness">Sort: Needs attention</MenuItem>
+            <MenuItem value="availability">Sort: Availability</MenuItem>
+            <MenuItem value="rent-desc">Sort: Rent high</MenuItem>
+            <MenuItem value="rent-asc">Sort: Rent low</MenuItem>
+            <MenuItem value="name">Sort: Name</MenuItem>
+          </Select>
+        </Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.25 }}>
+          <Typography variant="body2" color="text.secondary" aria-live="polite">
+            {filteredListings.length} of {listings.length} listings
+          </Typography>
+          {hasFilters && (
+            <Button size="small" onClick={clearFilters} sx={{ textTransform: 'none' }}>
+              Reset view
+            </Button>
+          )}
+        </Stack>
       </Box>
 
       <Box

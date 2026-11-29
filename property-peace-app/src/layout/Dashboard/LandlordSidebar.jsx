@@ -6,7 +6,6 @@ import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import AppIcon from 'components/AppIcon';
 import BrandedIcon from 'components/BrandedIcon';
-import FloatingWren from 'components/FloatingWren';
 import {
   alpha,
   Box,
@@ -28,8 +27,7 @@ import {
 } from '@mui/material';
 import Logo from 'components/logo';
 import { portalHeaderColors } from 'themes/brand';
-import compactLightLogo from 'assets/images/logos/logo-white.png';
-import compactDarkLogo from 'assets/images/logos/logo-dark.png';
+import { HEADER_HEIGHT } from './Header';
 import useFetchProperties from 'hooks/useFetchProperties';
 import useAuth from 'hooks/useAuth';
 import { useDrawer } from 'contexts/DrawerContext';
@@ -57,7 +55,6 @@ import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { rentalMode } from 'utils/rentalMode';
 
 export const LANDLORD_SIDEBAR_WIDTH = 260;
-const SIDEBAR_HEADER_HEIGHT = 60;
 const propertyMenuWidth = 200;
 const addPropertyPath = '/landlord/properties/add';
 const newChatPath = '/landlord/ai-center?new=1';
@@ -87,7 +84,7 @@ function visitDatesForSidebar(user) {
 function useSidebarColors() {
   const { palette } = useTheme();
   const isDark = palette.mode === 'dark';
-  const surface = portalHeaderColors(palette.mode);
+  const surface = portalHeaderColors(palette.mode, { landlord: true });
   return {
     isDark,
     surface,
@@ -100,9 +97,8 @@ function useSidebarColors() {
   };
 }
 
-export default function LandlordSidebar({ desktopOpen, desktopWidth, mobileOpen, onMobileClose }) {
+export default function WrenWorkspaceSidebar({ desktopOpen, desktopWidth, mobileOpen, onMobileClose, embedded = false }) {
   const { isDark, surface, divider, hover, selected, selectedHover } = useSidebarColors();
-  const compactLogo = isDark ? compactLightLogo : compactDarkLogo;
   const mobileRowSx = {
     mx: 1.5,
     borderRadius: 1.5,
@@ -182,7 +178,7 @@ export default function LandlordSidebar({ desktopOpen, desktopWidth, mobileOpen,
       pathname={pathname}
       disabled={trialExpired}
       user={user}
-      onNavigate={variant === 'mobile' ? onMobileClose : undefined}
+      onNavigate={variant.includes('mobile') ? onMobileClose : undefined}
       onAction={runPropertyAction}
       conversations={conversations}
       conversationsLoading={conversationsLoading}
@@ -198,6 +194,46 @@ export default function LandlordSidebar({ desktopOpen, desktopWidth, mobileOpen,
     />
   );
 
+  if (embedded) {
+    return (
+      <>
+        <Box
+          component="aside"
+          aria-label="Wren chats and properties"
+          sx={{
+            width: LANDLORD_SIDEBAR_WIDTH,
+            flex: `0 0 ${LANDLORD_SIDEBAR_WIDTH}px`,
+            minHeight: 0,
+            display: { xs: 'none', lg: 'flex' },
+            borderRight: `1px solid ${divider}`,
+            ...surface
+          }}
+        >
+          {renderPropertyNavigation('wren-desktop')}
+        </Box>
+        <Drawer
+          variant="temporary"
+          open={Boolean(mobileOpen)}
+          onClose={onMobileClose}
+          ModalProps={{ keepMounted: true }}
+          sx={{
+            display: { xs: 'block', lg: 'none' },
+            '& .MuiDrawer-paper': { width: 300, maxWidth: '90vw', boxSizing: 'border-box', ...surface, backgroundImage: 'none' }
+          }}
+        >
+          {renderPropertyNavigation('wren-mobile')}
+        </Drawer>
+        <TaskEditorDrawer
+          open={Boolean(taskDraft) && propertiesReady && !trialExpired}
+          onClose={() => setTaskDraft(null)}
+          properties={propertyRows}
+          initialValues={taskDraft}
+          onSave={(form) => dispatch(createTask(form))}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <Drawer
@@ -210,50 +246,14 @@ export default function LandlordSidebar({ desktopOpen, desktopWidth, mobileOpen,
           '& .MuiDrawer-paper': {
             width: desktopWidth,
             boxSizing: 'border-box',
-            height: '100dvh',
+            top: HEADER_HEIGHT.sm,
+            height: `calc(100dvh - ${HEADER_HEIGHT.sm}px)`,
             ...surface,
             backgroundImage: 'none',
-            borderRight: 0,
-            '&::after': {
-              content: '""',
-              position: 'absolute',
-              top: SIDEBAR_HEADER_HEIGHT,
-              right: 0,
-              bottom: 0,
-              borderRight: `1px solid ${divider}`,
-              pointerEvents: 'none'
-            }
+            borderRight: `1px solid ${divider}`
           }
         }}
       >
-        {!desktopOpen && (
-          <Box
-            sx={{
-              height: SIDEBAR_HEADER_HEIGHT,
-              flexShrink: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderBottom: '1px solid',
-              borderColor: divider
-            }}
-          >
-            <Box
-              component={Link}
-              to="/landlord/dashboard"
-              sx={{
-                display: 'grid',
-                placeItems: 'center',
-                width: 44,
-                height: SIDEBAR_HEADER_HEIGHT,
-                color: 'inherit',
-                '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: -2 }
-              }}
-            >
-              <Box component="img" src={compactLogo} alt="Property Peace home" width={36} sx={{ display: 'block', height: 'auto' }} />
-            </Box>
-          </Box>
-        )}
         <Box id="landlord-property-navigation" sx={{ display: desktopOpen ? 'flex' : 'none', flex: 1, minHeight: 0 }}>
           {renderPropertyNavigation('desktop')}
         </Box>
@@ -506,44 +506,6 @@ function PropertyNavigation({
       aria-label="Property navigation"
       sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, ...surface }}
     >
-      <Box
-        sx={{
-          height: SIDEBAR_HEADER_HEIGHT,
-          px: 2.5,
-          display: 'flex',
-          alignItems: 'center',
-          flexShrink: 0,
-          borderBottom: '1px solid',
-          borderColor: divider
-        }}
-      >
-        <Box
-          component={Link}
-          to={newChatPath}
-          aria-label="Wren AI"
-          aria-current={pathname === '/landlord/ai-center' ? 'page' : undefined}
-          aria-disabled={disabled || undefined}
-          tabIndex={disabled ? -1 : undefined}
-          onClick={(event) => {
-            if (disabled) event.preventDefault();
-            else onNavigate?.();
-          }}
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1,
-            color: 'inherit',
-            textDecoration: 'none',
-            borderRadius: 1,
-            '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: 2 }
-          }}
-        >
-          <FloatingWren placement="sidebar" />
-          <Typography component="h1" variant="h5" sx={{ color: 'inherit', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Wren
-          </Typography>
-        </Box>
-      </Box>
       <ListItemButton
         component={Link}
         to={newChatPath}
@@ -1019,11 +981,12 @@ function PropertyNavigation({
   );
 }
 
-LandlordSidebar.propTypes = {
-  desktopOpen: PropTypes.bool.isRequired,
-  desktopWidth: PropTypes.number.isRequired,
+WrenWorkspaceSidebar.propTypes = {
+  desktopOpen: PropTypes.bool,
+  desktopWidth: PropTypes.number,
   mobileOpen: PropTypes.bool,
-  onMobileClose: PropTypes.func
+  onMobileClose: PropTypes.func,
+  embedded: PropTypes.bool
 };
 PropertyNavigation.propTypes = {
   properties: PropTypes.array.isRequired,

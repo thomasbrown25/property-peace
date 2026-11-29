@@ -2,24 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createAICenterScopeGuard,
-  getAICenterReadinessMarker,
   isAICenterRuntimeReady,
   isAICenterScopeEligible,
   makeAICenterScope
 } from './aiCenterScope.js';
-
-test('AI Center readiness marker and tool availability fail closed', () => {
-  assert.deepEqual(getAICenterReadinessMarker({ canInvoke: false, title: 'Setup required' }), {
-    label: 'Setup required',
-    active: false,
-    toolDetail: 'Unavailable until Wren AI readiness opens'
-  });
-  assert.deepEqual(getAICenterReadinessMarker({ canInvoke: true, title: 'Pilot access' }), {
-    label: 'Pilot access',
-    active: true,
-    toolDetail: 'Organization-scoped tools available'
-  });
-});
 
 test('AI Center rejects an organization A completion after switching the same user to organization B', () => {
   const guard = createAICenterScopeGuard();

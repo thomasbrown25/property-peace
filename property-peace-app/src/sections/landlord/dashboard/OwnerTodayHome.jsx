@@ -59,8 +59,8 @@ export default function OwnerTodayHome({ reminders = [], properties = [], proper
       </Box>
       <Box sx={{
         display: 'grid',
-        gridTemplateAreas: { xs: '"setup" "main" "sidebar"', lg: '"setup main" "sidebar main"' },
-        gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '320px minmax(0, 1fr)' },
+        gridTemplateAreas: { xs: '"setup" "main" "sidebar"', lg: '"main setup" "main sidebar"' },
+        gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 320px' },
         gridTemplateRows: { lg: 'auto 1fr' },
         columnGap: { lg: 4 },
         alignItems: 'start'
