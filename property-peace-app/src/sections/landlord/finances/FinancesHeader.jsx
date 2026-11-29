@@ -28,7 +28,7 @@ export default function FinancesHeader({ onAddExpense, onRecordPayment, exportSt
   return (
     <ManagementPageHeader
       title="Finances"
-      description="Review recorded income, expenses, payments, and upcoming obligations across your portfolio."
+      showBreadcrumbs={false}
       actions={
         <Stack direction="row" spacing={1} alignItems="center">
           <Tooltip title={exportDisabled ? exportReason : ''} describeChild>

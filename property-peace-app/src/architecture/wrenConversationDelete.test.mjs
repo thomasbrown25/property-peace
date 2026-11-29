@@ -16,7 +16,6 @@ test('Wren page omits duplicate breadcrumbs and conversation navigation', () => 
 
 test('Wren sidebar offers a fresh portfolio chat above Properties and keeps property shortcuts scoped', () => {
   assert.match(sidebarSource, /newChatPath = '\/landlord\/ai-center\?new=1'/);
-  assert.match(sidebarSource, /<Box\s+component=\{Link\}\s+to=\{newChatPath\}\s+aria-label="Wren AI"/);
   assert.match(
     sidebarSource,
     /<ListItemButton\s+component=\{Link\}\s+to=\{newChatPath\}[^>]*\.\.\.propertyRowButtonSx[^>]*flex: '0 0 auto'[^>]*>[\s\S]*?<ListItemText primary="New chat"[\s\S]*?>\s*Properties\s*<\/Typography>/

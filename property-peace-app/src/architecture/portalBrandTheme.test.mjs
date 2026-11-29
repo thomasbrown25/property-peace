@@ -21,14 +21,11 @@ test('portal brand tokens flow into the default MUI palette without replacing se
   assert.match(buttons, /containedSuccess: \{/);
 });
 
-test('the top bar uses contrasting brand surfaces and exposes responsive landlord navigation', () => {
+test('the header and landlord sidenav use contrasting brand surfaces', () => {
   const header = source('../layout/Dashboard/Header/index.jsx');
-  const content = source('../layout/Dashboard/Header/HeaderContent/index.jsx');
-  assert.match(header, /bgcolor: theme\.palette\.mode === 'dark' \? theme\.palette\.brand\.forest : '#F8F7F1'/);
-  assert.match(header, /color: theme\.palette\.mode === 'dark' \? theme\.palette\.brand\.ivory : theme\.palette\.brand\.forest/);
-  assert.match(header, /LANDLORD_SIDEBAR_WIDTH/);
-  assert.match(content, /aria-label="Open landlord navigation" onClick=\{onLandlordMenuOpen\}/);
-  assert.match(content, /import landlordHeaderLogo from 'assets\/images\/logos\/property-peace-dark-2\.png'/);
-  assert.match(content, /src=\{landlordHeaderLogo\}/);
-  assert.doesNotMatch(content, /<MainDrawer/);
+  const sidebar = source('../layout/Dashboard/LandlordNavigationSidebar.jsx');
+  assert.match(header, /\.\.\.portalHeaderColors\(theme\.palette\.mode\)/);
+  assert.match(sidebar, /bgcolor: 'common.white', color: brand\.forest/);
+  assert.match(sidebar, /&:hover, &\.Mui-selected, &\.Mui-selected:hover': \{ bgcolor: portalSurfaces\.light\.nested \}/);
+  assert.match(sidebar, /import landlordLogo from 'assets\/images\/logos\/property-peace-dark-2\.png'/);
 });

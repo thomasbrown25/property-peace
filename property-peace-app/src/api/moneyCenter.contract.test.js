@@ -42,6 +42,7 @@ test('Activity keeps complete server export until client filters select visible-
   assert.match(activity, /buildActivityCsvRows\(visibleEntries\)/);
 });
 
-test('Finances hero subtitle keeps readable contrast on the dark background', () => {
-  assert.match(header, /<Typography sx={{ mt: 0\.6, color: alpha\('#fff', 0\.78\), maxWidth: 680 }}>/);
+test('Finances renders its title and actions without breadcrumbs or a subtitle', () => {
+  assert.match(header, /<ManagementPageHeader\s+title="Finances"\s+showBreadcrumbs=\{false\}\s+actions=/);
+  assert.doesNotMatch(header, /\bdescription=/);
 });

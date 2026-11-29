@@ -4,7 +4,7 @@ export default function LeasesHeader({ actions }) {
   return (
     <ManagementPageHeader
       title="Leases"
-      description="Track lease terms, rent health, renewals, and agreements from one organized workspace."
+      showBreadcrumbs={false}
       actions={actions}
     />
   );

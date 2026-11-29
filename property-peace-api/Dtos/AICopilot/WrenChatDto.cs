@@ -23,6 +23,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public long UserMessageId { get; set; }
         public long AssistantMessageId { get; set; }
         public string Content { get; set; } = string.Empty;
+        public string? FollowUpQuestion { get; set; }
         public string? ActivityLabel { get; set; }
         public string? ActivityStatus { get; set; }
         public List<WrenMetricDto> Metrics { get; set; } = [];
@@ -76,6 +77,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string Role { get; set; } = string.Empty;
         public string Content { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; }
+        public string? FollowUpQuestion { get; set; }
         public string? ActivityLabel { get; set; }
         public string? ActivityStatus { get; set; }
         public List<WrenMetricDto> Metrics { get; set; } = [];

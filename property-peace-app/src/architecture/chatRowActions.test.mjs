@@ -8,17 +8,27 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const page = fs.readFileSync(path.join(root, 'pages/landlord/messages.jsx'), 'utf8');
 const tenantPage = fs.readFileSync(path.join(root, 'pages/tenant/messages.jsx'), 'utf8');
 const rowActions = fs.readFileSync(path.join(root, 'components/conversation/ChatRowActions.jsx'), 'utf8');
+const tenantAvatar = fs.readFileSync(path.join(root, 'components/tenant/TenantAvatar.jsx'), 'utf8');
+const tenantsDirectory = fs.readFileSync(path.join(root, 'sections/landlord/tenants/TenantsContent.jsx'), 'utf8');
 const controller = fs.readFileSync(path.resolve(root, '../../property-peace-api/Controllers/MessageController.cs'), 'utf8');
 const row = page.split('const renderConversationItem =')[1]?.split('const snapshotActionButtonSx')[0] ?? '';
 
 test('chat rows are compact with small avatars and keyboard-accessible hover actions', () => {
-  assert.match(row, /width: 30, height: 30/);
+  assert.match(row, /<TenantAvatar[\s\S]*?size=\{30\}/);
   assert.match(row, /<ChatRowActions[\s\S]*?name=\{tenantName\}/);
   assert.match(rowActions, /const triggerLabel = `Actions for \$\{name\}`/);
   assert.match(row, /focus-within/);
   assert.match(tenantPage, /focus-within/);
   assert.match(row, /<\/ListItemButton>\s*<ChatRowActions/);
   assert.match(tenantPage, /<\/ListItemButton>\s*<ChatRowActions/);
+});
+
+test('landlord tenant avatars share the directory style and prefer uploaded photos', () => {
+  assert.match(tenantAvatar, /profileImageUrl[\s\S]*ProfileImageUrl[\s\S]*fallbackImageUrl/);
+  assert.match(tenantAvatar, /bgcolor: alpha\(theme\.palette\.primary\.main, 0\.1\)/);
+  assert.match(tenantAvatar, /theme\.palette\.mode === 'dark' \? theme\.palette\.primary\.light : NAVY/);
+  assert.match(tenantsDirectory, /<TenantAvatar tenant=\{tenant\} name=\{fullName\}/);
+  assert.match(page, /<TenantAvatar[\s\S]*?imageUrl=\{conversation\?\.tenantProfileImageUrl/);
 });
 
 test('both chat lists give the avatar unread badge enough vertical clearance', () => {

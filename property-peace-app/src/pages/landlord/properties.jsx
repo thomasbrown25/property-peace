@@ -43,7 +43,7 @@ import { setProperty } from 'store/property/property.action';
 import { selectProperties } from 'store/property/property.selector';
 import { isHighPriorityMaintenanceRequest } from 'utils/maintenanceStatus';
 import { isDetachedSingleUnitType } from 'utils/propertyType';
-import { filterControlSx } from 'themes/filterControlStyles';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
 import { getManagementGridTableStyles } from 'themes/tableStyles';
 
 const PAGE_SIZE = 10;
@@ -333,17 +333,7 @@ export default function Properties() {
       </Box>
 
       <Box data-testid="property-filters" sx={{ mb: 2 }}>
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: {
-              xs: 'repeat(2, minmax(0, 1fr))',
-              md: 'minmax(0, 1fr) minmax(118px, max-content) minmax(145px, max-content) minmax(148px, max-content) minmax(158px, max-content)'
-            },
-            gap: 1.1,
-            alignItems: 'center'
-          }}
-        >
+        <Box sx={getFilterToolbarGridSx([118, 145, 148, 158])}>
           <TextField
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -357,7 +347,7 @@ export default function Properties() {
                 startAdornment: <InputAdornment position="start"><SearchOutlined /></InputAdornment>
               }
             }}
-            sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, minWidth: 0 }}
+            sx={filterToolbarSearchSx}
           />
           <Select size="small" value={status} onChange={(event) => setStatus(event.target.value)} inputProps={{ 'aria-label': 'Property status' }} IconComponent={DownOutlined} sx={filterControlSx}>
             <MenuItem value="active">Active</MenuItem>

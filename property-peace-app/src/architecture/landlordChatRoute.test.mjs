@@ -7,14 +7,15 @@ import { fileURLToPath } from 'node:url';
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(src, file), 'utf8');
 
-test('landlord Chat has a canonical route, matching page title and breadcrumb, and a legacy deep-link redirect', () => {
+test('landlord Chat has a canonical route, an accessible workspace label, and a legacy deep-link redirect', () => {
   const routes = read('routes/MainRoutes.jsx');
   const page = read('pages/landlord/messages.jsx');
   assert.match(routes, /path: 'landlord\/chat',[\s\S]*?<Messages \/>/);
   assert.match(routes, /path: 'landlord\/messages',\s*element: <LegacyChatRedirect \/>/);
   assert.match(routes, /<Navigate to=\{`\/landlord\/chat\$\{search\}\$\{hash\}`\} replace \/>/);
-  assert.match(page, /\{ label: 'Chat' \}/);
-  assert.match(page, /<Typography variant="h3" fontWeight=\{750\}>\s*Chat\s*<\/Typography>/);
+  assert.match(page, /component="section"\s+aria-label="Chat"/);
+  assert.match(page, /Conversations Sidebar[\s\S]*?<Box component="header"[^\n]*>\s*<Typography component="h1"[^\n]*>\s*Chat\s*<\/Typography>\s*<\/Box>[\s\S]*?Neither filter selected/);
+  assert.doesNotMatch(page, /PageBreadcrumbs|One inbox for tenant conversations/);
 });
 
 test('landlord navigation producers use Chat and retain role-specific inboxes', () => {

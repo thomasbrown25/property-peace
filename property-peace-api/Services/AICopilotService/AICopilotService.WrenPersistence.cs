@@ -31,7 +31,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                     CreatedAt = x.CreatedAt,
                     UpdatedAt = x.UpdatedAt,
                     IsArchived = x.IsArchived,
-                    LastMessagePreview = x.Messages.OrderByDescending(m => m.CreatedAt).Select(m => m.Content).FirstOrDefault()
+                    LastMessagePreview = x.Messages.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
+                        .Select(m => m.ResponseJson != null && m.ResponseJson.Contains("\"" + MaintenanceReceiptKey + "\"")
+                            ? "Maintenance reply" : m.Content).FirstOrDefault()
                 })
                 .ToListAsync(cancellationToken);
 
@@ -82,9 +84,19 @@ namespace brownstone_hub_api.Services.AICopilotService
                 .Select(m => new { m.Id, m.ResponseJson })
                 .ToListAsync(cancellationToken);
 
+            var maintenanceEvidence = storedMetadata.ToDictionary(stored => stored.Id, stored => ReadMaintenanceAccess(stored.ResponseJson));
+            var visibleMaintenance = await ReadVisibleMaintenanceAccessAsync(organizationId, userId, conversation.PropertyId,
+                maintenanceEvidence.Values, cancellationToken);
+            var maintenanceDisplayValues = await ReadMaintenanceDisplayValuesAsync(organizationId, userId, conversation.PropertyId,
+                visibleMaintenance.RequestIds, cancellationToken);
             foreach (var stored in storedMetadata)
             {
                 var message = conversation.Messages.Single(m => m.Id == stored.Id);
+                if (!HasMaintenanceAccess(maintenanceEvidence[stored.Id], visibleMaintenance))
+                {
+                    message.Content = MaintenanceDetailsUnavailable;
+                    continue;
+                }
                 ApplyResponseMetadata(message, stored.ResponseJson);
             }
 
@@ -103,7 +115,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             conversation.Title = WrenDataBoundary.Redact(conversation.Title,
                 WrenRedactionProfile.GeneratedOutput, sensitiveValues, WrenDataBoundary.MaxLabelLength).Text;
             foreach (var message in conversation.Messages)
-                SanitizeStoredMessage(message, sensitiveValues);
+                SanitizeStoredMessage(message, sensitiveValues,
+                    maintenanceEvidence.GetValueOrDefault(message.Id) != null ? maintenanceDisplayValues : null);
 
             return ServiceResponse<WrenConversationDto>.CreateSuccess(conversation);
         }
@@ -358,29 +371,38 @@ namespace brownstone_hub_api.Services.AICopilotService
 
         private static void ApplyResponseMetadata(WrenStoredMessageDto target, string? json)
         {
-            if (string.IsNullOrWhiteSpace(json)) return;
+            var response = ReadResponseMetadata(json);
+            if (response == null) return;
+            target.FollowUpQuestion = response.FollowUpQuestion;
+            target.ActivityLabel = response.ActivityLabel;
+            target.ActivityStatus = response.ActivityStatus;
+            target.Metrics = response.Metrics;
+            target.Items = response.Items;
+            target.Sources = response.Sources;
+            target.PendingConfirmation = response.PendingConfirmation;
+        }
+
+        private static WrenChatResponseDto? ReadResponseMetadata(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
             try
             {
-                var response = JsonSerializer.Deserialize<WrenChatResponseDto>(json);
-                if (response == null) return;
-                target.ActivityLabel = response.ActivityLabel;
-                target.ActivityStatus = response.ActivityStatus;
-                target.Metrics = response.Metrics;
-                target.Items = response.Items;
-                target.Sources = response.Sources;
-                target.PendingConfirmation = response.PendingConfirmation;
+                return JsonSerializer.Deserialize<WrenChatResponseDto>(json);
             }
             catch (JsonException)
             {
                 // Content remains available if old metadata cannot be read.
+                return null;
             }
         }
 
-        private static void SanitizeStoredMessage(WrenStoredMessageDto target, IEnumerable<string?> exactSensitiveValues)
+        private static void SanitizeStoredMessage(WrenStoredMessageDto target, IEnumerable<string?> exactSensitiveValues,
+            IEnumerable<string?>? exactAllowedDisplayValues)
         {
             var response = new WrenChatResponseDto
             {
                 Content = target.Content,
+                FollowUpQuestion = target.FollowUpQuestion,
                 ActivityLabel = target.ActivityLabel,
                 ActivityStatus = target.ActivityStatus,
                 Metrics = target.Metrics,
@@ -388,8 +410,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                 Sources = target.Sources,
                 PendingConfirmation = target.PendingConfirmation
             };
-            WrenDataBoundary.SanitizeResponse(response, exactSensitiveValues);
+            WrenDataBoundary.SanitizeResponse(response, exactSensitiveValues, exactAllowedDisplayValues);
             target.Content = response.Content;
+            target.FollowUpQuestion = response.FollowUpQuestion;
             target.ActivityLabel = response.ActivityLabel;
             target.ActivityStatus = response.ActivityStatus;
             target.Metrics = response.Metrics;

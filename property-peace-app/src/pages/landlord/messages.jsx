@@ -1,5 +1,5 @@
 import AppIcon from 'components/AppIcon';
-import { isDetachedSingleUnitType } from 'utils/propertyType';
+import { isDetachedSingleUnitType, isSingleFamilyPropertyType } from 'utils/propertyType';
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from 'react';
 import { formatCurrency } from 'utils/formatters';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -27,16 +27,15 @@ import {
   Alert,
   Tooltip,
   Chip,
-  alpha,
-  Container
+  alpha
 } from '@mui/material';
 
 // Project imports
 import MainCard from 'components/MainCard';
 import ActionsDrawer from 'components/drawers/shared/ActionsDrawer';
 import ChatRowActions from 'components/conversation/ChatRowActions';
+import TenantAvatar from 'components/tenant/TenantAvatar';
 import useAuth from 'hooks/useAuth';
-import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import Avatar from 'components/@extended/Avatar';
 import TenantAddDrawer from 'components/drawers/TenantAddDrawer';
 import ConfirmationDialog from 'components/dialogs/ConfirmationDialog';
@@ -76,6 +75,7 @@ import { chatConversationRowButtonSx, chatMessageStatusSx, chatSendButtonSx, get
 
 const AGENT_PURPLE = '#7c3aed';
 const MAX_MESSAGE_LENGTH = 2000;
+const chatHeaderMinHeight = { md: 80 };
 
 function formatConversationTimestamp(dateStr) {
   if (!dateStr) return '';
@@ -120,26 +120,21 @@ function copyConversation(conv) {
   return copied;
 }
 
-const AVATAR_COLORS = ['#e91e63', '#9c27b0', '#3f51b5', '#2196f3', '#00bcd4', '#009688', '#4caf50', '#ff9800', '#795548', '#607d8b'];
-
-function getAvatarColor(name = '') {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
-function getTenantInitials(tenant) {
-  if (!tenant) return '?';
-  const first = tenant.firstname?.charAt(0) || '';
-  const last = tenant.lastname?.charAt(0) || '';
-  return (first + last).toUpperCase() || '?';
-}
-
 function getTenantName(tenant) {
   if (!tenant) return 'Unknown';
-  return `${tenant.firstname || ''} ${tenant.lastname || ''}`.trim() || 'Unknown';
+  return `${tenant.firstname || tenant.Firstname || ''} ${tenant.lastname || tenant.Lastname || ''}`.trim() || 'Unknown';
+}
+
+function findConversationTenant(tenants, conversation) {
+  const tenantId = conversation?.tenantId || conversation?.TenantId;
+  if (!tenantId) return null;
+  return tenants?.find((tenant) => String(tenant.id || tenant.Id) === String(tenantId)) || null;
+}
+
+function findMessageTenant(tenants, message, fallbackTenant) {
+  const senderId = message?.senderId || message?.SenderId;
+  if (!senderId) return fallbackTenant;
+  return tenants?.find((tenant) => String(tenant.userId || tenant.UserId) === String(senderId)) || fallbackTenant;
 }
 
 function formatTenantSince(tenant) {
@@ -544,9 +539,7 @@ export default function Messages() {
   }, [selectedConversation, conversations]);
 
   const activeTenant = useMemo(() => {
-    const tenantId = activeConversation?.tenantId || activeConversation?.TenantId;
-    if (!tenantId) return null;
-    return tenants?.find((tenant) => String(tenant.id) === String(tenantId)) || null;
+    return findConversationTenant(tenants, activeConversation);
   }, [activeConversation, tenants]);
 
   const activePropertyId =
@@ -649,12 +642,17 @@ export default function Messages() {
     : { label: 'Loading…', color: 'text.secondary' };
 
   const activeUnitName = activeTenant?.unitName || activeTenant?.UnitName || activeUnitFromProperty?.name || activeUnitFromProperty?.Name;
+  const isSingleFamilyConversationProperty = isSingleFamilyPropertyType(
+    activeProperty?.propertyType ?? activeProperty?.PropertyType ?? activeTenant?.propertyType ?? activeTenant?.PropertyType
+  );
+  const snapshotPropertyLabel = isSingleFamilyConversationProperty ? 'Property' : 'Property / unit';
   const activePropertyLine = [
-    activeProperty?.name?.trim() || activeProperty?.streetAddress?.trim() || activeTenant?.propertyName || activeConversation?.propertyName,
-    formatUnitLabel(activeUnitName)
+    activeProperty?.name?.trim() || activeProperty?.Name?.trim() || activeProperty?.streetAddress?.trim() || activeProperty?.StreetAddress?.trim() ||
+      activeTenant?.propertyName || activeTenant?.PropertyName || activeConversation?.propertyName || activeConversation?.PropertyName,
+    !isSingleFamilyConversationProperty && formatUnitLabel(activeUnitName)
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(' · ') || (!isSingleFamilyConversationProperty && activeConversation?.title) || 'Not linked';
 
   const visibleMessages = useMemo(
     () => [...messages, ...optimisticMessages.filter((message) => String(message.conversationId) === String(activeConversation?.id))],
@@ -926,25 +924,25 @@ export default function Messages() {
 
   const isLoading = loadingConversations || loadingTenants || loadingProperties;
   const isDarkMode = theme.palette.mode === 'dark';
+  const messageFontSize = theme.typography.body2.fontSize;
+  const activeSendIconStyle = { color: isDarkMode ? theme.palette.primary.main : theme.palette.brand.forest };
+  const canSendFirstMessage = Boolean(draftTenant && newMessageDraft.trim() && !startingConversation);
+  const canSendMessage = Boolean(messageInput.trim() && !sendingMessage);
   const { messagesDivider, messagesSoftDivider, messagesCardBorder, messagesDashedBorder, messagesPanelShadow, messagesCardShadow, messageFilterSx } = getChatStyles(theme);
 
   if (isLoading && !initialLoadDone.current) {
     return (
-      <Container maxWidth="xl">
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '400px' }}>
-          <CircularProgress />
-        </Box>
-      </Container>
+      <Box role="status" aria-label="Loading chat" sx={{ display: 'grid', placeItems: 'center', flex: 1 }}>
+        <CircularProgress />
+      </Box>
     );
   }
 
   // ======= RENDER HELPERS =======
 
   const renderConversationItem = (conversation) => {
-    const tenant = conversation?.tenantId ? tenants?.find((t) => t.id === conversation.tenantId) : null;
+    const tenant = findConversationTenant(tenants, conversation);
     const tenantName = tenant ? getTenantName(tenant) : conversation.tenantName || conversation.title || 'Unknown';
-    const initials = tenant ? getTenantInitials(tenant) : tenantName.charAt(0).toUpperCase();
-    const avatarColor = getAvatarColor(tenantName);
     const isSelected = selectedConversation?.id === conversation.id;
     const hasUnread = conversation.unreadCount > 0;
 
@@ -979,13 +977,13 @@ export default function Messages() {
         >
           <ListItemAvatar sx={{ minWidth: 40 }}>
             <Badge badgeContent={hasUnread ? conversation.unreadCount : 0} color="error" max={99} showZero={false}>
-              <Avatar
-                src={tenant?.profileImageUrl || tenant?.ProfileImageUrl || conversation?.tenantProfileImageUrl}
-                alt={tenantName}
-                sx={{ width: 30, height: 30, bgcolor: avatarColor, color: '#fff', fontSize: '0.72rem', fontWeight: 600 }}
-              >
-                {initials}
-              </Avatar>
+              <TenantAvatar
+                tenant={tenant}
+                name={tenantName}
+                imageUrl={conversation?.tenantProfileImageUrl || conversation?.TenantProfileImageUrl}
+                size={30}
+                fontSize="0.72rem"
+              />
             </Badge>
           </ListItemAvatar>
           <Typography variant="subtitle2" noWrap fontWeight={hasUnread ? 700 : 500} sx={{ flex: 1, minWidth: 0 }}>
@@ -1108,61 +1106,25 @@ export default function Messages() {
   // ======= MAIN RENDER =======
 
   return (
-    <Box>
-      <Box sx={{ mb: { xs: 1.5, md: 2 } }}>
-        <PageBreadcrumbs items={[{ label: 'Dashboard', path: '/landlord/dashboard' }, { label: 'Chat' }]} />
-        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5} sx={{ mb: 1 }}>
-          <Box sx={{ minWidth: 0 }}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="h3" fontWeight={750}>
-                Chat
-              </Typography>
-              {unreadTabCount > 0 && (
-                <Chip size="small" color="primary" label={`${unreadTabCount} unread`} sx={{ height: 24, fontWeight: 700 }} />
-              )}
-            </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25, display: { xs: 'none', sm: 'block' } }}>
-              One inbox for tenant conversations, urgent updates, and follow-up
-            </Typography>
-          </Box>
-          <Stack direction="row" spacing={1} alignItems="center">
-            {canManageGroupConversation(selectedConversation) && (
-              <GroupConversationManager
-                organizationId={quickReplyOrganizationId}
-                conversation={selectedConversation}
-                currentUserId={quickReplyUserId}
-                onChanged={async (conversationId) => {
-                  await dispatch(getConversations(false));
-                  if (conversationId) setTimeout(() => handleSelectConversation(conversationId), 0);
-                }}
-                onLeft={async () => {
-                  dispatch(setSelectedConversation(null));
-                  await dispatch(getConversations(false));
-                }}
-              />
-            )}
-          </Stack>
-        </Stack>
-      </Box>
-
-      <MainCard
-        content={false}
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: { xs: 'auto', lg: 'hidden' } }}>
+      <Box
+        component="section"
+        aria-label="Chat"
         sx={{
-          p: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          flex: '1 0 100%',
+          minHeight: 0,
           overflow: 'hidden',
-          borderRadius: 1.25,
-          border: `1px solid ${messagesCardBorder}`,
-          boxShadow: messagesPanelShadow,
-          bgcolor: 'background.paper',
-          ':hover': { boxShadow: messagesPanelShadow }
+          bgcolor: 'background.default'
         }}
       >
         <Grid
           container
           sx={{
-            height: { xs: 'calc(100dvh - 188px)', sm: 'calc(100dvh - 220px)', md: 'calc(100vh - 300px)' },
-            minHeight: { xs: 520, md: 600 },
-            maxHeight: { md: 920 },
+            flex: 1,
+            minHeight: 0,
+            flexWrap: 'nowrap',
             overflow: 'hidden'
           }}
         >
@@ -1171,13 +1133,18 @@ export default function Messages() {
             size={{ xs: 12, md: 4, lg: 3 }}
             sx={{
               minWidth: 0,
+              minHeight: 0,
               borderRight: `1px solid ${messagesDivider}`,
               display: isMobile && (selectedConversation || isNewConversation) ? 'none' : 'flex',
-              flexDirection: 'column',
-              bgcolor: 'background.paper'
+              flexDirection: 'column'
             }}
           >
-            <Box sx={{ px: 2, py: 1.25, borderBottom: `1px solid ${messagesDivider}` }}>
+            <Box component="header" sx={{ p: 2, display: 'flex', alignItems: 'center', minHeight: chatHeaderMinHeight, flexShrink: 0, borderBottom: `1px solid ${messagesDivider}` }}>
+              <Typography component="h1" variant="h4" fontWeight={700}>
+                Chat
+              </Typography>
+            </Box>
+            <Box sx={{ px: 2, py: 1.25, flexShrink: 0, borderBottom: `1px solid ${messagesDivider}` }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}>
                 {/* Neither filter selected means all active conversations. */}
                 <Stack direction="row" alignItems="center" spacing={0.5} sx={{ minWidth: 0 }}>
@@ -1277,7 +1244,7 @@ export default function Messages() {
             )}
 
             {/* Conversation List */}
-            <Box sx={{ flex: 1, overflow: 'auto' }}>
+            <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               <AnimatePresence>
                 {isNewConversation && (
                   <motion.div
@@ -1445,7 +1412,7 @@ export default function Messages() {
                         <Typography variant="body2" fontWeight={700}>To:</Typography>
                         {draftTenant ? (
                           <Chip
-                            avatar={<Avatar src={draftTenant.profileImageUrl || undefined}>{getTenantInitials(draftTenant)}</Avatar>}
+                            avatar={<TenantAvatar tenant={draftTenant} name={getTenantName(draftTenant)} size={24} fontSize="0.68rem" />}
                             label={getTenantName(draftTenant)}
                             onDelete={() => { setDraftTenant(null); setRecipientOpen(true); }}
                             sx={{ maxWidth: '85%' }}
@@ -1502,13 +1469,15 @@ export default function Messages() {
                         <Stack spacing={0}>
                           {filteredTenants.map((tenant) => {
                             const name = getTenantName(tenant);
-                            const avatarColor = getAvatarColor(name);
                             const hasAccount = Boolean(tenant.userId || tenant.UserId);
                             const hasEmail = Boolean(tenant.email);
                             const property = properties?.find((p) => String(p.id) === String(tenant.propertyId));
                             const propertyName = tenant.propertyName?.trim() || property?.name?.trim() || property?.streetAddress?.trim() || 'Property';
+                            const isSingleFamily = isSingleFamilyPropertyType(
+                              property?.propertyType ?? property?.PropertyType ?? tenant.propertyType ?? tenant.PropertyType
+                            );
                             const propertyLine = tenant.activeLeaseId
-                              ? [propertyName, formatUnitLabel(tenant.unitName)].filter(Boolean).join(' · ')
+                              ? [propertyName, !isSingleFamily && formatUnitLabel(tenant.unitName)].filter(Boolean).join(' · ')
                               : 'No active lease';
                             return (
                               <Box
@@ -1528,9 +1497,7 @@ export default function Messages() {
                                 sx={{ px: 1.5, py: 1, cursor: hasAccount || hasEmail ? 'pointer' : 'default', opacity: !hasAccount && !hasEmail ? 0.6 : 1, borderBottom: `1px solid ${messagesDivider}`, '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 } }}
                               >
                                 <Stack direction="row" spacing={1.5} alignItems="center">
-                                  <Avatar src={tenant.profileImageUrl || tenant.ProfileImageUrl || undefined} alt={name} sx={{ bgcolor: avatarColor, color: '#fff', width: 40, height: 40, fontSize: '0.85rem', fontWeight: 700, flexShrink: 0 }}>
-                                    {getTenantInitials(tenant)}
-                                  </Avatar>
+                                  <TenantAvatar tenant={tenant} name={name} fontSize="0.85rem" />
                                   <Box sx={{ minWidth: 0 }}>
                                     <Typography variant="body2" fontWeight={600} noWrap>{name}</Typography>
                                     <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{propertyLine}</Typography>
@@ -1550,7 +1517,7 @@ export default function Messages() {
                       <Typography variant="h5" fontWeight={700}>You’re starting a new conversation</Typography>
                       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Type your first message below.</Typography>
                     </Box>
-                    <Box sx={{ px: 2, py: 1.25, borderTop: `1px solid ${messagesDivider}`, bgcolor: 'background.paper' }}>
+                    <Box sx={{ px: 2, py: 1.25, borderTop: `1px solid ${messagesDivider}` }}>
                       <Stack direction="row" spacing={1} alignItems="flex-end">
                         <TextField
                           fullWidth multiline maxRows={4} size="small"
@@ -1559,15 +1526,23 @@ export default function Messages() {
                           onChange={(e) => setNewMessageDraft(e.target.value)}
                           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendNewMessage(); } }}
                           inputProps={{ maxLength: MAX_MESSAGE_LENGTH }}
+                          sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'background.paper', fontSize: messageFontSize } }}
                         />
                         <IconButton
                           aria-label="Send first message"
                           disableRipple
-                          disabled={!draftTenant || !newMessageDraft.trim() || startingConversation}
+                          disabled={!canSendFirstMessage}
                           onClick={handleSendNewMessage}
                           sx={chatSendButtonSx}
                         >
-                          {startingConversation ? <CircularProgress size={20} /> : <AppIcon name="send" size={20} />}
+                          {startingConversation ? <CircularProgress size={20} /> : (
+                            <AppIcon
+                              name="send"
+                              variant={canSendFirstMessage ? 'bold' : 'linear'}
+                              size={20}
+                              style={canSendFirstMessage ? activeSendIconStyle : undefined}
+                            />
+                          )}
                         </IconButton>
                       </Stack>
                     </Box>
@@ -1579,14 +1554,17 @@ export default function Messages() {
                       sx={{
                         px: { xs: 1.25, sm: 2 },
                         py: { xs: 1.25, sm: 2 },
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'center',
+                        minHeight: chatHeaderMinHeight,
                         borderBottom: `1px solid ${messagesDivider}`,
-                        flexShrink: 0,
-                        bgcolor: 'background.paper'
+                        flexShrink: 0
                       }}
                     >
                       {/* Tenant name row + action buttons */}
                       {(() => {
-                        const tenant = selectedConversation?.tenantId ? tenants?.find((t) => t.id === selectedConversation.tenantId) : null;
+                        const tenant = findConversationTenant(tenants, selectedConversation);
                         const tenantName = tenant
                           ? getTenantName(tenant)
                           : selectedConversation.tenantName || selectedConversation.title || 'Unknown';
@@ -1610,8 +1588,6 @@ export default function Messages() {
                           disabled: summaryLoading,
                           onSelect: handleSummarize
                         });
-                        const initials = tenant ? getTenantInitials(tenant) : tenantName.charAt(0).toUpperCase();
-                        const avatarColor = getAvatarColor(tenantName);
                         const propertyId = selectedConversation?.propertyId || tenant?.propertyId;
                         const property = propertyId
                           ? properties?.find(
@@ -1628,7 +1604,7 @@ export default function Messages() {
                         const tenantSince = formatTenantSince(tenant);
                         const locationParts = [
                           streetAddress,
-                          unitName ? `Unit ${unitName}` : null,
+                          !isSingleFamilyConversationProperty && formatUnitLabel(unitName),
                           tenantSince ? `Tenant since ${tenantSince}` : null
                         ].filter(Boolean);
 
@@ -1646,19 +1622,13 @@ export default function Messages() {
                                   </IconButton>
                                 </Tooltip>
                               )}
-                              <Avatar
-                                sx={{
-                                  bgcolor: avatarColor,
-                                  color: '#fff',
-                                  width: 42,
-                                  height: 42,
-                                  fontSize: '0.9rem',
-                                  fontWeight: 600,
-                                  flexShrink: 0
-                                }}
-                              >
-                                {initials}
-                              </Avatar>
+                              <TenantAvatar
+                                tenant={tenant}
+                                name={tenantName}
+                                imageUrl={selectedConversation?.tenantProfileImageUrl || selectedConversation?.TenantProfileImageUrl}
+                                size={42}
+                                fontSize="0.9rem"
+                              />
                               <Box sx={{ minWidth: 0 }}>
                                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                                   <Typography variant="h6" fontWeight={700} noWrap sx={{ maxWidth: { xs: 150, sm: 280 } }}>
@@ -1684,13 +1654,30 @@ export default function Messages() {
                               </Box>
                             </Stack>
 
-                            <ActionsDrawer
-                              key={selectedConversation.id}
-                              id="landlord-conversation-actions"
-                              title="Conversation actions"
-                              actions={conversationActions}
-                              iconOnly
-                            />
+                            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                              {canManageGroupConversation(selectedConversation) && (
+                                <GroupConversationManager
+                                  organizationId={quickReplyOrganizationId}
+                                  conversation={selectedConversation}
+                                  currentUserId={quickReplyUserId}
+                                  onChanged={async (conversationId) => {
+                                    await dispatch(getConversations(false));
+                                    if (conversationId) setTimeout(() => handleSelectConversation(conversationId), 0);
+                                  }}
+                                  onLeft={async () => {
+                                    dispatch(setSelectedConversation(null));
+                                    await dispatch(getConversations(false));
+                                  }}
+                                />
+                              )}
+                              <ActionsDrawer
+                                key={selectedConversation.id}
+                                id="landlord-conversation-actions"
+                                title="Conversation actions"
+                                actions={conversationActions}
+                                iconOnly
+                              />
+                            </Stack>
                           </Stack>
                         );
                       })()}
@@ -1707,7 +1694,6 @@ export default function Messages() {
                         pl: { xs: 1, sm: 2.5 },
                         pr: 2.5,
                         py: { xs: 1.5, sm: 2.5 },
-                        bgcolor: isDarkMode ? theme.palette.background.default : theme.palette.brand.ivory,
                         position: 'relative',
                         zIndex: 0,
                         '&::-webkit-scrollbar': { width: '8px' },
@@ -1739,6 +1725,7 @@ export default function Messages() {
                           {visibleMessages.map((message, index) => {
                             const isOwnMessage = String(message.senderId) === String(userId);
                             const isAgentMessage = !isOwnMessage && message.senderName?.toLowerCase().includes('agent');
+                            const senderTenant = !isOwnMessage && !isAgentMessage ? findMessageTenant(tenants, message, activeTenant) : null;
                             const isHovered = hoveredMessageId === message.id;
                             const previousMessage = index > 0 ? visibleMessages[index - 1] : null;
                             const isConsecutive =
@@ -1813,23 +1800,17 @@ export default function Messages() {
                                       }}
                                     >
                                       {showAvatar ? (
-                                        <Avatar
-                                          sx={{
-                                            width: 40,
-                                            height: 40,
-                                            bgcolor: isAgentMessage ? AGENT_PURPLE : 'primary.main',
-                                            color: '#fff'
-                                          }}
-                                          src={message.senderProfileImageUrl || message.SenderProfileImageUrl || undefined}
-                                          alt={message.senderName || 'User'}
-                                        >
-                                          {!(message.senderProfileImageUrl || message.SenderProfileImageUrl) &&
-                                            (isAgentMessage ? (
-                                              <AppIcon name="flash" size={18} />
-                                            ) : (
-                                              message.senderName?.charAt(0)?.toUpperCase() || '?'
-                                            ))}
-                                        </Avatar>
+                                        isAgentMessage ? (
+                                          <Avatar sx={{ width: 40, height: 40, bgcolor: AGENT_PURPLE, color: '#fff' }} alt={message.senderName || 'Agent'}>
+                                            <AppIcon name="flash" size={18} />
+                                          </Avatar>
+                                        ) : (
+                                          <TenantAvatar
+                                            tenant={senderTenant}
+                                            name={message.senderName || (senderTenant ? getTenantName(senderTenant) : 'Tenant')}
+                                            imageUrl={message.senderProfileImageUrl || message.SenderProfileImageUrl}
+                                          />
+                                        )
                                       ) : null}
                                     </Box>
                                   )}
@@ -2090,7 +2071,6 @@ export default function Messages() {
                         pt: 1,
                         pb: { xs: 'max(10px, env(safe-area-inset-bottom))', sm: 1 },
                         borderTop: `1px solid ${messagesDivider}`,
-                        bgcolor: 'background.paper',
                         flexShrink: 0
                       }}
                     >
@@ -2158,7 +2138,7 @@ export default function Messages() {
                               inputProps={{ maxLength: MAX_MESSAGE_LENGTH, 'aria-label': 'Message' }}
                               InputProps={{
                                 disableUnderline: true,
-                                sx: { fontSize: '0.9375rem', py: 0.3, '& .MuiInputBase-input': { py: 0.2, lineHeight: 1.5 } }
+                                sx: { fontSize: messageFontSize, py: 0.3, '& .MuiInputBase-input': { py: 0.2, lineHeight: 1.5 } }
                               }}
                               sx={{ flex: 1, '& .MuiInputBase-root': { border: 'none' } }}
                             />
@@ -2167,14 +2147,19 @@ export default function Messages() {
                                 <IconButton
                                   onClick={handleSendMessage}
                                   disableRipple
-                                  disabled={!messageInput.trim() || sendingMessage}
+                                  disabled={!canSendMessage}
                                   aria-label="Send message"
                                   sx={{ ...chatSendButtonSx, ml: 0.75, width: 40, height: 40 }}
                                 >
                                   {sendingMessage ? (
                                     <CircularProgress size={19} color="inherit" />
                                   ) : (
-                                    <AppIcon name="send" size={20} />
+                                    <AppIcon
+                                      name="send"
+                                      variant={canSendMessage ? 'bold' : 'linear'}
+                                      size={20}
+                                      style={canSendMessage ? activeSendIconStyle : undefined}
+                                    />
                                   )}
                                 </IconButton>
                               </span>
@@ -2245,17 +2230,26 @@ export default function Messages() {
             sx={{
               display: { xs: 'none', lg: 'flex' },
               flexDirection: 'column',
-              borderLeft: `1px solid ${messagesDivider}`,
-              bgcolor: alpha(theme.palette.background.default, 0.28)
+              minHeight: 0,
+              borderLeft: `1px solid ${messagesDivider}`
             }}
           >
-            <Box sx={{ p: 2, borderBottom: `1px solid ${messagesDivider}`, bgcolor: 'background.paper' }}>
-              <Typography variant="subtitle2" fontWeight={700}>
+            <Box
+              sx={{
+                p: 2,
+                display: 'flex',
+                alignItems: 'center',
+                minHeight: chatHeaderMinHeight,
+                flexShrink: 0,
+                borderBottom: `1px solid ${messagesDivider}`
+              }}
+            >
+              <Typography component="h2" variant="h4" fontWeight={700}>
                 Tenant snapshot
               </Typography>
             </Box>
 
-            <Box sx={{ flex: 1, overflow: 'auto', p: 2 }}>
+            <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', p: 2 }}>
               {activeConversation ? (
                 <Stack spacing={1.5}>
                   <Box
@@ -2270,24 +2264,13 @@ export default function Messages() {
                     }}
                   >
                     <Stack direction="row" spacing={1.25} alignItems="center">
-                      <Avatar
-                        sx={{
-                          width: 38,
-                          height: 38,
-                          bgcolor: getAvatarColor(
-                            activeTenant
-                              ? getTenantName(activeTenant)
-                              : activeConversation.tenantName || activeConversation.title || 'Tenant'
-                          ),
-                          color: '#fff',
-                          fontSize: '0.8rem',
-                          fontWeight: 700
-                        }}
-                      >
-                        {activeTenant
-                          ? getTenantInitials(activeTenant)
-                          : (activeConversation.tenantName || activeConversation.title || '?').charAt(0).toUpperCase()}
-                      </Avatar>
+                      <TenantAvatar
+                        tenant={activeTenant}
+                        name={activeTenant ? getTenantName(activeTenant) : activeConversation.tenantName || activeConversation.title || 'Tenant'}
+                        imageUrl={activeConversation.tenantProfileImageUrl || activeConversation.TenantProfileImageUrl}
+                        size={38}
+                        fontSize="0.8rem"
+                      />
                       <Box sx={{ minWidth: 0 }}>
                         <Typography variant="body2" fontWeight={700} noWrap>
                           {activeTenant ? getTenantName(activeTenant) : activeConversation.tenantName || 'Tenant'}
@@ -2316,10 +2299,10 @@ export default function Messages() {
                       fontWeight={700}
                       sx={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}
                     >
-                      Property / unit
+                      {snapshotPropertyLabel}
                     </Typography>
                     <Typography variant="body2" fontWeight={600} sx={{ mt: 0.75 }}>
-                      {activePropertyLine || activeConversation.title || 'Not linked'}
+                      {activePropertyLine}
                     </Typography>
                   </Box>
 
@@ -2448,32 +2431,29 @@ export default function Messages() {
         <TenantAddDrawer />
 
         <LandlordMaintenanceDrawer />
-      </MainCard>
+      </Box>
 
       {/* ── Tenant Snapshot (mobile/tablet) ── */}
       <MainCard
         content={false}
         sx={{
           display: { xs: selectedConversation ? 'block' : 'none', lg: 'none' },
+          flexShrink: 0,
           mt: 2,
           mb: { xs: 10, sm: 2 },
           overflow: 'hidden',
           borderRadius: 1.25,
           border: `1px solid ${messagesCardBorder}`,
           boxShadow: messagesPanelShadow,
-          bgcolor: 'background.paper',
+          bgcolor: 'background.default',
+          backgroundImage: 'none',
           ':hover': { boxShadow: messagesPanelShadow }
         }}
       >
-        <Box
-          sx={{
-            bgcolor: alpha(theme.palette.background.default, 0.28),
-            p: 2
-          }}
-        >
+        <Box sx={{ p: 2 }}>
           <Stack spacing={1.5}>
             <Box>
-              <Typography variant="subtitle2" fontWeight={700}>
+              <Typography component="h2" variant="h4" fontWeight={700}>
                 Tenant snapshot
               </Typography>
             </Box>
@@ -2491,22 +2471,13 @@ export default function Messages() {
                   }}
                 >
                   <Stack direction="row" spacing={1.25} alignItems="center">
-                    <Avatar
-                      sx={{
-                        width: 38,
-                        height: 38,
-                        bgcolor: getAvatarColor(
-                          activeTenant ? getTenantName(activeTenant) : activeConversation.tenantName || activeConversation.title || 'Tenant'
-                        ),
-                        color: '#fff',
-                        fontSize: '0.8rem',
-                        fontWeight: 700
-                      }}
-                    >
-                      {activeTenant
-                        ? getTenantInitials(activeTenant)
-                        : (activeConversation.tenantName || activeConversation.title || '?').charAt(0).toUpperCase()}
-                    </Avatar>
+                    <TenantAvatar
+                      tenant={activeTenant}
+                      name={activeTenant ? getTenantName(activeTenant) : activeConversation.tenantName || activeConversation.title || 'Tenant'}
+                      imageUrl={activeConversation.tenantProfileImageUrl || activeConversation.TenantProfileImageUrl}
+                      size={38}
+                      fontSize="0.8rem"
+                    />
                     <Box sx={{ minWidth: 0, flex: 1 }}>
                       <Typography variant="body2" fontWeight={700} noWrap>
                         {activeTenant ? getTenantName(activeTenant) : activeConversation.tenantName || 'Tenant'}
@@ -2535,10 +2506,10 @@ export default function Messages() {
                     fontWeight={700}
                     sx={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}
                   >
-                    Property / unit
+                    {snapshotPropertyLabel}
                   </Typography>
                   <Typography variant="body2" fontWeight={600} sx={{ mt: 0.75 }}>
-                    {activePropertyLine || activeConversation.title || 'Not linked'}
+                    {activePropertyLine}
                   </Typography>
                 </Box>
 

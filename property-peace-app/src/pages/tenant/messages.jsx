@@ -1,4 +1,5 @@
 import AppIcon from 'components/AppIcon';
+import { isSingleFamilyPropertyType } from 'utils/propertyType';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useSearchParams } from 'react-router-dom';
@@ -90,7 +91,9 @@ function getConversationPropertyLine(conversation) {
   const normalizedUnit = String(unitName)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
-  const showUnit = unitName && normalizedUnit !== 'unit1' && normalizedUnit !== '1';
+  const propertyType = conversation.propertyType ?? conversation.PropertyType;
+  const isLegacyDefaultUnit = !propertyType && (normalizedUnit === 'unit1' || normalizedUnit === '1');
+  const showUnit = unitName && !isSingleFamilyPropertyType(propertyType) && !isLegacyDefaultUnit;
   return [propertyName, showUnit ? (/^unit\b/i.test(unitName) ? unitName : `Unit ${unitName}`) : null].filter(Boolean).join(' · ');
 }
 
@@ -917,7 +920,6 @@ export default function TenantChat() {
                       boxShadow: messagesCardShadow,
                       pl: 1.5,
                       pr: 0.75,
-                      py: 0.25,
                       transition: 'border-color 150ms ease, box-shadow 150ms ease',
                       '&:focus-within': { borderColor: 'primary.main', boxShadow: `0 0 0 3px ${alpha(theme.palette.primary.main, 0.1)}` }
                     }}
@@ -944,7 +946,7 @@ export default function TenantChat() {
                       inputProps={{ maxLength: MAX_MESSAGE_LENGTH, 'aria-label': 'Message' }}
                       InputProps={{
                         disableUnderline: true,
-                        sx: { fontSize: '0.9375rem', py: 0.3, '& .MuiInputBase-input': { py: 0.2, lineHeight: 1.5 } }
+                        sx: { fontSize: '0.9375rem', py: 0.5, '& .MuiInputBase-input': { py: 0, lineHeight: 1.5 } }
                       }}
                       sx={{ flex: 1, '& .MuiInputBase-root': { border: 'none' } }}
                     />
@@ -955,7 +957,7 @@ export default function TenantChat() {
                           disableRipple
                           disabled={!messageInput.trim() || sendingMessage}
                           aria-label="Send message"
-                          sx={{ ...chatSendButtonSx, ml: 0.75, width: 40, height: 40 }}
+                          sx={{ ...chatSendButtonSx, ml: 0.75, width: 40, height: { xs: 40, sm: 34 } }}
                         >
                           {sendingMessage ? <CircularProgress size={19} color="inherit" /> : <AppIcon name="send" size={20} />}
                         </IconButton>

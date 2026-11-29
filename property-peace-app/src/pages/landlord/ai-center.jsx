@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
   Alert,
@@ -11,25 +11,26 @@ import {
   Divider,
   IconButton,
   InputBase,
+  Popover,
   Stack,
-  Typography,
-  useTheme
+  Typography
 } from '@mui/material';
 import {
   ApiOutlined,
-  ArrowRightOutlined,
+  CheckOutlined,
   CheckCircleFilled,
   ClockCircleOutlined,
-  CloseOutlined,
   DatabaseOutlined,
   DollarCircleOutlined,
-  HistoryOutlined,
+  HomeOutlined,
   MenuOutlined,
+  SearchOutlined,
   SendOutlined,
   SyncOutlined,
   ToolOutlined
 } from '@ant-design/icons';
 import FloatingWren from 'components/FloatingWren';
+import WrenWorkspaceSidebar from 'layout/Dashboard/LandlordSidebar';
 import useOrganizationSummary from 'hooks/useOrganizationSummary';
 import useAuth from 'hooks/useAuth';
 import useWrenConversations from 'hooks/useWrenConversations';
@@ -40,12 +41,10 @@ import useFeatureReadiness from 'hooks/useFeatureReadiness';
 import { FEATURE_KEYS } from 'utils/featureReadiness';
 import { formatWrenMetricValue, hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
-import { mapWrenSource } from 'utils/wrenSources';
 import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
 import { selectProperties, selectPropertiesOrganizationId } from 'store/property/property.selector';
 import {
   createAICenterScopeGuard,
-  getAICenterReadinessMarker,
   getCurrentOrganizationId,
   isAICenterRuntimeReady,
   isAICenterScopeEligible,
@@ -53,11 +52,28 @@ import {
 } from 'utils/aiCenterScope';
 
 const workspaceIconSx = { display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main' };
-const toolShortcutSx = {
+const quickQuestionSx = {
   justifyContent: 'flex-start',
-  color: 'text.secondary',
+  color: 'text.primary',
+  textAlign: 'left',
   textTransform: 'none',
-  '& .MuiButton-startIcon, & .MuiButton-endIcon': { color: 'primary.main' },
+  '& .MuiButton-startIcon': { color: 'primary.main', flexShrink: 0 },
+  '&:hover': { bgcolor: 'action.hover', color: 'text.primary', textDecoration: 'none' },
+  '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }
+};
+const propertyButtonSx = {
+  px: 1,
+  textTransform: 'none',
+  borderRadius: 1.5
+};
+const propertyOptionSx = {
+  ...propertyButtonSx,
+  justifyContent: 'flex-start',
+  minHeight: 32,
+  py: 0.25,
+  color: 'text.primary',
+  '&:hover': { bgcolor: 'action.hover', color: 'text.primary', textDecoration: 'none' },
+  '& .MuiButton-startIcon, & .MuiButton-endIcon': { flexShrink: 0 },
   '& .MuiButton-endIcon': { ml: 'auto' }
 };
 const STARTER_PROMPTS = [
@@ -65,6 +81,16 @@ const STARTER_PROMPTS = [
   { label: 'Urgent maintenance', prompt: 'Summarize urgent maintenance.', icon: <ToolOutlined /> },
   { label: 'Lease expirations', prompt: 'Show leases expiring in the next 60 days.', icon: <ClockCircleOutlined /> },
   { label: 'Portfolio pulse', prompt: 'Give me a quick portfolio summary.', icon: <DatabaseOutlined /> }
+];
+const LOADING_REPLIES = [
+  'Let me take a look…',
+  'On it…',
+  'One moment…',
+  'Let me check…',
+  'Give me a second…',
+  'I’ll look into that…',
+  'Let me see what I can find…',
+  'Let me pull that together…'
 ];
 
 const readField = (value, ...keys) => {
@@ -108,13 +134,13 @@ const mapMessage = (value) => {
     id: readField(value, 'id', 'Id') || `${readField(value, 'role', 'Role')}-${Date.now()}-${Math.random()}`,
     role: String(readField(value, 'role', 'Role') || 'assistant').toLowerCase(),
     content: readField(value, 'content', 'Content') || '',
+    followUpQuestion: readField(value, 'followUpQuestion', 'FollowUpQuestion'),
     createdAt: readField(value, 'createdAt', 'CreatedAt'),
     tool: hasDetails && activityLabel && activityStatus
       ? { label: activityLabel, status: activityStatus }
       : null,
     metrics: hasDetails ? metrics : [],
     items,
-    sources: asArray(readField(value, 'sources', 'Sources')).map(mapWrenSource),
     pendingConfirmation: mapConfirmation(readField(value, 'pendingConfirmation', 'PendingConfirmation'))
   };
 };
@@ -124,11 +150,11 @@ const mapChatResponse = (value) =>
     id: readField(value, 'assistantMessageId', 'AssistantMessageId'),
     role: 'assistant',
     content: readField(value, 'content', 'Content'),
+    followUpQuestion: readField(value, 'followUpQuestion', 'FollowUpQuestion'),
     activityLabel: readField(value, 'activityLabel', 'ActivityLabel'),
     activityStatus: readField(value, 'activityStatus', 'ActivityStatus'),
     metrics: readField(value, 'metrics', 'Metrics'),
     items: readField(value, 'items', 'Items'),
-    sources: readField(value, 'sources', 'Sources'),
     pendingConfirmation: readField(value, 'pendingConfirmation', 'PendingConfirmation')
   });
 
@@ -155,24 +181,7 @@ function ToolStatus({ tool }) {
   );
 }
 
-function SourceLinks({ sources }) {
-  if (!sources?.length) return null;
-  return (
-    <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 1.25 }}>
-      <Typography variant="caption" color="text.secondary">Sources</Typography>
-      {sources.map((source, index) => {
-        const label = source.label || 'Property Peace data';
-        const key = `${source.kind}-${source.workflowRoute || 'unlinked'}-${index}`;
-        return source.workflowRoute ? (
-          <Chip key={key} size="small" component={Link} clickable to={source.workflowRoute} label={label}
-            icon={<DatabaseOutlined />} sx={{ textDecoration: 'none' }} />
-        ) : <Chip key={key} size="small" label={label} icon={<DatabaseOutlined />} />;
-      })}
-    </Stack>
-  );
-}
-
-function AssistantMessage({ message, progressText, onResolveConfirmation, confirmationLoading, confirmationError }) {
+function AssistantMessage({ message, onResolveConfirmation, confirmationLoading, confirmationError }) {
   const confirmation = message.pendingConfirmation;
   const confirmationPending = confirmation && String(confirmation.status).toLowerCase() === 'pending';
   return (
@@ -181,7 +190,7 @@ function AssistantMessage({ message, progressText, onResolveConfirmation, confir
       <Box sx={{ minWidth: 0, maxWidth: 760, flex: 1 }}>
         {message.streaming && !message.content ? (
           <Typography variant="body2" fontWeight={700} sx={{ color: 'text.primary' }}>
-            {progressText}
+            {message.loadingReply}
           </Typography>
         ) : (
           <Typography variant="body1" sx={{ color: 'text.primary', lineHeight: 1.75 }}>
@@ -190,7 +199,6 @@ function AssistantMessage({ message, progressText, onResolveConfirmation, confir
         )}
 
         {message.tool && <ToolStatus tool={message.tool} />}
-        <SourceLinks sources={message.sources} />
 
         {message.metrics?.length > 0 && (
           <Box
@@ -337,20 +345,21 @@ function ConnectionRow({ icon, title, detail, active = false }) {
 }
 
 export default function AICenter() {
-  const theme = useTheme();
+  const [wrenSidebarOpen, setWrenSidebarOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
   const chatParams = new URLSearchParams(location.search);
   const startsNewChat = chatParams.get('new') === '1';
   const requestedPropertyId = startsNewChat ? chatParams.get('propertyId') : null;
   const requestedConversationId = startsNewChat ? null : chatParams.get('conversationId');
   const routeSelectionKey = startsNewChat || requestedConversationId ? location.key : null;
-  const newChatTitle = startsNewChat && requestedPropertyId == null ? 'New chat (all properties)' : 'New chat';
 
   const messageEndRef = useRef(null);
+  const composerInputRef = useRef(null);
   const selectionVersionRef = useRef(0);
   const initialSelectionPendingRef = useRef(false);
   const scopeGuardRef = useRef(createAICenterScopeGuard());
-  const progressTimerRef = useRef(null);
+  const lastLoadingReplyRef = useRef(null);
   const streamAbortRef = useRef(null);
   const chatRequestAttemptRef = useRef(createWrenChatRequestAttempt());
   const { user } = useAuth();
@@ -368,12 +377,10 @@ export default function AICenter() {
   currentScopeRef.current = aiRuntime;
   const { data: summary, loading: summaryLoading, error: summaryError } = useOrganizationSummary();
   const { presentation: wrenReadiness } = useFeatureReadiness(FEATURE_KEYS.wrenAi);
-  const readinessMarker = getAICenterReadinessMarker(wrenReadiness);
 
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
-  const [progressText, setProgressText] = useState('Let me take a look…');
   const { conversations, isLoading: conversationsLoading, mutate: mutateConversations } = useWrenConversations();
   const [selectedConversationId, setSelectedConversationId] = useState(null);
   const [selectedConversationTitle, setSelectedConversationTitle] = useState(null);
@@ -383,7 +390,8 @@ export default function AICenter() {
   const [conversationError, setConversationError] = useState('');
   const [confirmationLoading, setConfirmationLoading] = useState({});
   const [confirmationErrors, setConfirmationErrors] = useState({});
-  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [propertyMenuAnchor, setPropertyMenuAnchor] = useState(null);
+  const [propertySearch, setPropertySearch] = useState('');
   const [stateScopeGeneration, setStateScopeGeneration] = useState(null);
   const aiRuntimeReady = isAICenterRuntimeReady({ runtime: aiRuntime, stateGeneration: stateScopeGeneration });
   const sortedConversations = useMemo(
@@ -396,14 +404,54 @@ export default function AICenter() {
   const conversationTitle = selectedConversationTitle || readField(cachedSelection, 'title', 'Title');
   const selectionIsArchived = Boolean(readField(cachedSelection, 'isArchived', 'IsArchived'));
   const chatArchived = selectedArchived || selectionIsArchived;
+  const chatSendBlocked = !aiRuntimeReady || !wrenReadiness.canInvoke || thinking || conversationLoading || chatArchived || Boolean(conversationError);
+  const showFollowUpReplies = Boolean(messages.at(-1)?.followUpQuestion) && !chatSendBlocked && !summaryLoading && !input;
   const summaryProperties = asArray(readField(summary, 'properties', 'Properties'));
   const matchesActiveProperty = (property) => String(readField(property, 'id', 'Id')) === String(activePropertyId);
   const scopedProperties = String(propertiesOrganizationId) === String(organizationId) ? properties : [];
+  const availableProperties = useMemo(() => {
+    const uniqueProperties = new Map();
+    [...summaryProperties, ...scopedProperties].forEach((property) => {
+      const id = readField(property, 'id', 'Id');
+      if (id != null) uniqueProperties.set(String(id), property);
+    });
+    return [...uniqueProperties.values()].sort((left, right) => {
+      const leftLabel = readField(left, 'name', 'Name') || readField(left, 'streetAddress', 'StreetAddress') || '';
+      const rightLabel = readField(right, 'name', 'Name') || readField(right, 'streetAddress', 'StreetAddress') || '';
+      return leftLabel.localeCompare(rightLabel);
+    });
+  }, [scopedProperties, summaryProperties]);
   const activeProperty = activePropertyId != null
-    ? scopedProperties.find(matchesActiveProperty) ?? summaryProperties.find(matchesActiveProperty)
+    ? availableProperties.find(matchesActiveProperty)
     : null;
   const propertyLabel = readField(activeProperty, 'name', 'Name') || readField(activeProperty, 'streetAddress', 'StreetAddress')
     || readField(activeProperty, 'address', 'Address');
+  const selectedScopeLabel = propertyLabel
+    || (availableProperties.length === 1
+      ? readField(availableProperties[0], 'name', 'Name')
+        || readField(availableProperties[0], 'streetAddress', 'StreetAddress')
+        || readField(availableProperties[0], 'address', 'Address')
+      : 'All properties');
+  const normalizedPropertySearch = propertySearch.trim().toLocaleLowerCase();
+  const filteredProperties = availableProperties.filter((property) => {
+    if (!normalizedPropertySearch) return true;
+    return [
+      readField(property, 'name', 'Name'),
+      readField(property, 'streetAddress', 'StreetAddress'),
+      readField(property, 'address', 'Address')
+    ].some((value) => String(value || '').toLocaleLowerCase().includes(normalizedPropertySearch));
+  });
+
+  const closePropertyMenu = () => {
+    setPropertyMenuAnchor(null);
+    setPropertySearch('');
+  };
+
+  const handleSelectPropertyScope = (propertyId = null) => {
+    closePropertyMenu();
+    const propertyQuery = propertyId == null ? '' : `&propertyId=${encodeURIComponent(propertyId)}`;
+    navigate(`/landlord/ai-center?new=1${propertyQuery}`, { replace: selectedConversationId == null });
+  };
 
   useEffect(() => {
     if (selectionIsArchived) setSelectedArchived(true);
@@ -420,7 +468,6 @@ export default function AICenter() {
     chatRequestAttemptRef.current.contextChanged({ conversationId: id, scopeKey: aiScope.scopeKey });
     streamAbortRef.current?.abort();
     const version = ++selectionVersionRef.current;
-    clearTimeout(progressTimerRef.current);
     setSelectedConversationId(id);
     setSelectedConversationTitle(null);
     setActivePropertyId(null);
@@ -456,11 +503,9 @@ export default function AICenter() {
 
     selectionVersionRef.current += 1;
     streamAbortRef.current?.abort();
-    clearTimeout(progressTimerRef.current);
     setMessages([]);
     setInput('');
     setThinking(false);
-    setProgressText('Let me take a look…');
     setSelectedConversationId(null);
     setSelectedConversationTitle(null);
     setActivePropertyId(requestedPropertyId);
@@ -469,15 +514,14 @@ export default function AICenter() {
     setConversationError('');
     setConfirmationLoading({});
     setConfirmationErrors({});
-    setMobilePanelOpen(false);
+    closePropertyMenu();
     setStateScopeGeneration(scopeRequest.generation);
 
     const disposeScope = () => {
-      // Invalidate first: aborts and timer cleanup are not sufficient when an adapter ignores cancellation.
+      // Invalidate before aborting in case an adapter ignores cancellation.
       scopeGuardRef.current.dispose();
       selectionVersionRef.current += 1;
       streamAbortRef.current?.abort();
-      clearTimeout(progressTimerRef.current);
     };
 
     if (aiScopeEligible && requestedConversationId) handleSelectConversation(requestedConversationId);
@@ -493,10 +537,9 @@ export default function AICenter() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiRuntimeReady, conversationsLoading, sortedConversations]);
 
-  const handleSend = async (value = input) => {
-    if (!aiRuntimeReady || !wrenReadiness.canInvoke) return;
-    const prompt = value.trim();
-    if (!prompt || thinking || conversationLoading || chatArchived || conversationError) return;
+  const handleSend = async (suggestedPrompt) => {
+    const prompt = (suggestedPrompt ?? input).trim();
+    if (!prompt || chatSendBlocked) return;
 
     const scopeRequest = scopeGuardRef.current.capture(aiScope);
     const version = selectionVersionRef.current;
@@ -510,15 +553,17 @@ export default function AICenter() {
     const assistantPlaceholderId = `assistant-stream-${Date.now()}`;
     const controller = new AbortController();
     streamAbortRef.current = controller;
+    const loadingReplies = LOADING_REPLIES.filter((reply) => reply !== lastLoadingReplyRef.current);
+    const loadingReply = loadingReplies[Math.floor(Math.random() * loadingReplies.length)];
+    lastLoadingReplyRef.current = loadingReply;
 
     setMessages((current) => [
       ...current,
       { id: optimisticId, role: 'user', content: prompt },
-      { id: assistantPlaceholderId, role: 'assistant', content: '', streaming: true }
+      { id: assistantPlaceholderId, role: 'assistant', content: '', streaming: true, loadingReply }
     ]);
-    setInput('');
+    if (suggestedPrompt == null) setInput('');
     setThinking(true);
-    setProgressText('Let me take a look…');
 
     let completedResponse = null;
     try {
@@ -527,12 +572,7 @@ export default function AICenter() {
         signal: controller.signal,
         onEvent: (event) => {
           if (selectionVersionRef.current !== version || !scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) return;
-          if (event.type === 'status') {
-            setProgressText(event.message || "I'm pulling that together for you…");
-            return;
-          }
           if (event.type === 'content.delta') {
-            setProgressText('Wren AI is responding');
             setMessages((current) =>
               current.map((message) =>
                 message.id === assistantPlaceholderId
@@ -588,7 +628,7 @@ export default function AICenter() {
       if (controller.signal.aborted) return;
       chatRequestAttemptRef.current.fail(requestAttempt);
       if (selectionVersionRef.current === version && scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) {
-        setInput(prompt);
+        setInput((draft) => draft || prompt);
         setMessages((current) =>
           current.map((message) =>
             message.id === assistantPlaceholderId
@@ -603,14 +643,28 @@ export default function AICenter() {
       }
     } finally {
       if (streamAbortRef.current === controller) streamAbortRef.current = null;
-      clearTimeout(progressTimerRef.current);
       if (selectionVersionRef.current === version && scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) {
         setThinking(false);
       }
     }
   };
 
+  const updateInput = (value) => {
+    chatRequestAttemptRef.current.inputChanged(value);
+    setInput(value);
+  };
+
+  const fillFollowUpReply = (reply) => {
+    updateInput(reply);
+    composerInputRef.current?.focus();
+  };
+
   const handleComposerKeyDown = (event) => {
+    if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && showFollowUpReplies) {
+      event.preventDefault();
+      fillFollowUpReply('Yes');
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       handleSend();
@@ -680,27 +734,33 @@ export default function AICenter() {
           boxShadow: (theme) => `0 18px 45px ${alpha(theme.palette.text.primary, 0.07)}`
         }}
       >
-        <Box sx={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', bgcolor: 'background.paper' }}>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{ height: 58, flexShrink: 0, px: { xs: 1.5, sm: 2.25 }, borderBottom: '1px solid', borderColor: 'divider' }}
+        <WrenWorkspaceSidebar
+          embedded
+          mobileOpen={wrenSidebarOpen}
+          onMobileClose={() => setWrenSidebarOpen(false)}
+        />
+        <Box sx={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', bgcolor: 'surface.nested' }}>
+          <Box
+            sx={{
+              display: { xs: 'flex', lg: 'none' },
+              alignItems: 'center',
+              gap: 1,
+              minHeight: 48,
+              px: 1.5,
+              flexShrink: 0,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              bgcolor: 'background.paper'
+            }}
           >
-            <IconButton aria-label="Workspace details" color="primary" onClick={() => setMobilePanelOpen(true)} sx={{ display: { xl: 'none' } }}>
+            <IconButton aria-label="Open Wren chats and properties" onClick={() => setWrenSidebarOpen(true)}>
               <MenuOutlined />
             </IconButton>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="h1" variant="subtitle1" fontWeight={800} color="text.primary" noWrap>
-                {activePropertyId != null ? propertyLabel || 'Property chat' : 'Wren AI workspace'}
-              </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>
-                {conversationTitle || (conversationLoading ? 'Loading chat…' : newChatTitle)}
-              </Typography>
-            </Box>
-          </Stack>
-
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: { xs: 2, sm: 3, lg: 5 }, py: 3, bgcolor: 'surface.nested' }}>
+            <Typography variant="subtitle2" fontWeight={800}>
+              Chats and properties
+            </Typography>
+          </Box>
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: { xs: 2, sm: 3, lg: 5 }, py: 3 }}>
             {summaryError && (
               <Alert severity="warning" sx={{ maxWidth: 760, mx: 'auto', mb: 2 }}>
                 Wren AI could not load all portfolio context. You can still navigate tools from the workspace.
@@ -789,7 +849,7 @@ export default function AICenter() {
                       key={starter.label}
                       component="button"
                       type="button"
-                      disabled={!aiRuntimeReady || !wrenReadiness.canInvoke || thinking || conversationLoading || chatArchived || Boolean(conversationError)}
+                      disabled={chatSendBlocked}
                       onClick={() => handleSend(starter.prompt)}
                       sx={{
                         p: 1.5,
@@ -831,14 +891,17 @@ export default function AICenter() {
                   message.role === 'user' ? (
                     <UserMessage key={message.id} message={message} />
                   ) : (
-                    <AssistantMessage
-                      key={message.id}
-                      message={message}
-                      progressText={progressText}
-                      onResolveConfirmation={handleResolveConfirmation}
-                      confirmationLoading={Boolean(confirmationLoading[message.pendingConfirmation?.id])}
-                      confirmationError={confirmationErrors[message.pendingConfirmation?.id]}
-                    />
+                    <Fragment key={message.id}>
+                      <AssistantMessage
+                        message={message}
+                        onResolveConfirmation={handleResolveConfirmation}
+                        confirmationLoading={Boolean(confirmationLoading[message.pendingConfirmation?.id])}
+                        confirmationError={confirmationErrors[message.pendingConfirmation?.id]}
+                      />
+                      {message.followUpQuestion && (
+                        <AssistantMessage message={{ content: message.followUpQuestion }} />
+                      )}
+                    </Fragment>
                   )
                 )}
                 <div ref={messageEndRef} />
@@ -851,57 +914,194 @@ export default function AICenter() {
               flexShrink: 0,
               px: { xs: 1.5, sm: 3, lg: 5 },
               pt: 1.5,
-              pb: (theme) => `max(${theme.spacing(1.25)}, env(safe-area-inset-bottom, 0px))`,
-              borderTop: '1px solid',
-              borderColor: 'divider',
-              bgcolor: 'background.paper'
+              pb: (theme) => `max(${theme.spacing(1.25)}, env(safe-area-inset-bottom, 0px))`
             }}
           >
             <Box sx={{ maxWidth: 860, mx: 'auto' }}>
               <Box
                 sx={{
-                  display: 'flex',
-                  alignItems: 'flex-end',
-                  gap: 1,
-                  p: 0.75,
+                  mx: { xs: 1, sm: 1.5 },
+                  mb: '-1px',
+                  px: 0.75,
+                  pt: 0.55,
+                  pb: 0.75,
+                  borderRadius: '12px 12px 0 0',
+                  border: '1px solid',
+                  borderBottom: 0,
+                  borderColor: 'divider',
+                  bgcolor: 'common.white'
+                }}
+              >
+                <Button
+                  size="small"
+                  aria-label={`Property scope: ${selectedScopeLabel}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={Boolean(propertyMenuAnchor)}
+                  onClick={(event) => setPropertyMenuAnchor(event.currentTarget)}
+                  startIcon={<HomeOutlined />}
+                  sx={{
+                    ...propertyButtonSx,
+                    maxWidth: '100%',
+                    minWidth: 0,
+                    color: 'brand.forest',
+                    fontWeight: 750,
+                    '&:hover': {
+                      bgcolor: (theme) => alpha(theme.palette.brand.forest, 0.08),
+                      color: 'brand.forest',
+                      textDecoration: 'none'
+                    },
+                    '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'brand.forest', outlineOffset: -2 }
+                  }}
+                >
+                  <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {selectedScopeLabel}
+                  </Box>
+                </Button>
+              </Box>
+              <Box
+                sx={{
+                  position: 'relative',
+                  py: 0.25,
+                  pr: 0.75,
                   pl: 1.5,
                   borderRadius: 2.25,
                   border: '1px solid',
                   borderColor: 'divider',
+                  bgcolor: 'background.paper',
                   boxShadow: (theme) => `0 5px 18px ${alpha(theme.palette.text.primary, 0.06)}`,
                   '&:focus-within': { borderColor: 'primary.main', boxShadow: (theme) => `0 0 0 3px ${alpha(theme.palette.primary.main, 0.12)}` }
                 }}
               >
-                <InputBase
-                  multiline
-                  maxRows={5}
-                  fullWidth
-                  value={input}
-                  onChange={(event) => {
-                    chatRequestAttemptRef.current.inputChanged(event.target.value);
-                    setInput(event.target.value);
-                  }}
-                  onKeyDown={handleComposerKeyDown}
-                  placeholder={activePropertyId != null ? 'Ask Wren AI about this property…' : 'Ask Wren AI about your properties…'}
-                  disabled={!aiRuntimeReady || !wrenReadiness.canInvoke || summaryLoading || conversationLoading || chatArchived || Boolean(conversationError)}
-                  sx={{ py: 0.75, fontSize: '0.95rem' }}
-                />
-                <IconButton
-                  aria-label="Send message"
-                  disableRipple
-                  onClick={() => handleSend()}
-                  disabled={!aiRuntimeReady || !input.trim() || thinking || conversationLoading || !wrenReadiness.canInvoke || chatArchived || Boolean(conversationError)}
-                  sx={{
-                    width: 38,
-                    height: 38,
-                    color: 'primary.main',
-                    '&:hover': { bgcolor: 'transparent', color: 'primary.main' },
-                    '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }
-                  }}
-                >
-                  {thinking ? <CircularProgress size={17} color="inherit" /> : <SendOutlined />}
-                </IconButton>
+                <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1 }}>
+                  <InputBase
+                    multiline
+                    maxRows={5}
+                    fullWidth
+                    inputRef={composerInputRef}
+                    value={input}
+                    onChange={(event) => updateInput(event.target.value)}
+                    onKeyDown={handleComposerKeyDown}
+                    placeholder={showFollowUpReplies ? 'Yes' : activePropertyId != null ? 'Ask Wren AI about this property…' : 'Ask Wren AI about your properties…'}
+                    disabled={!aiRuntimeReady || !wrenReadiness.canInvoke || summaryLoading || conversationLoading || chatArchived || Boolean(conversationError)}
+                    inputProps={{ 'aria-label': 'Message Wren AI', 'aria-describedby': showFollowUpReplies ? 'wren-follow-up-hint' : undefined }}
+                    sx={{ alignSelf: 'center', py: 0.5, fontSize: '0.875rem' }}
+                  />
+                  <IconButton
+                    aria-label="Send message"
+                    disableRipple
+                    onClick={() => handleSend()}
+                    disabled={chatSendBlocked || !input.trim()}
+                    sx={{
+                      width: 38,
+                      height: { xs: 38, sm: 34 },
+                      color: 'primary.main',
+                      '&:hover': { bgcolor: 'transparent', color: 'primary.main' },
+                      '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }
+                    }}
+                  >
+                    {thinking ? <CircularProgress size={17} color="inherit" /> : <SendOutlined />}
+                  </IconButton>
+                </Box>
+                {showFollowUpReplies && (
+                  <Stack direction="row" spacing={0.75} alignItems="center" role="group" aria-label="Quick replies" sx={{ pb: 0.25 }}>
+                    {['Yes', 'No'].map((reply) => (
+                      <Chip key={reply} label={reply} size="small" variant="outlined" onClick={() => fillFollowUpReply(reply)} />
+                    ))}
+                    <Typography id="wren-follow-up-hint" variant="caption" color="text.secondary" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+                      Tab to fill Yes
+                    </Typography>
+                  </Stack>
+                )}
               </Box>
+
+              <Popover
+                open={Boolean(propertyMenuAnchor)}
+                anchorEl={propertyMenuAnchor}
+                onClose={closePropertyMenu}
+                anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+                transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                slotProps={{
+                  paper: {
+                    sx: {
+                      width: { xs: 'calc(100vw - 48px)', sm: 360 },
+                      maxWidth: 'calc(100vw - 32px)',
+                      maxHeight: 420,
+                      mb: 1,
+                      borderRadius: 2.5,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      boxShadow: (menuTheme) => `0 18px 45px ${alpha(menuTheme.palette.common.black, 0.2)}`
+                    }
+                  }
+                }}
+              >
+                <Box role="dialog" aria-label="Select property scope" sx={{ p: 0.75 }}>
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.75,
+                      px: 1,
+                      mb: 0.25,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      borderRadius: 1.75,
+                      color: 'text.secondary'
+                    }}
+                  >
+                    <SearchOutlined />
+                    <InputBase
+                      autoFocus
+                      fullWidth
+                      value={propertySearch}
+                      onChange={(event) => setPropertySearch(event.target.value)}
+                      placeholder="Search properties"
+                      inputProps={{ 'aria-label': 'Search properties' }}
+                      sx={{ py: 0.25, fontSize: '0.9rem', '& .MuiInputBase-input': { py: 0 } }}
+                    />
+                  </Box>
+
+                  <Stack sx={{ maxHeight: 330, overflowY: 'auto' }}>
+                    {availableProperties.length >= 2 && (
+                      <Button
+                        size="small"
+                        fullWidth
+                        onClick={() => handleSelectPropertyScope()}
+                        startIcon={<DatabaseOutlined />}
+                        endIcon={activePropertyId == null ? <CheckOutlined /> : null}
+                        sx={propertyOptionSx}
+                      >
+                        All properties
+                      </Button>
+                    )}
+                    {filteredProperties.map((property) => {
+                      const id = readField(property, 'id', 'Id');
+                      const label = readField(property, 'name', 'Name') || `Property ${id}`;
+                      const isSelected = activePropertyId != null
+                        ? String(activePropertyId) === String(id)
+                        : availableProperties.length === 1;
+                      return (
+                        <Button
+                          key={id}
+                          size="small"
+                          fullWidth
+                          onClick={() => handleSelectPropertyScope(id)}
+                          startIcon={<HomeOutlined />}
+                          endIcon={isSelected ? <CheckOutlined /> : null}
+                          sx={propertyOptionSx}
+                        >
+                          <Typography component="span" variant="inherit" noWrap sx={{ minWidth: 0 }}>{label}</Typography>
+                        </Button>
+                      );
+                    })}
+                    {filteredProperties.length === 0 && (
+                      <Typography variant="body2" color="text.secondary" sx={{ px: 1, py: 0.75, textAlign: 'center' }}>
+                        No properties found
+                      </Typography>
+                    )}
+                  </Stack>
+                </Box>
+              </Popover>
             </Box>
           </Box>
         </Box>
@@ -922,10 +1122,7 @@ export default function AICenter() {
             <Typography variant="subtitle2" fontWeight={850} sx={{ color: 'text.primary' }}>
               Workspace connections
             </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Data and tool availability
-            </Typography>
-            <Stack sx={{ mt: 1.25 }} divider={<Divider />}>
+            <Box sx={{ mt: 0.5 }}>
               <ConnectionRow
                 icon={<DatabaseOutlined />}
                 title="Property Peace"
@@ -934,108 +1131,33 @@ export default function AICenter() {
                 }
                 active={dataReady}
               />
-              <ConnectionRow
-                icon={<ApiOutlined />}
-                title="Built-in tools"
-                detail={readinessMarker.toolDetail}
-                active={readinessMarker.active}
-              />
-            </Stack>
+            </Box>
           </Box>
 
           <Divider />
 
           <Box sx={{ p: 2 }}>
             <Typography variant="subtitle2" fontWeight={850} sx={{ color: 'text.primary', mb: 1 }}>
-              Tool shortcuts
+              Quick questions
             </Typography>
             <Stack spacing={0.25}>
-              <Button
-                component={Link}
-                to="/landlord/leases"
-                startIcon={<DollarCircleOutlined />}
-                endIcon={<ArrowRightOutlined />}
-                sx={toolShortcutSx}
-              >
-                Leases
-              </Button>
-              <Button
-                component={Link}
-                to="/landlord/maintenances"
-                startIcon={<ToolOutlined />}
-                endIcon={<ArrowRightOutlined />}
-                sx={toolShortcutSx}
-              >
-                Maintenance
-              </Button>
-              <Button
-                component={Link}
-                to="/landlord/ai-center/collections-history"
-                startIcon={<HistoryOutlined />}
-                endIcon={<ArrowRightOutlined />}
-                sx={toolShortcutSx}
-              >
-                Activity history
-              </Button>
+              {STARTER_PROMPTS.map((starter) => (
+                <Button
+                  key={starter.label}
+                  size="small"
+                  startIcon={starter.icon}
+                  disabled={chatSendBlocked}
+                  onClick={() => handleSend(starter.prompt)}
+                  sx={quickQuestionSx}
+                >
+                  {starter.prompt}
+                </Button>
+              ))}
             </Stack>
           </Box>
         </Box>
       </Box>
 
-      {mobilePanelOpen && (
-        <Box
-          sx={{ position: 'fixed', inset: 0, zIndex: theme.zIndex.drawer + 2, display: { xl: 'none' }, bgcolor: alpha('#000', 0.35) }}
-          onClick={() => setMobilePanelOpen(false)}
-        >
-          <Box
-            sx={{
-              width: { xs: '86%', sm: 330 },
-              height: '100%',
-              ml: 'auto',
-              p: 2,
-              bgcolor: 'background.paper',
-              overflowY: 'auto',
-              boxShadow: `-12px 0 40px ${alpha('#000', 0.16)}`
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
-              <Typography variant="h5" fontWeight={800}>
-                Workspace details
-              </Typography>
-              <IconButton aria-label="Close workspace details" color="primary" onClick={() => setMobilePanelOpen(false)}>
-                <CloseOutlined />
-              </IconButton>
-            </Stack>
-            <Typography variant="subtitle2" fontWeight={800}>
-              Connections
-            </Typography>
-            <ConnectionRow
-              icon={<DatabaseOutlined />}
-              title="Property Peace"
-              detail={`${contextCounts.properties} properties · ${contextCounts.tenants} tenants`}
-              active={dataReady}
-            />
-            <ConnectionRow
-              icon={<ApiOutlined />}
-              title="Built-in tools"
-              detail={readinessMarker.toolDetail}
-              active={readinessMarker.active}
-            />
-            <Divider sx={{ my: 1.5 }} />
-            <Button
-              component={Link}
-              to="/landlord/ai-center/collections-history"
-              fullWidth
-              startIcon={<HistoryOutlined />}
-              onClick={() => setMobilePanelOpen(false)}
-              sx={toolShortcutSx}
-            >
-              Activity history
-            </Button>
-          </Box>
-        </Box>
-      )}
     </Box>
   );
 }

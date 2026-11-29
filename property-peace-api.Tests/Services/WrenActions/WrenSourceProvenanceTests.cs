@@ -358,6 +358,101 @@ public sealed class WrenSourceProvenanceTests
         properties.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Chat_UrgentMaintenance_ProvidesAuthorizedDetailsAndRechecksAccessOnRead(bool propertyScoped)
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var member = await db.OrganizationMembers.SingleAsync();
+        member.CanManageMaintenance = true;
+        const string propertyName = "101 Maple Street";
+        var property = new Property { OrganizationId = OrganizationId, Name = propertyName, StreetAddress = "150 Private Road" };
+        var otherProperty = new Property { OrganizationId = OrganizationId, Name = "Other Property" };
+        db.Properties.AddRange(property, otherProperty);
+        await db.SaveChangesAsync();
+        var actionDeadline = new DateTimeOffset(2026, 11, 28, 18, 0, 0, TimeSpan.Zero);
+        var request = new MaintenanceRequest
+        {
+            OrganizationId = OrganizationId,
+            PropertyId = property.Id,
+            UnitName = "Garden flat",
+            Title = "Kitchen sink leaking",
+            Description = "Water pools under the cabinet. Gate code: 4729. Email resident@example.test. https://files.example.test/private",
+            LandlordSummary = "Supply line appears loose",
+            LocationDetails = "Kitchen cabinet",
+            Status = EMaintenanceStatus.Assigned,
+            Priority = EMaintenancePriority.High,
+            Urgency = MaintenanceUrgency.Emergency,
+            AssignedToType = EAssignedToType.OneTimeContact,
+            AssignedContactName = "River Repairs",
+            AssignedContactEmail = "vendor@example.test",
+            ActionByUtc = actionDeadline,
+            PreferredWindows = [new() { StartsAtUtc = actionDeadline, EndsAtUtc = actionDeadline.AddHours(2), AccessInstructions = "Use hidden spare key 8263" }],
+            Estimates = [new() { Status = MaintenanceEstimateStatus.Submitted, Amount = 125, Scope = "Replace supply line" }],
+            Attachments = [new() { LifecycleState = MaintenanceAttachmentLifecycleState.Active, MediaType = MaintenanceAttachmentMediaType.Photo,
+                Purpose = MaintenanceAttachmentPurpose.Intake, FileName = "private-photo.jpg", BlobName = "private-blob-path" }]
+        };
+        db.MaintenanceRequests.AddRange(request,
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = otherProperty.Id, Priority = EMaintenancePriority.High, Title = "Outside selected property" },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = property.Id, Priority = EMaintenancePriority.High, Status = EMaintenanceStatus.Resolved, Title = "Previously resolved leak" },
+            new MaintenanceRequest { OrganizationId = 999, PropertyId = (await db.Properties.SingleAsync(item => item.OrganizationId == 999)).Id,
+                Priority = EMaintenancePriority.High, Title = "Other organization report" });
+        var timeline = new Conversation { OrganizationId = OrganizationId, Participants = [new() { UserId = UserId }] };
+        db.Conversations.Add(timeline);
+        await db.SaveChangesAsync();
+        db.ConversationTimelineEntries.AddRange(
+            new ConversationTimelineEntry { OrganizationId = OrganizationId, ConversationId = timeline.Id, ContextKind = "maintenance",
+                ContextId = request.Id, Sequence = 1, Kind = TimelineEntryKind.Maintenance, Summary = "Plumber dispatched" },
+            new ConversationTimelineEntry { OrganizationId = OrganizationId, ConversationId = timeline.Id, ContextKind = "maintenance",
+                ContextId = request.Id, Sequence = 2, Kind = TimelineEntryKind.Maintenance, Visibility = TimelineVisibility.StaffOnly,
+                Summary = "Hidden staff conversation" });
+        await db.SaveChangesAsync();
+
+        string? prompt = null;
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        model.Setup(x => x.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800))
+            .Callback<string, int>((value, _) => prompt = value)
+            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new()
+            {
+                Content = "Kitchen sink leaking at WREN_MAINT_LABEL_1. Water pools under the cabinet.",
+                Items = [new() { Title = "WREN_MAINT_LABEL_1", Detail = "Kitchen sink leaking" }]
+            }));
+        var service = Service(db, Mock.Of<IPropertyRepository>(), model.Object);
+        var chat = new WrenChatRequestDto { ClientRequestId = "urgent-maintenance-details", Message = "Summarize urgent maintenance.",
+            PropertyId = propertyScoped ? property.Id : null };
+
+        var result = await service.ChatAsync(OrganizationId, UserId, chat);
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Content.Should().Contain(propertyName).And.Contain("Water pools under the cabinet");
+        result.Data.Items.Should().ContainSingle().Which.Title.Should().Be(propertyName);
+        result.Data.Sources.Should().ContainSingle(source => source.Kind == "maintenance");
+        prompt.Should().ContainAll("Kitchen sink leaking", "WREN_MAINT_LABEL_1", "Water pools under the cabinet", "Supply line appears loose",
+            "Kitchen cabinet", "Plumber dispatched", "Replace supply line", "Assigned", "ActionByUtc", "PreferredWindows", "Photo");
+        prompt.Should().NotContainAny(propertyName, "150 Private Road", "Garden flat", "River Repairs", "4729", "8263", "resident@example.test",
+            "vendor@example.test", "files.example.test", "private-photo.jpg", "private-blob-path", "Hidden staff conversation",
+            "Other organization report", "Previously resolved leak");
+        if (propertyScoped)
+            prompt.Should().NotContain("Outside selected property");
+        else
+            prompt.Should().Contain("Outside selected property");
+        var reopened = await service.GetConversationAsync(OrganizationId, UserId, result.Data.ConversationId);
+        reopened.Data!.Messages.Single(message => message.Role == "assistant").Content.Should().Be(result.Data.Content);
+
+        member.CanManageMaintenance = false;
+        await db.SaveChangesAsync();
+
+        var restricted = await service.GetConversationAsync(OrganizationId, UserId, result.Data.ConversationId);
+        var restrictedMessage = restricted.Data!.Messages.Single(message => message.Role == "assistant");
+        restrictedMessage.Content.Should().NotContain(propertyName).And.NotContain("Kitchen sink");
+        restrictedMessage.Items.Should().BeEmpty();
+        var replay = await service.ChatAsync(OrganizationId, UserId, chat);
+        replay.StatusCode.Should().Be(403);
+        model.Verify(x => x.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800), Times.Once);
+    }
+
     private static void SeedAuthority(DataContext db)
     {
         db.Organizations.Add(new Organization { Id = OrganizationId, Name = "Current Org", IsActive = true });

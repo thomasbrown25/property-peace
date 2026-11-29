@@ -18,6 +18,7 @@ namespace brownstone_hub_api.Services.AICopilotService
         {
             "portfolio", "rent-payments", "maintenance", "leases-applications", "urgent-messages"
         };
+        private const string RecentLateRentQuestion = "Want me to check which tenants on active leases paid rent late in the past few months?";
 
         public async Task<ServiceResponse<WrenChatResponseDto>> ChatAsync(
             long organizationId, long userId, WrenChatRequestDto request, CancellationToken cancellationToken = default)
@@ -114,22 +115,29 @@ namespace brownstone_hub_api.Services.AICopilotService
 
                 // Browser-provided history is deliberately ignored. History is always loaded through the
                 // conversation's organization + user ownership boundary.
-                var history = conversation.Id == 0
-                    ? new List<WrenChatMessageDto>()
+                var storedHistory = conversation.Id == 0
+                    ? []
                     : await _dataContext.WrenMessages.AsNoTracking()
                         .Where(m => m.ConversationId == conversation.Id &&
                             m.Conversation.OrganizationId == organizationId && m.Conversation.UserId == userId)
                         .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
                         .Take(12)
                         .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id)
-                        .Select(m => new WrenChatMessageDto { Role = m.Role, Content = m.Content })
+                        .Select(m => new { m.Role, m.Content, m.ResponseJson })
                         .ToListAsync(cancellationToken);
+                var historyWithAccess = storedHistory.Select(message => new { Message = message, Access = ReadMaintenanceAccess(message.ResponseJson) }).ToList();
+                var visibleHistory = await ReadVisibleMaintenanceAccessAsync(organizationId, userId, conversation.PropertyId,
+                    historyWithAccess.Select(entry => entry.Access), cancellationToken);
+                var authorizedHistory = historyWithAccess.Where(entry => HasMaintenanceAccess(entry.Access, visibleHistory)).ToList();
+                var history = authorizedHistory
+                    .Select(entry => new WrenHistoryEntry(entry.Message.Role, entry.Message.Content,
+                        ReadResponseMetadata(entry.Message.ResponseJson)?.FollowUpQuestion)).ToList();
                 var hasRecentAuthoritativeOverdueRent = conversation.Id != 0 &&
                     await HasRecentAuthoritativeOverdueRentResultAsync(
                         conversation.Id, organizationId, userId, cancellationToken);
 
                 sensitiveValues = WrenDataBoundary.BuildBoundedSensitiveValues(sensitiveValues,
-                    new[] { rawInput }.Concat(history.Select(x => x.Content)));
+                    new[] { rawInput }.Concat(history.SelectMany(x => new[] { x.Content, x.FollowUpQuestion })));
                 safeInput = WrenDataBoundary.Redact(rawInput, WrenRedactionProfile.UserInput, sensitiveValues).Text;
                 if (conversation.Id == 0)
                     conversation.Title = BuildConversationTitle(safeInput);
@@ -190,12 +198,18 @@ namespace brownstone_hub_api.Services.AICopilotService
                     @"\b(?:who|tenants?|renters?|residents?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 var overdueTenantFollowUp = !timingQuestion &&
                     IsOverdueTenantFollowUpRequest(safeInput, overdueRentQuestion, hasRecentAuthoritativeOverdueRent);
+                var acceptedLateRentFollowUp = history.LastOrDefault()?.FollowUpQuestion == RecentLateRentQuestion &&
+                    Regex.IsMatch(safeInput.Trim(), @"^(?:(?:yes|yeah|yep|sure)(?:,?\s+please)?|please do|go ahead)[.!?]*$",
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                var directRentReport = overdueRentQuestion || overdueTenantFollowUp || acceptedLateRentFollowUp;
 
                 var plan = isStandaloneGreeting
                     ? new WrenReadPlan { AnswerWithoutOrganizationData = true }
-                    : overdueRentQuestion || overdueTenantFollowUp
+                    : directRentReport
                         ? new WrenReadPlan { Scopes = ["rent-payments"] }
-                        : await PlanReadScopesAsync(safeInput, history, sensitiveValues);
+                        : normalizedPrompt == "summarizeurgentmaintenance"
+                            ? new WrenReadPlan { Scopes = ["maintenance"] }
+                            : await PlanReadScopesAsync(safeInput, history, sensitiveValues);
                 if (!string.IsNullOrWhiteSpace(plan.UnavailableCapability))
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage,
                         BuildUnavailableCapabilityResponse(plan.UnavailableCapability), isFirstTurn, cancellationToken, sensitiveValues);
@@ -210,7 +224,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                     // Deterministic reports require these two known read scopes; do not let planner ordering omit them.
                     scopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "portfolio", "rent-payments" };
                 }
-                else if (overdueRentQuestion || overdueTenantFollowUp)
+                else if (directRentReport)
                 {
                     // Current rent status and tenant correlation are authoritative calculations, not model inference.
                     scopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "rent-payments" };
@@ -224,6 +238,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 List<Dtos.Property.LoadPropertyDto>? properties = null;
                 List<LoadLeaseDto>? leases = null;
                 List<LoadPaymentDto>? payments = null;
+                MaintenanceContext? maintenanceContext = null;
                 var serverSources = new List<WrenSourceDto>();
 
                 foreach (var scope in scopes.Take(3))
@@ -261,7 +276,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                             contextSensitiveValues.InsertRange(0, leases.SelectMany(l => l.Tenants)
                                 .Select(t => $"{t.Firstname} {t.Lastname}".Trim()));
                             contextSensitiveValues.InsertRange(0, payments.Select(p => p.TenantName));
-                            if (overdueRentQuestion || overdueTenantFollowUp) break;
+                            if (directRentReport) break;
 
                             context["RentAndPayments"] = new
                             {
@@ -277,11 +292,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                             };
                             break;
                         case "maintenance":
-                            var maintenance = await _maintenanceRequestRepository.GetCurrentMaintenanceByOrganizationId(organizationId);
-                            context["Maintenance"] = maintenance.Where(m => !propertyId.HasValue || m.PropertyId == propertyId).Take(100).Select(m => new
-                            {
-                                Label = "Maintenance record", Property = "Property record", m.Status, m.Priority, m.CreatedAt, m.CompletedAt
-                            }).ToList();
+                            maintenanceContext = await ReadMaintenanceContextAsync(organizationId, userId, propertyId, safeInput,
+                                sensitiveValues, cancellationToken);
                             break;
                         case "leases-applications":
                             leases ??= await _leaseRepository.GetLeasesByOrganizationId(organizationId, false);
@@ -339,25 +351,27 @@ namespace brownstone_hub_api.Services.AICopilotService
                         isFirstTurn, cancellationToken, outputSensitiveValues, serverSources, tenantFollowUp.AllowedDisplayValues);
                 }
 
-                if (overdueRentQuestion && leases != null && payments != null)
+                if ((overdueRentQuestion || acceptedLateRentFollowUp) && leases != null && payments != null)
                 {
                     var userTimezone = await _dataContext.UserSettings.AsNoTracking()
                         .Where(settings => settings.UserId == userId)
                         .Select(settings => settings.Timezone)
                         .FirstOrDefaultAsync(cancellationToken);
-                    var (overdueRent, allowedDisplayValues) = BuildOverdueRentResponse(leases, payments, userTimezone, asksForOverdueTenantNames);
+                    var (rentResponse, allowedDisplayValues) = acceptedLateRentFollowUp
+                        ? BuildRecentLateRentResponse(leases, payments, TimezoneHelper.GetLocalToday(userTimezone))
+                        : BuildOverdueRentResponse(leases, payments, userTimezone, asksForOverdueTenantNames);
                     var outputSensitiveValues = contextSensitiveValues
                         .Where(value => string.IsNullOrWhiteSpace(value) || !allowedDisplayValues.Contains(value.Trim(), StringComparer.OrdinalIgnoreCase))
                         .ToList();
-                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, overdueRent,
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, rentResponse,
                         isFirstTurn, cancellationToken, outputSensitiveValues, serverSources, allowedDisplayValues,
-                        serverReceiptKind: "overdue-rent-status-v1");
+                        serverReceiptKind: acceptedLateRentFollowUp ? null : "overdue-rent-status-v1");
                 }
 
                 var serializedContext = JsonSerializer.Serialize(context);
                 contextSensitiveValues = WrenDataBoundary.BuildBoundedSensitiveValues(
                     contextSensitiveValues,
-                    new[] { rawInput, serializedContext }.Concat(history.Select(x => x.Content)));
+                    new[] { rawInput, serializedContext }.Concat(history.SelectMany(x => new[] { x.Content, x.FollowUpQuestion })));
 
                 if (IsPropertyListRequest(safeInput) && scopes.SetEquals(["portfolio"]) && properties != null)
                 {
@@ -386,21 +400,22 @@ namespace brownstone_hub_api.Services.AICopilotService
                     }
                 }
 
-                var safeHistory = history.Select(x => new
-                {
-                    x.Role,
-                    Content = WrenDataBoundary.Redact(x.Content, WrenRedactionProfile.PersistedHistory,
-                        contextSensitiveValues).Text
-                }).ToList();
-                var safeContext = WrenDataBoundary.Redact(serializedContext,
-                    WrenRedactionProfile.TrustedContext, contextSensitiveValues).Text;
+                var safeHistory = history.Select(x => RedactHistoryEntry(x, contextSensitiveValues)).ToList();
+                var maintenanceData = maintenanceContext == null ? string.Empty : JsonSerializer.Serialize(maintenanceContext.Data, MaintenanceJson);
+                var safeContext = WrenDataBoundary.Redact(serializedContext, WrenRedactionProfile.TrustedContext,
+                    contextSensitiveValues, WrenDataBoundary.MaxContextLength - maintenanceData.Length).Text;
+                var maintenanceInstructions = maintenanceContext == null ? string.Empty :
+                    "For maintenance, identify each relevant request by its title and property label. Copy WREN_MAINT_LABEL tokens exactly into the answer or items so the server can display the authorized names. Explain the reported issue, status, and relevant work details. If only a subset of requests is available, distinguish the total count from the requests shown.";
+                var requestedMaintenanceLabels = maintenanceContext?.DisplayLabels
+                    .Where(entry => entry.Value.Length >= 3 && rawInput.Contains(entry.Value, StringComparison.OrdinalIgnoreCase))
+                    .Select(entry => entry.Key).ToArray() ?? [];
                 var modelPrompt = $$"""
                     You are Wren AI, Property Peace's warm and capable property-management assistant.
                     For organization-specific questions, answer only from the trusted, role-authorized organization data below. If that data does not contain the answer, say so plainly instead of guessing.
                     For greetings, small talk, and general property-management guidance that needs no organization records, respond naturally without inventing organization facts.
                     Speak like a smart, trusted colleague: conversational, calm, kind, concise, and comfortable using natural contractions.
                     Match the user's conversational energy. A casual greeting such as "yo" can receive a brief, friendly reply such as "Hey, what's up? How can I help you today?"
-                    Acknowledge the user's concern when appropriate, lead with the answer, explain the useful evidence, and suggest the next useful step when one exists.
+                    Acknowledge the user's concern when appropriate, lead with the answer, and explain the useful evidence. Use the most recent follow-up question to understand short replies such as "yes".
                     Use varied phrasing instead of sounding like a report generator.
                     Light, situational humor is welcome when it fits, but never force a joke or use humor around emergencies, eviction, financial hardship, legal matters, conflict, safety, or sensitive tenant situations.
                     Never pretend to be human, but do not repeatedly announce that you are an AI. If trusted context provides a preferred name, use it sparingly rather than in every response.
@@ -408,17 +423,21 @@ namespace brownstone_hub_api.Services.AICopilotService
                     Do not expose APIs, tools, scope names, database fields, record IDs, or implementation details.
                     You cannot perform writes. Do not claim that any message, payment, lease, or maintenance record was changed.
                     Return exactly one JSON object:
-                    { "content": "answer with conclusion first", "conversationTitle": "short chat title", "activityLabel": "friendly label", "activityStatus": "friendly review summary", "metrics": [{ "label": "label", "value": "value", "money": false }], "items": [{ "title": "title", "detail": "detail", "value": "optional" }] }
+                    { "content": "answer with conclusion first", "followUpQuestion": null, "conversationTitle": "short chat title", "activityLabel": "friendly label", "activityStatus": "friendly review summary", "metrics": [{ "label": "label", "value": "value", "money": false }], "items": [{ "title": "title", "detail": "detail", "value": "optional" }] }
                     {{(isFirstTurn
                         ? "Summarize the user's request as a 2–6 word conversationTitle in the user's language, such as 'Upcoming lease expirations'. Use a plain phrase and omit names, addresses, and redaction placeholders."
                         : "Leave conversationTitle empty for an existing conversation.")}}
                     For money metrics, set money to true and return value as a raw numeric string without a currency symbol or thousands separators (for example, "2500.00").
                     When no records match the question, answer plainly in content and use empty strings for activityLabel and activityStatus and empty arrays for metrics and items. Do not create placeholder rows or cards to repeat an empty result.
                     Include metrics and items only when they add useful detail. In a report with matching records, keep a zero metric if it helps explain the result.
+                    Omit citations and source lists from the answer and its overview cards.
+                    Use followUpQuestion for one brief, topic-specific question when a useful read-only next step exists. Phrase it as a yes-or-no offer. It will appear as a separate message. Keep it out of content. Avoid generic offers of help, repeating a previous offer, or suggesting actions you cannot take. Leave it null when a question would add little or the user is wrapping up. If the user declines a follow-up, acknowledge it briefly without making another offer. Omit citations from the follow-up as well.
                     Use at most 4 metrics and 8 items.
+                    {{maintenanceInstructions}}
                     History: {{JsonSerializer.Serialize(safeHistory)}}
                     Question: {{safeInput}}
                     Trusted data (bounded and role-authorized): {{safeContext}}
+                    {{(maintenanceContext == null ? string.Empty : $"Maintenance request data: {maintenanceData}\nMaintenance labels mentioned in the question: {string.Join(", ", requestedMaintenanceLabels)}")}}
                     """;
 
                 var generated = await _openAIService.GenerateJsonAsync<WrenChatResponseDto>(modelPrompt, 1800);
@@ -431,8 +450,14 @@ namespace brownstone_hub_api.Services.AICopilotService
                         ActivityLabel = "Portfolio review",
                         ActivityStatus = "Response temporarily unavailable"
                     };
+                if (maintenanceContext != null) RestoreMaintenanceDisplayLabels(answer, maintenanceContext.DisplayLabels);
+                var maintenanceAccess = authorizedHistory.Select(entry => entry.Access).Append(maintenanceContext?.Access)
+                    .OfType<MaintenanceAccess>().ToList();
+                var receiptAccess = new MaintenanceAccess(maintenanceAccess.SelectMany(access => access.RequestIds).Distinct().ToArray(),
+                    maintenanceAccess.SelectMany(access => access.HistoryIds).Distinct().ToArray());
                 return await PersistAssistantResponseAsync(operation, conversation, userMessage, answer, isFirstTurn, cancellationToken,
-                    contextSensitiveValues, serverSources);
+                    contextSensitiveValues, serverSources, maintenanceContext?.DisplayLabels.Values,
+                    maintenanceAccess: receiptAccess);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -453,7 +478,15 @@ namespace brownstone_hub_api.Services.AICopilotService
             }
         }
 
-        private async Task<WrenReadPlan> PlanReadScopesAsync(string message, List<WrenChatMessageDto> history,
+        private sealed record WrenHistoryEntry(string Role, string Content, string? FollowUpQuestion);
+
+        private static WrenHistoryEntry RedactHistoryEntry(WrenHistoryEntry entry, IEnumerable<string?> exactSensitiveValues) => new(
+            entry.Role,
+            WrenDataBoundary.Redact(entry.Content, WrenRedactionProfile.PersistedHistory, exactSensitiveValues).Text,
+            entry.FollowUpQuestion == null ? null : WrenDataBoundary.Redact(entry.FollowUpQuestion,
+                WrenRedactionProfile.PersistedHistory, exactSensitiveValues, WrenDataBoundary.MaxStatusLength).Text);
+
+        private async Task<WrenReadPlan> PlanReadScopesAsync(string message, List<WrenHistoryEntry> history,
             IEnumerable<string?> exactSensitiveValues)
         {
             try
@@ -463,7 +496,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                     Available data categories:
                     - portfolio: properties, addresses, units, and asking rent
                     - rent-payments: leases, tenants on leases, rent due dates, and recorded rent payments
-                    - maintenance: current maintenance requests
+                    - maintenance: maintenance reports, properties and units, priority, assignment, deadlines, and work history
                     - leases-applications: leases and rental applications
                     - urgent-messages: urgent tenant conversations
 
@@ -474,12 +507,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                     Otherwise return up to three allowed scopes:
                     { "scopes": ["allowed-value"], "unavailableCapability": null, "answerWithoutOrganizationData": false }
                     Never claim a write action is available.
-                    Recent context: {{JsonSerializer.Serialize(history.TakeLast(4).Select(x => new
-                    {
-                        x.Role,
-                        Content = WrenDataBoundary.Redact(x.Content, WrenRedactionProfile.PersistedHistory,
-                            exactSensitiveValues).Text
-                    }))}}
+                    If a short reply accepts Wren's most recent follow-up question, choose scopes for that question.
+                    If the reply only declines a follow-up, it needs no organization data.
+                    Recent context: {{JsonSerializer.Serialize(history.TakeLast(4).Select(x => RedactHistoryEntry(x, exactSensitiveValues)))}}
                     Question: {{message}}
                     """;
                 var result = await _openAIService.GenerateJsonAsync<WrenReadPlan>(prompt, 300);
@@ -565,6 +595,15 @@ namespace brownstone_hub_api.Services.AICopilotService
                     var replay = JsonSerializer.Deserialize<WrenChatResponseDto>(operation.CompletedResponseJson);
                     if (replay != null)
                     {
+                        var maintenanceAccess = ReadMaintenanceAccess(operation.CompletedResponseJson);
+                        if (maintenanceAccess != null)
+                        {
+                            var visible = await ReadVisibleMaintenanceAccessAsync(operation.OrganizationId, operation.UserId, null,
+                                [maintenanceAccess], cancellationToken);
+                            if (!HasMaintenanceAccess(maintenanceAccess, visible))
+                                return new(null, ServiceResponse<WrenChatResponseDto>.CreateError(
+                                    WrenActionErrorCodes.Forbidden, statusCode: StatusCodes.Status403Forbidden));
+                        }
                         await PersistChatAttemptAuditAsync(operation, "chat_replay", "completed", cancellationToken);
                         return new(null, ServiceResponse<WrenChatResponseDto>.CreateSuccess(replay));
                     }
@@ -721,7 +760,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             bool isFirstTurn, CancellationToken cancellationToken, IEnumerable<string?>? exactSensitiveValues = null,
             IEnumerable<WrenSourceDto>? serverSources = null,
             IEnumerable<string?>? exactAllowedDisplayValues = null,
-            string? serverReceiptKind = null)
+            string? serverReceiptKind = null,
+            MaintenanceAccess? maintenanceAccess = null)
         {
             // The model call is complete before this short transaction. SQL identity generation may
             // require an initial save, but assistant content remains invisible unless metadata and
@@ -768,10 +808,13 @@ namespace brownstone_hub_api.Services.AICopilotService
             response.AssistantMessageId = assistant.Id;
             WrenDataBoundary.SanitizeResponse(response, exactSensitiveValues, exactAllowedDisplayValues);
             var responseJson = JsonSerializer.Serialize(response);
-            if (!string.IsNullOrWhiteSpace(serverReceiptKind))
+            var hasMaintenanceEvidence = maintenanceAccess is { RequestIds.Length: > 0 };
+            if (!string.IsNullOrWhiteSpace(serverReceiptKind) || hasMaintenanceEvidence)
             {
                 var receipt = System.Text.Json.Nodes.JsonNode.Parse(responseJson)!.AsObject();
-                receipt["_serverReceiptKind"] = serverReceiptKind;
+                if (serverReceiptKind != null) receipt["_serverReceiptKind"] = serverReceiptKind;
+                if (hasMaintenanceEvidence)
+                    receipt[MaintenanceReceiptKey] = JsonSerializer.SerializeToNode(maintenanceAccess);
                 responseJson = receipt.ToJsonString();
             }
             assistant.ResponseJson = responseJson;
@@ -1106,6 +1149,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             var total = rows.Sum(row => row.Balance.OverdueAmount);
             var content = rows.Count switch
             {
+                0 when includeTenantNames => "None of your tenants are behind on rent.",
                 0 => "No—none of your active leases have overdue rent right now.",
                 1 => $"Yes—{DisplayPropertyName(rows[0].Lease)} has {FormatMoney(rows[0].Balance.OverdueAmount)} in overdue rent.",
                 _ => $"Yes—{rows.Count} active leases have {FormatMoney(total)} total in overdue rent."
@@ -1140,6 +1184,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             return (new WrenChatResponseDto
             {
                 Content = content,
+                FollowUpQuestion = rows.Count == 0 ? RecentLateRentQuestion : "Want me to help prioritize the overdue balances?",
                 ConversationTitle = includeTenantNames ? "Tenants with overdue rent" : "Rent status",
                 ActivityLabel = "Rent status",
                 ActivityStatus = rows.Count == 0 ? "No overdue rent found" : $"{rows.Count} overdue {(rows.Count == 1 ? "lease" : "leases")}",
@@ -1148,6 +1193,58 @@ namespace brownstone_hub_api.Services.AICopilotService
                     new() { Label = "Overdue leases", Value = rows.Count.ToString() },
                     new() { Label = "Total overdue", Value = total.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), Money = true }
                 ],
+                Items = items
+            }, allowedDisplayValues);
+        }
+
+        private static (WrenChatResponseDto Response, List<string?> AllowedDisplayValues) BuildRecentLateRentResponse(
+            IReadOnlyCollection<LoadLeaseDto> leases, List<LoadPaymentDto> payments, DateTime today)
+        {
+            var currentMonth = new DateTime(today.Year, today.Month, 1);
+            var recentMonths = new[] { currentMonth, currentMonth.AddMonths(-1), currentMonth.AddMonths(-2) };
+            var paymentsByLease = payments.Where(payment => (payment.CompletedAt ?? payment.PaymentDate).Date <= today.Date)
+                .ToLookup(payment => payment.LeaseId);
+            var rows = leases.Where(lease => lease.IsActive && lease.RentDueDay.HasValue)
+                .Select(lease => new
+                {
+                    Lease = lease,
+                    Months = recentMonths.Where(month => RentCalculator.PaidLateForPeriod(
+                        lease, paymentsByLease[lease.Id], month, month.AddMonths(1), today)).ToList()
+                })
+                .Where(row => row.Months.Count > 0)
+                .OrderByDescending(row => row.Months[0])
+                .ThenBy(row => row.Lease.PropertyName)
+                .ThenBy(row => row.Lease.Id)
+                .ToList();
+
+            var allowedDisplayValues = new List<string?>();
+            var items = new List<WrenResultItemDto>();
+            foreach (var row in rows.Take(WrenDataBoundary.MaxItems))
+            {
+                var property = DisplayPropertyName(row.Lease);
+                var names = row.Lease.Tenants.Select(tenant => $"{tenant.Firstname} {tenant.Lastname}".Trim())
+                    .Where(name => name.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                allowedDisplayValues.Add(property);
+                allowedDisplayValues.AddRange(names);
+                items.Add(new()
+                {
+                    Title = names.Count == 0 ? "No tenant name on file" : string.Join(", ", names),
+                    Detail = $"{property} · {string.Join(", ", row.Months.Select(month => month.ToString("MMM yyyy")))}"
+                });
+            }
+
+            var content = rows.Count switch
+            {
+                0 => "I didn’t find any late rent payments on active leases this month or in the previous two months.",
+                1 => "One active lease had rent paid late this month or in the previous two months.",
+                _ => $"{rows.Count} active leases had rent paid late this month or in the previous two months."
+            };
+            if (rows.Count > items.Count) content += $" Here are the {items.Count} most recent.";
+
+            return (new WrenChatResponseDto
+            {
+                Content = content,
+                ConversationTitle = "Recent late rent payments",
                 Items = items
             }, allowedDisplayValues);
         }
@@ -1197,6 +1294,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             return ServiceResponse<WrenChatResponseDto>.CreateSuccess(new WrenChatResponseDto
             {
                 Content = content,
+                FollowUpQuestion = late > 0 ? "Want me to break down the late payments by month?" : null,
                 ActivityLabel = "Payment history",
                 ActivityStatus = $"Selected property · {reportYear}",
                 Metrics =
@@ -1258,6 +1356,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             return new WrenChatResponseDto
             {
                 Content = content,
+                FollowUpQuestion = propertyCount > 0 ? "Want me to check when leases are coming up for renewal?" : null,
                 ActivityLabel = "Property Overview",
                 ActivityStatus = "Summary of your properties",
                 Metrics =

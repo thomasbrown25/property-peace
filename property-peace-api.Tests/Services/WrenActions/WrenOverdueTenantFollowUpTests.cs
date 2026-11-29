@@ -28,6 +28,84 @@ public sealed class WrenOverdueTenantFollowUpTests
 {
     private const long OrganizationId = 401;
     private const long UserId = 402;
+    private const string RecentLateRentQuestion = "Want me to check which tenants on active leases paid rent late in the past few months?";
+
+    [Fact]
+    public async Task Chat_WhichTenantsAreBehindOnRent_AnswersDirectlyWhenNoneAreOverdue()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
+        leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, false)).ReturnsAsync([]);
+        var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
+        payments.Setup(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId)).ReturnsAsync([]);
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var service = Service(db, leases.Object, payments.Object, model.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "no-overdue-tenants",
+            Message = "Which tenants are behind on rent?"
+        });
+
+        result.Success.Should().BeTrue();
+        result.Data!.Content.Should().Be("None of your tenants are behind on rent.");
+        result.Data.FollowUpQuestion.Should().Be(RecentLateRentQuestion);
+        result.Data.Items.Should().BeEmpty();
+        model.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Chat_AcceptingLateRentFollowUp_ReportsLatePaidPeriodsInTheChatProperty()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        const long propertyId = 403;
+        db.Properties.Add(new Property { Id = propertyId, OrganizationId = OrganizationId, LandlordId = UserId });
+        await db.SaveChangesAsync();
+
+        var today = DateTime.UtcNow.Date;
+        var currentMonth = new DateTime(today.Year, today.Month, 1);
+        var priorMonth = currentMonth.AddMonths(-1);
+        LoadLeaseDto Lease(long id, long property, string firstName) => new()
+        {
+            Id = id, OrganizationId = OrganizationId, PropertyId = property, PropertyName = "Maple Court",
+            IsActive = true, StartDate = priorMonth, EndDate = currentMonth.AddYears(1), RentAmount = 1250m,
+            RentFrequency = "Monthly", RentDueDay = 1,
+            Tenants = [new() { Firstname = firstName, Lastname = "Tenant" }]
+        };
+
+        var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
+        leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, false))
+            .ReturnsAsync([Lease(77, propertyId, "Jordan"), Lease(78, propertyId + 1, "Riley"), Lease(79, propertyId, "Sam")]);
+        var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
+        payments.Setup(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId))
+            .ReturnsAsync(new[] { 77, 78, 79 }.SelectMany(id => new LoadPaymentDto[]
+            {
+                new() { LeaseId = id, Amount = 1250m, Status = "completed", PaymentDate = id == 79 ? priorMonth : priorMonth.AddDays(5) },
+                new() { LeaseId = id, Amount = 1250m, Status = "completed", PaymentDate = currentMonth }
+            }).ToList());
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var service = Service(db, leases.Object, payments.Object, model.Object);
+
+        var first = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "late-rent-offer", Message = "Which tenants are behind on rent?", PropertyId = propertyId
+        });
+        first.Success.Should().BeTrue();
+        first.Data!.Content.Should().Be("None of your tenants are behind on rent.");
+        first.Data.FollowUpQuestion.Should().Be(RecentLateRentQuestion);
+
+        var accepted = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "late-rent-accept", ConversationId = first.Data.ConversationId, Message = "Yes"
+        });
+
+        accepted.Success.Should().BeTrue();
+        accepted.Data!.Items.Should().ContainSingle().Which.Title.Should().Be("Jordan Tenant");
+        accepted.Data.FollowUpQuestion.Should().BeNull();
+        model.VerifyNoOtherCalls();
+    }
 
     [Fact]
     public async Task Chat_PropertyOverdueRent_ListsTenants_AndFollowUpReturnsTheirContactsWithoutModelInference()
@@ -142,6 +220,7 @@ public sealed class WrenOverdueTenantFollowUpTests
         overdue.Success.Should().BeTrue();
         overdue.Data!.ConversationTitle.Should().Be("Tenants with overdue rent");
         overdue.Data.Content.Should().ContainAll("Jordan Lee", "Casey Morgan");
+        overdue.Data.FollowUpQuestion.Should().Be("Want me to help prioritize the overdue balances?");
         overdue.Data.Content.Should().NotContainAny("Unrelated Tenant", "Paid Tenant", "jordan.lee@example.test", "312-555-0198");
         overdue.Data.Items.Should().ContainSingle().Which.Detail.Should().ContainAll("Jordan Lee", "Casey Morgan");
         overdue.Data.Sources.Should().ContainSingle(source => source.Kind == "rent-payments");

@@ -333,6 +333,7 @@ namespace brownstone_hub_api.Repositories.Conversations
                     LandlordEmail = conversation.Landlord?.Email,
                     PropertyId = conversation.PropertyId,
                     PropertyName = conversation.Property?.Name,
+                    PropertyType = conversation.Property?.PropertyType.ToString(),
                     LeaseId = conversation.LeaseId,
                     TenantId = conversation.TenantId,
                     TenantName = conversation.Tenant != null
@@ -1187,6 +1188,7 @@ namespace brownstone_hub_api.Repositories.Conversations
                         LandlordEmail = conversation.Landlord?.Email,
                         PropertyId = conversation.PropertyId,
                         PropertyName = conversation.Property?.Name,
+                        PropertyType = conversation.Property?.PropertyType.ToString(),
                         LeaseId = conversation.LeaseId,
                         TenantId = conversation.TenantId,
                         TenantName = conversation.Tenant != null

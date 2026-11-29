@@ -1,5 +1,10 @@
 # Property Peace agent instructions
 
+## Local API startup
+
+- Do not start or restart the local Property Peace API unless the user explicitly requests it. This also applies to scripts that launch the API as part of the full stack.
+- Prefer `dotnet watch` from `property-peace-api` when the user requests startup.
+
 ## Azure access
 
 - Hermes and Codex access this project's Azure resources through the Azure CLI installed and already authenticated inside the WSL distribution `Ubuntu`. Native Windows `az` is not the configured route.

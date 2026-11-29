@@ -35,6 +35,7 @@ import MainCard from 'components/MainCard';
 import FilterDeleteIcon from 'components/FilterDeleteIcon';
 import AppIcon from 'components/AppIcon';
 import ActionsDrawer from 'components/drawers/shared/ActionsDrawer';
+import ManagementPageHeader from 'components/headers/ManagementPageHeader';
 import { useDispatch, useSelector } from 'react-redux';
 import { openSnackbar } from 'api/snackbar';
 import { selectProperty } from 'store/property/property.selector';
@@ -44,7 +45,6 @@ import { setUnit } from 'store/unit/unit.action';
 import useFetchProperties from 'hooks/useFetchProperties';
 import PropertySelect from 'components/PropertySelect';
 import UnitSelect from 'components/UnitSelect';
-import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import { formatDate } from 'utils/formatters';
 import { fileAPI, fileCategoryAPI } from 'api';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
@@ -432,11 +432,11 @@ export default function Documents() {
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns}>
       <Box>
-        <PageBreadcrumbs
-          items={[
-            { label: 'Dashboard', path: '/landlord/dashboard' },
-            { label: 'Documents' }
-          ]}
+        <ManagementPageHeader
+          title="Documents"
+          titleComponent="h1"
+          showBreadcrumbs={false}
+          actions={!initialLoading && <ActionsDrawer id="documents-actions-drawer" title="Documents actions" actions={documentActions} />}
         />
 
         {initialLoading ? (
@@ -445,14 +445,6 @@ export default function Documents() {
           </Box>
         ) : (
           <>
-            {/* Header */}
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 3 }}>
-          <Typography variant="h4" fontWeight={700}>
-            Documents
-          </Typography>
-          <ActionsDrawer id="documents-actions-drawer" title="Documents actions" actions={documentActions} />
-        </Stack>
-
         {/* Filters */}
         <MainCard
           sx={{

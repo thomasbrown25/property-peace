@@ -56,6 +56,7 @@ import LeasingPipelinePanel from 'components/leasing-pipeline/LeasingPipelinePan
 import ConversationTimelinePanel from 'components/conversation/ConversationTimelinePanel';
 import { buildApprovedApplicationLeaseContext, isLeasingPipelineKeyForTenant } from 'utils/leasingPipeline';
 import { createApplicationRequestGuard, getPositiveApplicationId, makeApplicationLoadScope } from 'utils/applicationCollection';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
 
 // Application Status Options
 const APPLICATION_STATUSES = [
@@ -899,82 +900,69 @@ export default function ApplicationsPage({ hideHeader = false }) {
         </Alert>
       )}
 
-      <Typography sx={{ mb: 2.5, color: 'text.secondary', maxWidth: 760 }}>
-        Keep rental applications organized in one place. Review applicant details and status, then move approved applicants toward a lease.
-      </Typography>
-
-      <Box data-testid="application-filters" sx={{ mb: 2 }}>
-          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.1} alignItems={{ lg: 'center' }}>
-            <OutlinedInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search applicants, email, property, or unit"
-              inputProps={{ 'aria-label': 'Search applications' }}
-              size="small"
-              startAdornment={
-                <InputAdornment position="start">
-                  <AppIcon name="magnifier" />
-                </InputAdornment>
-              }
-              sx={{ flex: 1, minWidth: { lg: 245 }, borderRadius: 1.75 }}
-            />
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                overflowX: 'auto',
-                pb: { xs: 0.25, lg: 0 },
-                scrollbarWidth: 'none',
-                '&::-webkit-scrollbar': { display: 'none' }
-              }}
-            >
-              <Box sx={{ minWidth: 180 }}>
-                <PropertySelect width="100%" label={null} placeholder="All properties" />
-              </Box>
-              <Box sx={{ minWidth: 150 }}>
-                <UnitSelect width="100%" label={null} placeholder="All units" />
-              </Box>
-              <Select
-                size="small"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                inputProps={{ 'aria-label': 'Filter applications by status' }}
-                IconComponent={ApplicationSelectIcon}
-                sx={{ minWidth: 160, borderRadius: 1.75 }}
-              >
-                <MenuItem value="all">All statuses</MenuItem>
-                <MenuItem value="review">Needs review</MenuItem>
-                {APPLICATION_STATUSES.map((status) => (
-                  <MenuItem key={status.value} value={String(status.value)}>
-                    {status.label}
-                  </MenuItem>
-                ))}
-              </Select>
-              <Select
-                size="small"
-                value={sort}
-                onChange={(event) => setSort(event.target.value)}
-                inputProps={{ 'aria-label': 'Sort applications' }}
-                IconComponent={ApplicationSelectIcon}
-                sx={{ minWidth: 170, borderRadius: 1.75 }}
-              >
-                <MenuItem value="newest">Sort: Newest</MenuItem>
-                <MenuItem value="oldest">Sort: Oldest</MenuItem>
-                <MenuItem value="applicant">Sort: Applicant A–Z</MenuItem>
-                <MenuItem value="moveIn">Sort: Move-in soonest</MenuItem>
-              </Select>
-            </Stack>
-          </Stack>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.4 }}>
-            <Typography sx={{ fontSize: '0.76rem', color: 'text.secondary' }}>
-              {filteredApplications.length} of {scopedApplications.length} applications
-            </Typography>
-            {(search || statusFilter !== 'all' || selectedProperty || selectedUnit || sort !== 'newest') && (
-              <Button size="small" onClick={resetFilters} sx={{ textTransform: 'none' }}>
-                Reset view
-              </Button>
-            )}
-          </Stack>
+      <Box
+        data-testid="application-filters"
+        sx={{
+          mb: 2,
+          '& .MuiOutlinedInput-root': filterControlSx,
+          '& .MuiAutocomplete-root .MuiOutlinedInput-root.MuiInputBase-sizeSmall': { py: 0.625 }
+        }}
+      >
+        <Box sx={getFilterToolbarGridSx([180, 150, 160, 170])}>
+          <OutlinedInput
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search applicants, email, property, or unit"
+            type="search"
+            inputProps={{ 'aria-label': 'Search applications' }}
+            size="small"
+            startAdornment={
+              <InputAdornment position="start">
+                <AppIcon name="magnifier" />
+              </InputAdornment>
+            }
+            sx={filterToolbarSearchSx}
+          />
+          <PropertySelect width="100%" label={null} placeholder="All properties" />
+          <UnitSelect width="100%" label={null} placeholder="All units" />
+          <Select
+            size="small"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+            inputProps={{ 'aria-label': 'Filter applications by status' }}
+            IconComponent={ApplicationSelectIcon}
+          >
+            <MenuItem value="all">All statuses</MenuItem>
+            <MenuItem value="review">Needs review</MenuItem>
+            {APPLICATION_STATUSES.map((status) => (
+              <MenuItem key={status.value} value={String(status.value)}>
+                {status.label}
+              </MenuItem>
+            ))}
+          </Select>
+          <Select
+            size="small"
+            value={sort}
+            onChange={(event) => setSort(event.target.value)}
+            inputProps={{ 'aria-label': 'Sort applications' }}
+            IconComponent={ApplicationSelectIcon}
+          >
+            <MenuItem value="newest">Sort: Newest</MenuItem>
+            <MenuItem value="oldest">Sort: Oldest</MenuItem>
+            <MenuItem value="applicant">Sort: Applicant A–Z</MenuItem>
+            <MenuItem value="moveIn">Sort: Move-in soonest</MenuItem>
+          </Select>
+        </Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.25 }}>
+          <Typography variant="body2" color="text.secondary" aria-live="polite">
+            {filteredApplications.length} of {scopedApplications.length} applications
+          </Typography>
+          {(search || statusFilter !== 'all' || selectedProperty || selectedUnit || sort !== 'newest') && (
+            <Button size="small" onClick={resetFilters} sx={{ textTransform: 'none' }}>
+              Reset view
+            </Button>
+          )}
+        </Stack>
       </Box>
 
       <Box

@@ -7,15 +7,12 @@ import Profile from './Profile';
 import Notification from './Notification';
 import MobileSection from './MobileSection';
 import MobileSearch from './MobileSearch';
-import LandlordPrimaryNavigation from './LandlordPrimaryNavigation';
 import TenantPrimaryNavigation from './TenantPrimaryNavigation';
 import Logo from 'components/logo';
-import landlordHeaderLogo from 'assets/images/logos/property-peace-dark-2.png';
 import useAuth from 'hooks/useAuth';
 import useIsAdmin from 'hooks/useIsAdmin';
 
-
-export default function HeaderContent({ adminPortal = false, landlordPortal = false, tenantPortal = false, onAdminMenuOpen, onLandlordMenuOpen }) {
+export default function HeaderContent({ adminPortal = false, tenantPortal = false, onAdminMenuOpen }) {
   const theme = useTheme();
   const { user } = useAuth();
   const isAdmin = useIsAdmin();
@@ -29,15 +26,9 @@ export default function HeaderContent({ adminPortal = false, landlordPortal = fa
     <Box sx={{
       display: tenantPortal ? 'grid' : 'flex',
       alignItems: 'center',
-      columnGap: { xs: landlordPortal ? 0.5 : 1, sm: 2 },
+      columnGap: { xs: 1, sm: 2 },
       width: '100%',
       minWidth: 0,
-      ...(landlordPortal && {
-        display: { xs: 'flex', lg: 'grid' },
-        // Center the links beside the property rail when both sides have room.
-        gridTemplateColumns: 'minmax(0, 1fr) auto minmax(max-content, 1fr)',
-        gridTemplateAreas: '"logo navigation actions"'
-      }),
       ...(tenantPortal && {
         height: '100%',
         gridTemplateColumns: { xs: 'minmax(0, 1fr) auto', md: 'minmax(0, 1fr) auto minmax(0, 1fr)' },
@@ -45,32 +36,12 @@ export default function HeaderContent({ adminPortal = false, landlordPortal = fa
         gridTemplateAreas: { xs: '"logo actions" "navigation navigation"', md: '"logo navigation actions"' }
       })
     }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 2 }, minWidth: 0, ...((landlordPortal || tenantPortal) && { gridArea: 'logo' }) }}>
-      {adminPortal && (
-        <IconButton aria-label="Open admin navigation" onClick={onAdminMenuOpen} sx={{ display: { xs: 'inline-flex', lg: 'none' }, color: 'inherit' }}>
-          <AppIcon name="menu" />
-        </IconButton>
-      )}
-      {landlordPortal && (
-        <IconButton aria-label="Open landlord navigation" onClick={onLandlordMenuOpen} sx={{ display: { xs: 'inline-flex', lg: 'none' }, color: 'inherit' }}>
-          <AppIcon name="menu" />
-        </IconButton>
-      )}
-      {landlordPortal ? (
-        <Box
-          component={Link}
-          to={`${basePath}/dashboard`}
-          aria-label="Property Peace home"
-          sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, lineHeight: 0 }}
-        >
-          <Box
-            component="img"
-            src={landlordHeaderLogo}
-            alt="Property Peace"
-            sx={{ display: 'block', width: { xs: 82, sm: 100, md: 120 }, maxWidth: '100%', height: 'auto' }}
-          />
-        </Box>
-      ) : (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 2 }, minWidth: 0, ...(tenantPortal && { gridArea: 'logo' }) }}>
+        {adminPortal && (
+          <IconButton aria-label="Open admin navigation" onClick={onAdminMenuOpen} sx={{ display: { xs: 'inline-flex', lg: 'none' }, color: 'inherit' }}>
+            <AppIcon name="menu" />
+          </IconButton>
+        )}
         <Logo
           reverse
           darkSurface={theme.palette.mode === 'dark'}
@@ -80,29 +51,15 @@ export default function HeaderContent({ adminPortal = false, landlordPortal = fa
           to={`${basePath}/dashboard`}
           sx={{ flexShrink: 0, lineHeight: 0, display: 'flex', alignItems: 'center' }}
         />
-      )}
       </Box>
-      {tenantPortal ? <TenantPrimaryNavigation /> : <Box sx={{
-        flex: 1,
-        minWidth: 0,
-        display: landlordPortal ? { xs: 'none', lg: 'flex' } : 'flex',
-        justifyContent: 'center',
-        height: 60,
-        ...(landlordPortal && { gridArea: 'navigation' })
-      }}>
-        {landlordPortal && <LandlordPrimaryNavigation />}
-      </Box>}
+      {tenantPortal ? <TenantPrimaryNavigation /> : <Box sx={{ flex: 1 }} />}
       <Box sx={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'flex-end',
-        gap: landlordPortal ? { xs: 0.5, sm: 0.75, xl: 1.25 } : { xs: 1, sm: 2 },
+        gap: { xs: 1, sm: 2 },
         flexShrink: 0,
-        ...((landlordPortal || tenantPortal) && { gridArea: 'actions' }),
-        ...(landlordPortal && {
-          ml: { xs: 'auto', lg: 0 },
-          '& > .MuiBox-root': { ml: 0 }
-        })
+        ...(tenantPortal && { gridArea: 'actions' })
       }}>
         {!hasTenantRole && <MobileSearch />}
         <Message />
@@ -116,7 +73,7 @@ export default function HeaderContent({ adminPortal = false, landlordPortal = fa
         )}
         {!downMD && (
           <>
-            <Divider orientation="vertical" flexItem sx={{ height: 28, alignSelf: 'center', mx: landlordPortal ? 0.25 : 1, borderColor: 'divider' }} />
+            <Divider orientation="vertical" flexItem sx={{ height: 28, alignSelf: 'center', mx: 1, borderColor: 'divider' }} />
             <Profile />
           </>
         )}
@@ -126,4 +83,4 @@ export default function HeaderContent({ adminPortal = false, landlordPortal = fa
   );
 }
 
-HeaderContent.propTypes = { adminPortal: PropTypes.bool, landlordPortal: PropTypes.bool, tenantPortal: PropTypes.bool, onAdminMenuOpen: PropTypes.func, onLandlordMenuOpen: PropTypes.func };
+HeaderContent.propTypes = { adminPortal: PropTypes.bool, tenantPortal: PropTypes.bool, onAdminMenuOpen: PropTypes.func };
