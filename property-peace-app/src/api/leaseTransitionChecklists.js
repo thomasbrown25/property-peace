@@ -10,6 +10,10 @@ async function readResult(request) {
 }
 
 export const listTransitionChecklists = (params) => readResult(axiosServices.get(transitionPath, { params }));
+export const listLinkableTransitionChecklists = (leaseId, phase) => readResult(
+  axiosServices.get(`${transitionPath}/linkable`, { params: { leaseId, phase } })
+);
+export const linkTransitionChecklistLease = (id, leaseId) => readResult(axiosServices.put(`${transitionPath}/${id}/lease`, { leaseId }));
 export const getTransitionChecklist = (id) => readResult(axiosServices.get(`${transitionPath}/${id}`));
 export const startTransitionChecklist = (input) => readResult(axiosServices.post(transitionPath, input));
 export const saveTransitionItem = (id, key, status, notApplicableReason) => readResult(

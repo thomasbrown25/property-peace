@@ -57,6 +57,101 @@ public sealed class LeaseTransitionChecklistServiceTests
         response.Data!.ConditionReportId.Should().Be(44);
     }
 
+    [Fact]
+    public async Task LinkToLease_PreservesExistingChecklistItemsAndConditionReport()
+    {
+        await using var db = new DataContext(new DbContextOptionsBuilder<DataContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        db.Properties.Add(new Property { Id = 3, LandlordId = 42, OrganizationId = 7, PropertyType = EPropertyType.SingleFamily });
+        db.Units.Add(new Unit { Id = 12, PropertyId = 3, OrganizationId = 7 });
+        db.Leases.Add(new Lease { Id = 19, UnitId = 12, OrganizationId = 7 });
+        db.Checklists.Add(new Checklist { Id = 44, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, ChecklistType = ETenantDocumentType.ConditionReport, IsCompleted = true });
+        db.LeaseTransitionChecklists.Add(new LeaseTransitionChecklist
+        {
+            Id = 90, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12,
+            Phase = ELeaseTransitionPhase.MoveIn, RequestId = "pre-lease-handoff", ConditionReportId = 44,
+            Items = [new LeaseTransitionChecklistItem { Key = "unit-ready", Label = "Ready", Status = ELeaseTransitionItemStatus.Done, CompletedAt = DateTime.UtcNow }, new LeaseTransitionChecklistItem { Key = "condition-report", Label = "Complete condition report" }]
+        });
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var response = await service.LinkToLease(90, new LinkLeaseTransitionChecklistDto { LeaseId = 19 });
+        var retry = await service.LinkToLease(90, new LinkLeaseTransitionChecklistDto { LeaseId = 19 });
+
+        response.Success.Should().BeTrue();
+        response.Data!.LeaseId.Should().Be(19);
+        response.Data.ConditionReportId.Should().Be(44);
+        response.Data.Items.Should().Contain(x => x.Key == "unit-ready" && x.Status == ELeaseTransitionItemStatus.Done);
+        response.Data.Items.Should().Contain(x => x.Key == "condition-report" && x.Status == ELeaseTransitionItemStatus.Done);
+        retry.Success.Should().BeTrue();
+        retry.Data!.Id.Should().Be(90);
+        (await db.LeaseTransitionChecklists.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetLinkable_ReturnsOnlyUnlinkedChecklistForTheLeaseUnitAndPhase()
+    {
+        await using var db = new DataContext(new DbContextOptionsBuilder<DataContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        db.Properties.Add(new Property { Id = 3, LandlordId = 42, OrganizationId = 7, PropertyType = EPropertyType.MultiUnit });
+        db.Units.AddRange(new Unit { Id = 12, PropertyId = 3, OrganizationId = 7 }, new Unit { Id = 13, PropertyId = 3, OrganizationId = 7 });
+        db.Leases.Add(new Lease { Id = 19, UnitId = 12, OrganizationId = 7 });
+        db.LeaseTransitionChecklists.AddRange(
+            new LeaseTransitionChecklist { Id = 90, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, Phase = ELeaseTransitionPhase.MoveIn, RequestId = "match", Items = [] },
+            new LeaseTransitionChecklist { Id = 91, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 13, Phase = ELeaseTransitionPhase.MoveIn, RequestId = "wrong-unit", Items = [] },
+            new LeaseTransitionChecklist { Id = 92, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, Phase = ELeaseTransitionPhase.MoveOut, RequestId = "wrong-phase", Items = [] });
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var response = await service.ListLinkable(19, ELeaseTransitionPhase.MoveIn);
+
+        response.Success.Should().BeTrue();
+        response.Data!.Select(x => x.Id).Should().Equal(90);
+    }
+
+    [Fact]
+    public async Task LinkToLease_RejectsAnExistingChecklistForTheSameLeasePhase()
+    {
+        await using var db = new DataContext(new DbContextOptionsBuilder<DataContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        db.Properties.Add(new Property { Id = 3, LandlordId = 42, OrganizationId = 7, PropertyType = EPropertyType.SingleFamily });
+        db.Units.Add(new Unit { Id = 12, PropertyId = 3, OrganizationId = 7 });
+        db.Leases.Add(new Lease { Id = 19, UnitId = 12, OrganizationId = 7 });
+        db.LeaseTransitionChecklists.AddRange(
+            new LeaseTransitionChecklist { Id = 90, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, Phase = ELeaseTransitionPhase.MoveIn, RequestId = "pre-lease", Items = [] },
+            new LeaseTransitionChecklist { Id = 91, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, LeaseId = 19, Phase = ELeaseTransitionPhase.MoveIn, RequestId = "existing", Items = [] });
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var response = await service.LinkToLease(90, new LinkLeaseTransitionChecklistDto { LeaseId = 19 });
+
+        response.Success.Should().BeFalse();
+        response.StatusCode.Should().Be(409);
+        (await db.LeaseTransitionChecklists.FindAsync(90L))!.LeaseId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LinkToLease_RejectsChecklistWhoseConditionReportBelongsToAnotherLease()
+    {
+        await using var db = new DataContext(new DbContextOptionsBuilder<DataContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        db.Properties.Add(new Property { Id = 3, LandlordId = 42, OrganizationId = 7, PropertyType = EPropertyType.SingleFamily });
+        db.Units.Add(new Unit { Id = 12, PropertyId = 3, OrganizationId = 7 });
+        db.Leases.AddRange(new Lease { Id = 19, UnitId = 12, OrganizationId = 7 }, new Lease { Id = 20, UnitId = 12, OrganizationId = 7 });
+        db.Checklists.Add(new Checklist { Id = 44, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, LeaseId = 20, ChecklistType = ETenantDocumentType.ConditionReport });
+        db.LeaseTransitionChecklists.Add(new LeaseTransitionChecklist { Id = 90, OrganizationId = 7, LandlordId = 42, PropertyId = 3, UnitId = 12, Phase = ELeaseTransitionPhase.MoveIn, RequestId = "pre-lease", ConditionReportId = 44, Items = [] });
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var link = await service.LinkToLease(90, new LinkLeaseTransitionChecklistDto { LeaseId = 19 });
+        var linkable = await service.ListLinkable(19, ELeaseTransitionPhase.MoveIn);
+
+        link.Success.Should().BeFalse();
+        link.StatusCode.Should().Be(400);
+        linkable.Success.Should().BeTrue();
+        linkable.Data.Should().BeEmpty();
+    }
+
     private static LeaseTransitionChecklistService CreateService(DataContext db)
     {
         var users = new Mock<IUserRepository>();

@@ -1,4 +1,5 @@
 using brownstone_hub_api.Dtos.LeaseTransitionChecklist;
+using brownstone_hub_api.Enums;
 using brownstone_hub_api.Services.LeaseTransitionChecklistService;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,6 +17,10 @@ namespace brownstone_hub_api.Controllers
         public async Task<IActionResult> Create([FromBody] CreateLeaseTransitionChecklistDto dto) => ToResult(await service.Create(dto), 201);
         [HttpGet("{id:long}")]
         public async Task<IActionResult> Get(long id) => ToResult(await service.Get(id));
+        [HttpGet("linkable")]
+        public async Task<IActionResult> ListLinkable([FromQuery] long leaseId, [FromQuery] ELeaseTransitionPhase phase) => ToResult(await service.ListLinkable(leaseId, phase));
+        [HttpPut("{id:long}/lease")]
+        public async Task<IActionResult> LinkToLease(long id, [FromBody] LinkLeaseTransitionChecklistDto dto) => ToResult(await service.LinkToLease(id, dto));
         [HttpPut("{id:long}/items/{key}")]
         public async Task<IActionResult> UpdateItem(long id, string key, [FromBody] UpdateLeaseTransitionChecklistItemDto dto) => ToResult(await service.UpdateItem(id, key, dto));
         [HttpPut("{id:long}/condition-report")]

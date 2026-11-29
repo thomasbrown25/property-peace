@@ -2610,7 +2610,7 @@ export default function Property() {
             onlinePaymentAction={onlinePaymentAction}
             onEdit={drawer.openPropertyEditDrawer}
             onViewLeases={() => handleTabChange('leases')}
-            onViewChecklists={() => navigate(`/landlord/checklists?propertyId=${propertyId}`)}
+            onViewChecklists={() => handleTabChange('checklists')}
             onUploadDocument={openDocumentUpload}
             onDelete={() => setDeletePropertyModalOpen(true)}
           />

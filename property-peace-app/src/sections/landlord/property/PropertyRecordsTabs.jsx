@@ -24,6 +24,7 @@ import ExpensesTab from './ExpensesTab';
 import PropertyOccupancyTab from './PropertyOccupancyTab';
 import PropertyLeaseActions from './PropertyLeaseActions';
 import { filterPropertyRows, maintenanceTableColumns, maintenanceUnitName, propertyLeaseDisplayName, scopePropertyRecords } from './propertyRecords.mjs';
+import { ChecklistHome } from 'pages/landlord/lease-transition-checklists';
 
 const read = (row, key) => row?.[key] ?? row?.[key[0].toUpperCase() + key.slice(1)];
 const displayDate = value => value ? new Date(value).toLocaleDateString() : '—';
@@ -200,7 +201,7 @@ export default function PropertyRecordsTabs({ property, propertyId, maintenances
 
   const scopedTenants = useMemo(() => scopePropertyRecords(tenants, propertyId), [tenants, propertyId]);
   const scopedMaintenance = useMemo(() => scopePropertyRecords([...(maintenances || []), ...(historyMaintenances || [])], propertyId), [maintenances, historyMaintenances, propertyId]);
-  const tabs = ['overview', 'leases', 'tenants', 'payments', 'maintenances', 'listings', 'applications', 'expenses', 'documents', 'settings'];
+  const tabs = ['overview', 'leases', 'tenants', 'payments', 'maintenances', 'checklists', 'listings', 'applications', 'expenses', 'documents', 'settings'];
   const requestedTab = tab === 'finances' ? 'payments' : tab;
   const active = tabs.includes(requestedTab) ? requestedTab : 'overview';
   // Keep Tenants and Leases separate: each has its own search, actions and URL tab id.
@@ -240,7 +241,7 @@ export default function PropertyRecordsTabs({ property, propertyId, maintenances
       })}>
         <Tabs value={activeMore ? 'more' : active} onChange={(_, value) => { if (value !== 'more') onTabChange(value); }} variant="scrollable" scrollButtons="auto" aria-label="Property sections">
           <Tab value="overview" label="Overview" /><Tab value="tenants" label="Tenants" /><Tab value="leases" label="Leases" /><Tab value="payments" label="Payments" />
-          <Tab value="maintenances" label="Maintenance" />
+          <Tab value="maintenances" label="Maintenance" /><Tab value="checklists" label="Checklists" />
           <Tab id="property-more-tab" value="more" label={activeMore ? `More: ${activeMore.label}` : 'More'}
             aria-haspopup="menu" aria-controls={moreAnchor ? 'property-more-menu' : undefined} aria-expanded={Boolean(moreAnchor)}
             onClick={event => setMoreAnchor(event.currentTarget)}
@@ -262,6 +263,7 @@ export default function PropertyRecordsTabs({ property, propertyId, maintenances
       {active === 'leases' && <RecordsTable label="Leases" showUnitColumn={showUnitColumn} onAdd={() => addRecord('leases')} addLabel="Create lease" rows={leases} columns={propertyLeaseColumns} searchFields={row => [propertyLeaseDisplayName(row, property), read(row, 'unitName'), read(row, 'id')]} getStatus={leaseStatus} emptyMessage="No leases for this property." loading={leaseLoading} error={leaseError} />}
       {active === 'tenants' && <RecordsTable label="Tenants" showUnitColumn={showUnitColumn} onAdd={() => addRecord('tenants')} addLabel="Add tenant" rows={scopedTenants} columns={tenantColumns} searchFields={row => [tenantName(row), read(row, 'email'), read(row, 'unitName')]} getStatus={row => read(row, 'isActive') === false ? 'Inactive' : 'Active'} emptyMessage="No tenants for this property." loading={tenantsLoading} />}
       {active === 'maintenances' && <RecordsTable label="Maintenance" onAdd={() => addRecord('maintenances')} addLabel="Add maintenance" rows={scopedMaintenance} columns={maintenanceTableColumns(property)} searchFields={row => [read(row, 'title'), maintenanceUnitName(row, property), read(row, 'priority')]} getStatus={row => read(row, 'status')} emptyMessage="No maintenance requests for this property." error={maintenanceError} />}
+      {active === 'checklists' && <ChecklistHome params={new URLSearchParams(`propertyId=${encodeURIComponent(propertyId)}`)} navigate={navigate} fixedProperty={property} embedded />}
       {active === 'listings' && <PropertyLeasingRecords key="listings" kind="listings" propertyId={propertyId} showUnitColumn={showUnitColumn} onAdd={() => addRecord('listings')} />}
       {active === 'applications' && <PropertyLeasingRecords key="applications" kind="applications" propertyId={propertyId} showUnitColumn={showUnitColumn} onAdd={() => addRecord('applications')} />}
       {active === 'occupancy' && <PropertyOccupancyTab propertyId={propertyId} property={property} />}

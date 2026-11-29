@@ -40,7 +40,7 @@ import {
   SwapOutlined,
   WarningOutlined
 } from '@ant-design/icons';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import MainCard from 'components/MainCard';
 import { checklistAPI } from 'api';
@@ -1973,8 +1973,10 @@ export default function PropertyChecklistsPage() {
   const [deletingChecklist, setDeletingChecklist] = useState(false);
   const [savingCompletion, setSavingCompletion] = useState(false);
   const handoffId = searchParams.get('handoff');
+  const { state } = useLocation();
   const handoffPath = /^\d+$/.test(handoffId || '') ? `/landlord/checklists/handoff/${handoffId}` : null;
-  const reportListPath = `/landlord/checklists?${new URLSearchParams({ view: 'reports', propertyId, ...(unitId ? { unitId } : {}) })}`;
+  const reportListPath = state?.fromPropertyChecklists ? `/landlord/property/${propertyId}?tab=checklists` :
+    `/landlord/checklists?${new URLSearchParams({ view: 'reports', propertyId, ...(unitId ? { unitId } : {}) })}`;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2098,7 +2100,7 @@ export default function PropertyChecklistsPage() {
       setChecklists((current) => current.filter((checklist) => String(checklist.id) !== String(checklistToDelete.id)));
       setChecklistToDelete(null);
       openSnackbar({ open: true, message: 'Checklist deleted', variant: 'alert', alert: { color: 'success' } });
-      navigate(handoffPath || reportListPath);
+      navigate(handoffPath || reportListPath, { state });
     } catch (error) {
       openSnackbar({
         open: true,
@@ -2178,7 +2180,7 @@ export default function PropertyChecklistsPage() {
             onDelete={() => setChecklistToDelete(activeChecklist)}
           />
           <Stack direction="row" spacing={1} flexWrap="wrap">
-            <Button onClick={() => navigate(handoffPath || reportListPath)}>{handoffPath ? 'Back to checklist' : 'Back to condition reports'}</Button>
+            <Button onClick={() => navigate(handoffPath || reportListPath, { state })}>{handoffPath ? 'Back to checklist' : 'Back to condition reports'}</Button>
             <Button variant="contained" onClick={saveCompletion} disabled={savingCompletion || (!activeChecklist.isCompleted && (!activeChecklist.items?.length || !activeChecklist.items.every(getItemComplete)))}>
               {activeChecklist.isCompleted ? 'Reopen report' : 'Complete report'}
             </Button>
@@ -2205,7 +2207,7 @@ export default function PropertyChecklistsPage() {
       ) : checklistId && !activeChecklist ? (
         <MainCard>
           <Typography>That condition report is unavailable.</Typography>
-          <Button onClick={() => navigate(handoffPath || reportListPath)}>{handoffPath ? 'Back to checklist' : 'Back to condition reports'}</Button>
+          <Button onClick={() => navigate(handoffPath || reportListPath, { state })}>{handoffPath ? 'Back to checklist' : 'Back to condition reports'}</Button>
         </MainCard>
       ) : activeType ? (
         // Single-type view (move-in OR move-out)

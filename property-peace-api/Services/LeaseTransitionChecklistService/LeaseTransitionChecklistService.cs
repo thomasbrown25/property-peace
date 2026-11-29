@@ -40,6 +40,79 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             return entity is null ? NotFound<LoadLeaseTransitionChecklistDto>() : new ServiceResponse<LoadLeaseTransitionChecklistDto> { Success = true, Data = Map(entity) };
         }
 
+        public async Task<ServiceResponse<List<LoadLeaseTransitionChecklistDto>>> ListLinkable(long leaseId, ELeaseTransitionPhase phase)
+        {
+            var scope = await GetScope();
+            if (scope is null) return Unauthorized<List<LoadLeaseTransitionChecklistDto>>();
+            if (leaseId <= 0 || !Enum.IsDefined(phase)) return BadRequest<List<LoadLeaseTransitionChecklistDto>>("The selected lease or handoff phase is invalid.");
+
+            var lease = await FindOwnedLease(leaseId, scope.Value);
+            if (lease is null) return NotFound<List<LoadLeaseTransitionChecklistDto>>();
+            if (await _context.LeaseTransitionChecklists.AnyAsync(x => x.OrganizationId == scope.Value.OrganizationId && x.LeaseId == leaseId && x.Phase == phase))
+                return Success(new List<LoadLeaseTransitionChecklistDto>());
+
+            var propertyUnitIds = await _context.Units.AsNoTracking().Where(x => x.PropertyId == lease.Unit.PropertyId).Select(x => x.Id).Take(2).ToListAsync();
+            var allowsPropertyLevelChecklist = propertyUnitIds.Count == 1 && propertyUnitIds[0] == lease.UnitId;
+            var candidates = await _context.LeaseTransitionChecklists.Include(x => x.Items).Include(x => x.Property).Include(x => x.Unit).Include(x => x.ConditionReport).ThenInclude(x => x!.Items)
+                .Where(x => x.OrganizationId == scope.Value.OrganizationId && x.LandlordId == scope.Value.UserId && x.PropertyId == lease.Unit.PropertyId && x.Phase == phase && !x.LeaseId.HasValue &&
+                    (x.UnitId == lease.UnitId || (allowsPropertyLevelChecklist && !x.UnitId.HasValue)) &&
+                    (!x.ConditionReportId.HasValue || !x.ConditionReport!.LeaseId.HasValue || x.ConditionReport.LeaseId == leaseId))
+                .OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt)
+                .ToListAsync();
+            return Success(candidates.Select(Map).ToList());
+        }
+
+        public async Task<ServiceResponse<LoadLeaseTransitionChecklistDto>> LinkToLease(long id, LinkLeaseTransitionChecklistDto dto)
+        {
+            var scope = await GetScope();
+            if (scope is null) return Unauthorized<LoadLeaseTransitionChecklistDto>();
+            if (dto.LeaseId <= 0) return BadRequest<LoadLeaseTransitionChecklistDto>("A lease is required.");
+
+            var entity = await FindOwned(id);
+            if (entity is null) return NotFound<LoadLeaseTransitionChecklistDto>();
+            if (entity.LeaseId == dto.LeaseId) return Success(Map(entity));
+            if (entity.LeaseId.HasValue) return BadRequest<LoadLeaseTransitionChecklistDto>("This checklist is already linked to a different lease.");
+
+            var lease = await FindOwnedLease(dto.LeaseId, scope.Value);
+            if (lease is null) return NotFound<LoadLeaseTransitionChecklistDto>();
+            var propertyUnitIds = await _context.Units.AsNoTracking().Where(x => x.PropertyId == entity.PropertyId).Select(x => x.Id).Take(2).ToListAsync();
+            var allowsPropertyLevelChecklist = propertyUnitIds.Count == 1 && propertyUnitIds[0] == lease.UnitId;
+            if (!IsCompatibleWithLease(entity, lease, allowsPropertyLevelChecklist)) return BadRequest<LoadLeaseTransitionChecklistDto>("The selected lease does not belong to this checklist's rental.");
+            if (entity.ConditionReport?.LeaseId is long reportLeaseId && reportLeaseId != lease.Id)
+                return BadRequest<LoadLeaseTransitionChecklistDto>("The linked condition report belongs to a different lease.");
+            if (await _context.LeaseTransitionChecklists.AnyAsync(x => x.Id != entity.Id && x.OrganizationId == scope.Value.OrganizationId && x.LeaseId == lease.Id && x.Phase == entity.Phase))
+                return Conflict<LoadLeaseTransitionChecklistDto>("A handoff checklist already exists for this lease.");
+
+            entity.LeaseId = lease.Id;
+            if (!entity.UnitId.HasValue)
+            {
+                entity.UnitId = lease.UnitId;
+                entity.Unit = lease.Unit;
+            }
+            entity.UpdatedAt = DateTime.UtcNow;
+            try
+            {
+                await _context.SaveChangesAsync();
+                return Success(Map(entity));
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _context.ChangeTracker.Clear();
+                var current = await FindOwned(id);
+                if (current?.LeaseId == dto.LeaseId) return Success(Map(current));
+                return Conflict<LoadLeaseTransitionChecklistDto>("The checklist changed while it was being linked. Refresh and try again.");
+            }
+            catch (DbUpdateException)
+            {
+                _context.ChangeTracker.Clear();
+                var current = await FindOwned(id);
+                if (current?.LeaseId == dto.LeaseId) return Success(Map(current));
+                if (await _context.LeaseTransitionChecklists.AnyAsync(x => x.Id != id && x.OrganizationId == scope.Value.OrganizationId && x.LeaseId == dto.LeaseId && x.Phase == entity.Phase))
+                    return Conflict<LoadLeaseTransitionChecklistDto>("A handoff checklist already exists for this lease.");
+                throw;
+            }
+        }
+
         public async Task<ServiceResponse<LoadLeaseTransitionChecklistDto>> Create(CreateLeaseTransitionChecklistDto dto)
         {
             var scope = await GetScope();
@@ -190,6 +263,16 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             return await _context.LeaseTransitionChecklists.Include(x => x.Items).Include(x => x.Property).Include(x => x.Unit).Include(x => x.ConditionReport).ThenInclude(x => x!.Items)
                 .SingleOrDefaultAsync(x => x.Id == id && x.OrganizationId == scope.Value.OrganizationId && x.LandlordId == scope.Value.UserId &&
                     x.Property.OrganizationId == scope.Value.OrganizationId && x.Property.LandlordId == scope.Value.UserId && !x.Property.IsDeleted);
+        }
+        private async Task<Lease?> FindOwnedLease(long leaseId, (long UserId, long OrganizationId) scope) =>
+            await _context.Leases.Include(x => x.Unit).ThenInclude(x => x.Property)
+                .SingleOrDefaultAsync(x => x.Id == leaseId && x.OrganizationId == scope.OrganizationId && !x.IsDeleted &&
+                    x.Unit.Property.OrganizationId == scope.OrganizationId && x.Unit.Property.LandlordId == scope.UserId && !x.Unit.Property.IsDeleted);
+        private static bool IsCompatibleWithLease(LeaseTransitionChecklist checklist, Lease lease, bool allowsPropertyLevelChecklist)
+        {
+            if (checklist.PropertyId != lease.Unit.PropertyId) return false;
+            if (checklist.UnitId.HasValue) return checklist.UnitId.Value == lease.UnitId;
+            return allowsPropertyLevelChecklist;
         }
         private async Task<bool> IsEligibleReportUnit(Checklist report, LeaseTransitionChecklist handoff)
         {
