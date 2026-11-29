@@ -13,8 +13,9 @@ test('property breadcrumbs and Actions share a row above equal-height hero and r
   assert.match(actions, /<ActionsDrawer id="property-actions-drawer"/);
   assert.match(header, /<Grid container spacing=\{2\} alignItems="stretch">/);
   assert.match(header, /<Grid size=\{\{ xs: 12, md: 7 \}\} sx=\{\{ display: 'flex' \}\}>/);
-  assert.match(header, /width: '100%',\s*height: '100%',\s*minHeight: 300/);
-  assert.match(header, /height: '100%', minHeight: 300, boxSizing: 'border-box'/);
+  assert.match(header, /component="img"\s+src=\{propertyImageUrl\}[\s\S]*?objectFit: 'cover'/);
+  assert.match(header, /height: '100%', minHeight: \{ xs: 210, md: 272 \}/);
+  assert.match(header, /<Grid size=\{\{ xs: 12, md: 5 \}\}>\s*<Stack[^>]*height: '100%'/);
 });
 
 test('property Actions shows all seven options with icons and descriptions in a right-side drawer', async () => {

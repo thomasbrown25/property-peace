@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using brownstone_hub_api.Config;
 using brownstone_hub_api.Data;
+using brownstone_hub_api.Domain.Screening;
 using brownstone_hub_api.Dtos.LeasingPipeline;
 using brownstone_hub_api.Enums;
 using brownstone_hub_api.Models;
@@ -312,9 +313,11 @@ public sealed class LeasingPipelineService : ILeasingPipelineService
 
         var unitOccupied = await db.Leases.AsNoTracking()
             .Where(brownstone_hub_api.Utils.LeaseOccupancy.ActiveOn(now))
-            .AnyAsync(x => x.UnitId == unitId && x.Unit.OrganizationId == org && x.Unit.PropertyId == propertyId, ct);
+            .AnyAsync(x => x.UnitId == unitId && x.Unit.OrganizationId == org && x.Unit.PropertyId == propertyId &&
+                !x.SourceApplications.Any(application => application.OrganizationId == org && application.Status == EApplicationStatus.Approved), ct);
         var signature = lease?.SignatureStatus;
         var futureLease = lease is { IsActive: true } && lease.StartDate > now;
+        var screeningReady = (await readiness.GetAsync(actor, org, FeatureKeys.TenantScreening)).CanInvoke;
         var facts = new LeasingPipelineFacts
         {
             IsOccupied = unitOccupied,
@@ -323,8 +326,9 @@ public sealed class LeasingPipelineService : ILeasingPipelineService
             HasScheduledShowing = hasScheduledShowing ||
                 (latestEvent?.EventType is UnitLifecycleEventType.ShowingScheduled or UnitLifecycleEventType.ShowingRescheduled) &&
                 latestEvent.ScheduledAtUtc > now,
-            HasSubmittedApplication = application?.Status is EApplicationStatus.Draft or EApplicationStatus.Submitted,
-            HasScreeningInProgress = application?.Status is EApplicationStatus.UnderReview or EApplicationStatus.OnHold,
+            HasSubmittedApplication = application?.Status is EApplicationStatus.Submitted or EApplicationStatus.UnderReview or EApplicationStatus.OnHold,
+            HasScreeningInProgress = screeningReady && application is not null && await db.TenantScreeningOrders.AsNoTracking().AnyAsync(x =>
+                x.OrganizationId == org && x.RentalApplicationId == application.Id && x.Status == ScreeningStatus.Processing, ct),
             HasApprovedApplication = application?.Status == EApplicationStatus.Approved,
             HasLeaseDraft = lease is not null,
             HasSignaturePending = signature is ESignatureStatus.Sent or ESignatureStatus.InProgress or
@@ -334,7 +338,7 @@ public sealed class LeasingPipelineService : ILeasingPipelineService
             HasRejectedOrWithdrawnApplication = terminalApp,
             HasDeclinedOrExpiredSignature = signature is ESignatureStatus.Declined or ESignatureStatus.Expired or
                 ESignatureStatus.Cancelled,
-            ScreeningReady = (await readiness.GetAsync(actor, org, FeatureKeys.TenantScreening)).CanInvoke,
+            ScreeningReady = screeningReady,
             ESignatureReady = (await readiness.GetAsync(actor, org, FeatureKeys.ESignature)).CanInvoke
         };
 
@@ -414,9 +418,7 @@ public sealed class LeasingPipelineService : ILeasingPipelineService
         db.RentalApplications.AsNoTracking()
             .Where(x => x.OrganizationId == org && x.PropertyId == propertyId &&
                         (x.UnitId == unitId || (allowLegacy && x.UnitId == null)) &&
-                        (x.Status == EApplicationStatus.Draft && db.Leads.Any(lead =>
-                            lead.OrganizationId == org && lead.RentalApplicationId == x.Id) ||
-                         x.Status == EApplicationStatus.Submitted || x.Status == EApplicationStatus.UnderReview ||
+                        (x.Status == EApplicationStatus.Submitted || x.Status == EApplicationStatus.UnderReview ||
                          x.Status == EApplicationStatus.OnHold || x.Status == EApplicationStatus.Approved) &&
                         (x.ConvertedToLeaseId == null || !db.Leases.Any(lease =>
                             lease.Id == x.ConvertedToLeaseId && lease.EndDate != null && lease.EndDate < today)))

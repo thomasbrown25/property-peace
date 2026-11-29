@@ -57,15 +57,17 @@ public sealed class PaymentIncomeScopeRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task GetAllPaymentsByOrganizationId_ReturnsOneTenantFromTheLeaseWhenLandlordRecordedPayment()
+    public async Task GetAllPaymentsByOrganizationId_ReturnsLeaseTenantCountAlongsideDisplayName()
     {
         SeedProperty(101, 1001, 2001, organizationId: 10);
+        SeedProperty(102, 1002, 2002, organizationId: 10);
         _context.Tenants.AddRange(
             new Tenant { Id = 301, UserId = 901, Firstname = "Other", Lastname = "Tenant", OrganizationId = 10 },
             new Tenant { Id = 302, UserId = 902, Firstname = "Jordan", Lastname = "Lee", OrganizationId = 10 });
         _context.TenantLeases.AddRange(
             new TenantLease { TenantId = 301, LeaseId = 2001 },
-            new TenantLease { TenantId = 302, LeaseId = 2001 });
+            new TenantLease { TenantId = 302, LeaseId = 2001 },
+            new TenantLease { TenantId = 302, LeaseId = 2002 });
         _context.Payments.Add(new Payment
         {
             Id = 1,
@@ -77,12 +79,18 @@ public sealed class PaymentIncomeScopeRepositoryTests : IDisposable
             Status = "Completed",
             CreatedByUserId = 999
         });
+        AddPayment(2, 2002, 102, organizationId: 10, new DateTime(2026, 8, 27), 1000m);
         await _context.SaveChangesAsync();
 
         var result = await _sut.GetAllPaymentsByOrganizationId(10);
 
-        result.Should().ContainSingle();
-        result[0].TenantName.Should().Be("Other Tenant");
+        result.Should().HaveCount(2);
+        var sharedLeasePayment = result.Single(payment => payment.Id == 1);
+        sharedLeasePayment.TenantName.Should().Be("Other Tenant");
+        sharedLeasePayment.LeaseTenantCount.Should().Be(2);
+        var soleTenantPayment = result.Single(payment => payment.Id == 2);
+        soleTenantPayment.TenantName.Should().Be("Jordan Lee");
+        soleTenantPayment.LeaseTenantCount.Should().Be(1);
     }
 
     private void SeedProperty(long propertyId, long unitId, long leaseId, long organizationId)

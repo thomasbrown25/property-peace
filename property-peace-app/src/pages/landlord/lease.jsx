@@ -6,7 +6,8 @@ import MainCard from 'components/MainCard';
 import AppIcon from 'components/AppIcon';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { selectProperties } from 'store/property/property.selector';
+import useSWR from 'swr';
+import { useOrganization } from 'contexts/OrganizationContext';
 import { selectDashboardSummary } from 'store/dashboard/dashboard.selector';
 import { formatCurrency, formatDate, formatPhoneInput } from 'utils/formatters';
 import { calculateNextPaymentDate } from 'utils/helper-methods';
@@ -39,7 +40,7 @@ import axiosServices from 'utils/axios';
 import useFetchPayments from 'hooks/useFetchPayments';
 import useFetchRentCollection from 'hooks/useFetchRentCollection';
 import useSignalRNotifications from 'hooks/useSignalRNotifications';
-import { completeLeaseDraft } from 'api/lease';
+import { completeLeaseDraft, getLeaseById, recordSignedLeaseAgreement } from 'api/lease';
 import { getMoveInReportTemplate, getChecklistsByLease } from 'api/checklist';
 import { listTransitionChecklists } from 'api/leaseTransitionChecklists';
 import { useModal } from 'contexts/ModalContext';
@@ -75,9 +76,14 @@ export default function LeasePage() {
   const drawer = useDrawer();
   const dispatch = useDispatch();
   const { leaseId } = useParams();
-  const properties = useSelector(selectProperties);
-  const { propertiesRefetch, isLoading: propertiesLoading } = useFetchProperties();
+  const { properties, propertiesRefetch, isLoading: propertiesLoading } = useFetchProperties();
   const { user } = useAuth();
+  const { currentOrganization } = useOrganization();
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
+  const { data: scopedLeaseDetails, mutate: refreshLeaseDetails } = useSWR(
+    organizationId && user?.id && /^[1-9]\d*$/.test(leaseId ?? '') ? ['lease-detail', organizationId, user.id, leaseId] : null,
+    ([, orgId, , id]) => getLeaseById(id, orgId)
+  );
   const { onLeaseSignatureUpdated } = useSignalRNotifications();
   const { presentation: eSignatureReadiness } = useFeatureReadiness(FEATURE_KEYS.eSignature);
   const { presentation: rentReadiness, canInvoke: rentCanInvoke } = useFeatureReadiness(FEATURE_KEYS.onlineRentCollection);
@@ -109,6 +115,10 @@ export default function LeasePage() {
   const [syncingSignature, setSyncingSignature] = useState(false);
   const [sendingLeaseForSignature, setSendingLeaseForSignature] = useState(false);
   const [documentUploadDrawerOpen, setDocumentUploadDrawerOpen] = useState(false);
+  const [recordSignedAgreementOpen, setRecordSignedAgreementOpen] = useState(false);
+  const [signedDocumentId, setSignedDocumentId] = useState('');
+  const [recordingSignedAgreement, setRecordingSignedAgreement] = useState(false);
+  const [signedAgreementError, setSignedAgreementError] = useState('');
   const [leaseDocuments, setLeaseDocuments] = useState([]);
   const [loadingLeaseDocuments, setLoadingLeaseDocuments] = useState(false);
   const prevTenantEditDrawerOpen = useRef(drawer.isOpenTenantEdit);
@@ -135,7 +145,7 @@ export default function LeasePage() {
           // Signing completed - refresh lease data
           openSnackbar({
             open: true,
-            message: 'Lease signed successfully!',
+            message: 'Your signature was submitted.',
             variant: 'alert',
             alert: { color: 'success' }
           });
@@ -165,11 +175,13 @@ export default function LeasePage() {
       const id = payload?.leaseId ?? payload?.LeaseId;
       if (id != null && String(id) === String(leaseId)) {
         propertiesRefetch();
+        refreshLeaseDetails();
+        dispatch(getTenants(leaseId));
         setEmbeddedSigningOpen(false);
       }
     });
     return () => unregister();
-  }, [leaseId, onLeaseSignatureUpdated, propertiesRefetch]);
+  }, [leaseId, onLeaseSignatureUpdated, propertiesRefetch, refreshLeaseDetails, dispatch]);
 
   // Check if error is DocuSign polling limit exceeded
   // Note: axios interceptor rejects with error.response.data directly, not the full error object
@@ -193,9 +205,12 @@ export default function LeasePage() {
 
   // Resolve the requested contract, not only the unit's current lease projection.
   const lease = leaseById(properties, leaseId);
+  const applicationSigner = scopedLeaseDetails?.applicationSigner;
+  const scopedAgreement = scopedLeaseDetails?.leaseAgreement;
 
   const signatureLeaseId = lease?.id ?? lease?.Id ?? null;
   const signatureEnvelopeId =
+    scopedAgreement?.docuSignEnvelopeId ??
     lease?.leaseAgreement?.docuSignEnvelopeId ??
     lease?.LeaseAgreement?.DocuSignEnvelopeId ??
     lease?.docuSignEnvelopeId ??
@@ -208,6 +223,21 @@ export default function LeasePage() {
     signatureLeaseId,
     signatureEnvelopeId
   );
+  const agreementSignatureStatus = String(
+    scopedAgreement?.signatureStatus ?? lease?.leaseAgreement?.signatureStatus ?? lease?.LeaseAgreement?.SignatureStatus ?? lease?.signatureStatus ?? ''
+  ).toLowerCase();
+  const awaitingElectronicSignatures = Boolean(signatureEnvelopeId) &&
+    ['1', '2', '3', 'sent', 'inprogress', 'partiallysigned'].includes(agreementSignatureStatus);
+
+  useEffect(() => {
+    if (searchParams.get('uploadAgreement') !== 'true' || !lease?.id) return;
+    setDocumentUploadDrawerOpen(true);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('uploadAgreement');
+      return next;
+    }, { replace: true });
+  }, [lease?.id, searchParams, setSearchParams]);
 
   // Check if lease hasn't started (startDate is in the future)
   const isNotStarted = useMemo(() => {
@@ -296,9 +326,7 @@ export default function LeasePage() {
     }
   }, [lease?.id, dispatch]);
 
-  // 🧮 Derived values (computed before early return for use in hooks)
-  // Only show tenants that are assigned to this lease's unit (tenant.unitId === lease.unitId).
-  // Org-only tenants (unitId null) must not appear on any lease.
+  // The lease detail can include an explicitly assigned successor tenant who still lives in another unit.
   const tenants = useMemo(() => {
     const leaseUnitId = lease?.unitId ?? lease?.UnitId;
     const rawLeaseTenants = lease?.tenants || lease?.Tenants || [];
@@ -309,10 +337,14 @@ export default function LeasePage() {
         })
       : [];
     const combined = rawLeaseTenants.length > 0 ? rawLeaseTenants : rawFetched;
-    if (!combined.length) return [];
     if (leaseUnitId == null) return combined;
-    return combined.filter(t => (t.unitId ?? t.UnitId) === leaseUnitId);
-  }, [fetchedTenants, lease?.tenants, lease?.Tenants, lease?.id, lease?.Id, lease?.unitId, lease?.UnitId]);
+    const current = combined.filter(t => (t.unitId ?? t.UnitId) === leaseUnitId);
+    const currentIds = new Set(current.map((tenant) => Number(tenant.id ?? tenant.Id)));
+    const confirmedAssignments = (scopedLeaseDetails?.tenants ?? []).filter((tenant) =>
+      String(tenant.leaseId ?? tenant.LeaseId) === String(leaseId) &&
+      (tenant.unitId ?? tenant.UnitId) !== leaseUnitId && !currentIds.has(Number(tenant.id ?? tenant.Id)));
+    return [...current, ...confirmedAssignments];
+  }, [fetchedTenants, lease?.tenants, lease?.Tenants, lease?.id, lease?.Id, lease?.unitId, lease?.UnitId, leaseId, scopedLeaseDetails?.tenants]);
 
   // Exact signer identities are a read-only projection of current lease tenants.
   const exactTenantSigners = useMemo(() => deriveExactLeaseSigners(tenants), [tenants]);
@@ -382,9 +414,7 @@ export default function LeasePage() {
     setLoadingLeaseDocuments(true);
     try {
       const res = await tenantDocumentAPI.getTenantDocumentsByLease(lease.id);
-      if (res?.success && res?.data) {
-        setLeaseDocuments(Array.isArray(res.data) ? res.data : res.data.data || []);
-      }
+      setLeaseDocuments(res?.success && res.data ? (Array.isArray(res.data) ? res.data : res.data.data || []) : []);
     } catch (err) {
       console.error('Error loading lease documents:', err);
       setLeaseDocuments([]);
@@ -392,6 +422,39 @@ export default function LeasePage() {
       setLoadingLeaseDocuments(false);
     }
   }, [lease?.id]);
+
+  const signedAgreementOptions = leaseDocuments.filter((document) => {
+    const type = String(document.documentType ?? document.DocumentType ?? '').toLowerCase();
+    const fileName = document.fileName ?? document.FileName ?? '';
+    return String(document.leaseId ?? document.LeaseId) === String(leaseId) &&
+      (document.tenantId ?? document.TenantId) == null &&
+      (type === '10' || type === 'leaseagreement') && /\.pdf$/i.test(fileName);
+  });
+
+  const openRecordSignedAgreement = () => {
+    setSignedDocumentId('');
+    setSignedAgreementError('');
+    setRecordSignedAgreementOpen(true);
+    loadLeaseDocuments();
+  };
+
+  const handleRecordSignedAgreement = async () => {
+    if (!applicationSigner || recordingSignedAgreement ||
+        !signedAgreementOptions.some((document) => String(document.id ?? document.Id) === signedDocumentId)) return;
+    setRecordingSignedAgreement(true);
+    setSignedAgreementError('');
+    try {
+      const result = await recordSignedLeaseAgreement(leaseId, Number(signedDocumentId), organizationId);
+      if (!result?.success) throw new Error(result?.message || 'Could not record the signed agreement.');
+      setRecordSignedAgreementOpen(false);
+      openSnackbar({ open: true, message: 'Signed agreement recorded. The applicant is now on the lease.', variant: 'alert', alert: { color: 'success' } });
+      await Promise.allSettled([propertiesRefetch(), refreshLeaseDetails(), dispatch(getTenants(lease.id)), loadLeaseAgreement()]);
+    } catch (error) {
+      setSignedAgreementError(error?.response?.data?.message || error?.message || 'Could not record the signed agreement.');
+    } finally {
+      setRecordingSignedAgreement(false);
+    }
+  };
 
   const loadSignatureStatus = useCallback(async () => {
     const requestedLeaseId = signatureLeaseId;
@@ -520,10 +583,7 @@ export default function LeasePage() {
       const syncOnClose = async () => {
         try {
           await axiosServices.post(`/api/lease/${lease.id}/sync-signature-status`);
-          await propertiesRefetch();
-          // The useEffect watching lease changes will automatically reload the lease agreement
-          // Check if signature was detected after sync
-          // The propertiesRefetch will update the lease data, and we'll show a message if signed
+          await Promise.allSettled([propertiesRefetch(), refreshLeaseDetails(), loadLeaseAgreement()]);
         } catch (error) {
           if (isDocuSignPollingLimitError(error)) {
             setSigningIssueModalOpen(true);
@@ -537,7 +597,7 @@ export default function LeasePage() {
       syncOnClose();
     }
     prevEmbeddedSigningOpen.current = embeddedSigningOpen;
-  }, [embeddedSigningOpen, lease?.id, lease?.docuSignEnvelopeId, propertiesRefetch, isDocuSignPollingLimitError]);
+  }, [embeddedSigningOpen, lease?.id, lease?.leaseAgreement?.docuSignEnvelopeId, lease?.docuSignEnvelopeId, propertiesRefetch, refreshLeaseDetails, loadLeaseAgreement, isDocuSignPollingLimitError]);
 
   // Watch for lease signing completion and close modal
   useEffect(() => {
@@ -546,7 +606,7 @@ export default function LeasePage() {
       setEmbeddedSigningOpen(false);
       openSnackbar({
         open: true,
-        message: 'Lease signed successfully!',
+        message: 'Your signature is recorded.',
         variant: 'alert',
         alert: { color: 'success' }
       });
@@ -647,11 +707,10 @@ export default function LeasePage() {
       const syncSignatureStatus = async () => {
         try {
           await axiosServices.post(`/api/lease/${lease.id}/sync-signature-status`);
-          // Refresh lease data after syncing
-          await propertiesRefetch();
+          await Promise.allSettled([propertiesRefetch(), refreshLeaseDetails(), loadLeaseAgreement()]);
           openSnackbar({
             open: true,
-            message: 'Lease signed successfully!',
+            message: 'Signature status refreshed.',
             variant: 'alert',
             alert: { color: 'success' }
           });
@@ -663,18 +722,12 @@ export default function LeasePage() {
           }
           // Still refresh even if sync fails
           propertiesRefetch();
-          openSnackbar({
-            open: true,
-            message: 'Lease signed successfully!',
-            variant: 'alert',
-            alert: { color: 'success' }
-          });
         }
       };
       
       syncSignatureStatus();
     }
-  }, [searchParams, setSearchParams, propertiesRefetch, lease?.id, isDocuSignPollingLimitError]);
+  }, [searchParams, setSearchParams, propertiesRefetch, refreshLeaseDetails, loadLeaseAgreement, lease?.id, isDocuSignPollingLimitError]);
 
   // Fetch deposits for this lease - MUST be called before any early returns (Rules of Hooks)
   useEffect(() => {
@@ -1022,7 +1075,7 @@ export default function LeasePage() {
   // Preserve the existing draft-recovery contract. Move-in/signature readiness is
   // displayed separately and must not strand a valid draft when e-sign is unavailable.
   const allSetupStepsComplete = useMemo(() => {
-    const hasTenants = tenants.length > 0;
+    const hasTenants = tenants.length > 0 || Boolean(applicationSigner);
     const signatureState = lease?.leaseAgreement?.signatureStatus ?? lease?.signatureStatus ?? lease?.SignatureStatus;
     const hasAgreement = signatureState === 4 || Boolean(leaseAgreement);
     const rentAmount = Number(rentRecord?.rentAmount ?? lease?.rentAmount ?? lease?.RentAmount ?? 0);
@@ -1034,7 +1087,7 @@ export default function LeasePage() {
     );
     const hasConditionReport = moveInReadiness.steps.some((step) => step.key === 'condition-report' && step.status === 'complete');
     return hasTenants && hasAgreement && hasRentSetup && hasConditionReport;
-  }, [lease, leaseAgreement, property, rentRecord, tenants, moveInReadiness]);
+  }, [lease, leaseAgreement, property, rentRecord, tenants, moveInReadiness, applicationSigner]);
   const isDraftedByFlag =
     lease?.leaseAgreement?.isDrafted === true ||
     lease?.LeaseAgreement?.IsDrafted === true ||
@@ -1142,7 +1195,10 @@ export default function LeasePage() {
   const handleOpenSignatures = async () => {
     if (!eSignatureReadiness.canInvoke || !lease?.id || sendingLeaseForSignature) return;
     if (landlordHasSigned) {
-      openSnackbar({ open: true, message: 'You have already signed. Tenant signatures must be completed by tenants in their own accounts.', variant: 'alert', alert: { color: 'info' } });
+      const message = applicationSigner
+        ? 'You have signed. The applicant completes their signature through DocuSign.'
+        : 'You have already signed. Tenant signatures must be completed by tenants in their own accounts.';
+      openSnackbar({ open: true, message, variant: 'alert', alert: { color: 'info' } });
       return;
     }
     await handleSignLandlord();
@@ -1366,8 +1422,7 @@ export default function LeasePage() {
     try {
       const response = await axiosServices.post(`/api/lease/${lease.id}/sync-signature-status`);
       
-      // Force a refetch to get updated lease data
-      await propertiesRefetch();
+      await Promise.allSettled([propertiesRefetch(), refreshLeaseDetails(), loadLeaseAgreement()]);
       
       openSnackbar({
         open: true,
@@ -1596,6 +1651,10 @@ export default function LeasePage() {
         onUploadDocument={() => setDocumentUploadDrawerOpen(true)}
         onEditTerms={() => { dispatch(setLease(lease)); drawer.openLeaseEditDrawer(); }}
         onOpenSignature={handleOpenSignatures}
+        applicationSigner={applicationSigner}
+        awaitingElectronicSignatures={awaitingElectronicSignatures}
+        landlordHasSigned={landlordHasSigned}
+        onRecordSignedAgreement={openRecordSignedAgreement}
         onViewChecklists={async (type = 'move-in') => {
           try {
             const phase = type === 'move-out' ? 'moveOut' : 'moveIn';
@@ -1670,6 +1729,38 @@ export default function LeasePage() {
           await Promise.all([loadLeaseDocuments(), propertiesRefetch()]);
         }}
       />
+
+      <Dialog open={recordSignedAgreementOpen && Boolean(applicationSigner)} onClose={recordingSignedAgreement ? undefined : () => setRecordSignedAgreementOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>Record signed agreement</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Typography>Confirm that every party, including {applicationSigner?.name}, signed the selected PDF. Recording it adds the applicant to Tenants and assigns them to this lease.</Typography>
+            {loadingLeaseDocuments ? (
+              <Typography color="text.secondary">Loading lease documents…</Typography>
+            ) : signedAgreementOptions.length ? (
+              <TextField select label="Signed lease PDF" value={signedDocumentId} onChange={(event) => setSignedDocumentId(event.target.value)} disabled={recordingSignedAgreement} fullWidth>
+                {signedAgreementOptions.map((document) => (
+                  <MenuItem key={document.id ?? document.Id} value={String(document.id ?? document.Id)}>
+                    {document.description ?? document.Description ?? document.fileName ?? document.FileName}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : (
+              <Typography color="text.secondary">Upload a PDF with the Lease agreement document type. Leave Tenant visible unchecked to upload one copy for the lease.</Typography>
+            )}
+            {signedAgreementError && <Typography role="alert" color="error">{signedAgreementError}</Typography>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRecordSignedAgreementOpen(false)} disabled={recordingSignedAgreement}>Cancel</Button>
+          {!loadingLeaseDocuments && !signedAgreementOptions.length && (
+            <Button onClick={() => { setRecordSignedAgreementOpen(false); setDocumentUploadDrawerOpen(true); }}>Upload PDF</Button>
+          )}
+          <Button onClick={handleRecordSignedAgreement} disabled={loadingLeaseDocuments || !signedDocumentId || recordingSignedAgreement} variant="contained">
+            {recordingSignedAgreement ? 'Recording…' : 'Confirm signatures'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Send for Signature Dialog */}
       <Dialog

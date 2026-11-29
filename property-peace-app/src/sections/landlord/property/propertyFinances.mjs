@@ -1,4 +1,5 @@
 import { isDetachedSingleUnitType } from '../../../utils/propertyType.js';
+import { getLeasePaymentOrigin } from '../../../utils/leasePaymentActivity.js';
 
 export const hasFinanceUnits = property =>
   (property?.units?.length ?? property?.Units?.length ?? 0) > 1 ||
@@ -13,18 +14,47 @@ export function financeUnitName(record, property) {
 export const paymentCategory = record => record.depositId != null || String(record.type).toLowerCase() === 'deposit'
   ? 'Deposit' : record.feeId != null ? record.feeName || 'Fee' : 'Rent payment';
 
+function paymentLease(record, property) {
+  const leaseId = record.leaseId ?? record.LeaseId ?? record.lease?.id;
+  if (leaseId == null) return undefined;
+  const units = property?.units ?? property?.Units ?? [];
+  const leases = [property?.lease ?? property?.Lease, ...(property?.leases ?? property?.Leases ?? []),
+    ...units.flatMap(unit => [unit.lease ?? unit.Lease, ...(unit.leases ?? unit.Leases ?? [])])];
+  return leases.find(item => item && String(item.id ?? item.Id) === String(leaseId));
+}
+
+function tenantFullName(tenant) {
+  return [tenant?.firstname ?? tenant?.firstName ?? tenant?.Firstname,
+    tenant?.lastname ?? tenant?.lastName ?? tenant?.Lastname].filter(Boolean).join(' ').trim();
+}
+
 export function paymentTenantName(record, property) {
   const name = record.tenantName || record.lease?.tenantName;
   if (name?.trim()) return name.trim();
-  const leaseId = record.leaseId ?? record.LeaseId ?? record.lease?.id;
-  if (leaseId == null) return '—';
-  const leases = [property?.lease, ...(property?.leases ?? []),
-    ...(property?.units ?? []).flatMap(unit => [unit.lease, ...(unit.leases ?? [])])];
-  const lease = leases.find(item => item && String(item.id ?? item.Id) === String(leaseId));
-  const tenant = (lease?.tenants ?? lease?.Tenants ?? [])[0];
-  const tenantName = [tenant?.firstname ?? tenant?.firstName ?? tenant?.Firstname,
-    tenant?.lastname ?? tenant?.lastName ?? tenant?.Lastname].filter(Boolean).join(' ').trim();
-  return tenantName || '—';
+  const lease = paymentLease(record, property);
+  return tenantFullName((lease?.tenants ?? lease?.Tenants ?? [])[0]) || '—';
+}
+
+export function paymentActivityTitle(record, property) {
+  const payerId = record.tenantId ?? record.TenantId;
+  const recordedName = (record.tenantName ?? record.TenantName)?.trim();
+  // The API can supply a lease tenant's name even when no payer was selected.
+  if (payerId != null && recordedName) return `Money received from ${recordedName}`;
+
+  const payerKey = payerId ?? record.createdByUserId ?? record.CreatedByUserId;
+  const lease = paymentLease(record, property);
+  const tenants = lease?.tenants ?? lease?.Tenants ?? [];
+  const payer = payerKey == null ? undefined : tenants.find(tenant => {
+    const key = payerId != null ? tenant.id ?? tenant.Id : tenant.userId ?? tenant.UserId;
+    return String(key) === String(payerKey);
+  });
+  // Lease DTOs may omit tenants who moved units. The payment includes the full roster count.
+  const leaseTenantCount = record.leaseTenantCount ?? record.LeaseTenantCount;
+  const onlyTenantName = payerId == null && leaseTenantCount === 1 && getLeasePaymentOrigin(record) === 'manual entry'
+    ? recordedName
+    : undefined;
+  const name = tenantFullName(payer) || onlyTenantName;
+  return name ? `Money received from ${name}` : 'Money received';
 }
 
 export function combinePropertyFinances(payments = [], expenses = [], propertyId) {

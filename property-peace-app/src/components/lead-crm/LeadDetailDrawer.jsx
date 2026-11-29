@@ -5,8 +5,9 @@ import {
 import { CheckCircleOutlined, CloseOutlined, ClockCircleOutlined, FormOutlined, MailOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import {
-  addLeadNote, addLeadTask, completeLeadTask, convertLeadToApplication, getLead, getLeadNotes, getLeadTasks, updateLead
+  addLeadNote, addLeadTask, completeLeadTask, getLead, getLeadNotes, getLeadTasks, inviteLeadToApply, updateLead
 } from 'api/leads';
+import { openSnackbar } from 'api/snackbar';
 import ShowingsPanel from './ShowingsPanel';
 import { allowedLeadStatuses, formatZonedDateTime, getLeadErrorMessage, titleCaseStatus, toUtcIso, toZonedLocalInput } from 'utils/leads';
 
@@ -61,13 +62,34 @@ export default function LeadDetailDrawer({ leadId, open, onClose, showings, show
     await addLeadTask(leadId, { title: task.title.trim(), assigneeUserId: task.assigneeUserId ? Number(task.assigneeUserId) : null, dueAtUtc });
     setTask({ title: '', assigneeUserId: '', dueAt: '' });
   });
-  const convert = async () => {
-    setBusy(true); setError('');
+  const openApplication = (applicationId) => {
+    navigate(`/landlord/listings?tab=applications&applicationId=${applicationId}`);
+  };
+
+  const invite = async () => {
+    setBusy(true);
+    setError('');
     try {
-      const result = await convertLeadToApplication(leadId);
-      await onChanged?.();
-      navigate(`/landlord/listings?tab=applications&applicationId=${result.applicationId}`);
-    } catch (requestError) { setError(getLeadErrorMessage(requestError)); setBusy(false); }
+      const result = await inviteLeadToApply(leadId);
+      const applicationId = Number(result?.applicationId);
+      if (!Number.isSafeInteger(applicationId) || applicationId <= 0) {
+        throw new Error('The linked application could not be confirmed.');
+      }
+      let message = 'An application is already linked to this lead.';
+      if (result.invitationDelivered === true) message = 'Application invitation sent.';
+      if (result.invitationDelivered === false) message = 'Invitation saved. Use Resend invite on the application to try delivery again.';
+      openSnackbar({
+        open: true,
+        message,
+        variant: 'alert',
+        alert: { color: result.invitationDelivered === false ? 'warning' : 'success' }
+      });
+      openApplication(applicationId);
+    } catch (requestError) {
+      setError(getLeadErrorMessage(requestError, 'The application invitation could not be confirmed. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const leadShowings = (showings || []).filter((showing) => Number(showing.leadId) === Number(leadId));
@@ -82,7 +104,7 @@ export default function LeadDetailDrawer({ leadId, open, onClose, showings, show
   }, [lead, notes, tasks, leadShowings]);
 
   return <Drawer anchor="right" open={open} onClose={busy ? undefined : onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 620 }, p: { xs: 2, sm: 3 } } }}>
-    <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Box><Typography variant="h5" fontWeight={800}>Lead details</Typography><Typography variant="body2" color="text.secondary">Verified prospect workflow and saved activity</Typography></Box><Button aria-label="Close lead details" onClick={onClose} startIcon={<CloseOutlined />}>Close</Button></Stack>
+    <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Typography variant="h5" fontWeight={800}>Lead details</Typography><Button aria-label="Close lead details" onClick={onClose} startIcon={<CloseOutlined />} disabled={busy}>Close</Button></Stack>
     {loading && <Stack alignItems="center" sx={{ py: 8 }} role="status"><CircularProgress /><Typography sx={{ mt: 1 }}>Loading lead…</Typography></Stack>}
     {error && <Alert severity="error" sx={{ mt: 2 }} action={leadId ? <Button color="inherit" onClick={load}>Retry</Button> : null}>{error}</Alert>}
     {!loading && lead && <>
@@ -103,7 +125,26 @@ export default function LeadDetailDrawer({ leadId, open, onClose, showings, show
           ['Income range', lead.preScreenResponse.incomeRange],
           ['Requested showing', lead.preScreenResponse.requestedShowingAtUtc ? formatZonedDateTime(lead.preScreenResponse.requestedShowingAtUtc, timeZone) : null]
         ].map(([label, value]) => <Stack key={label} direction="row" justifyContent="space-between" gap={2}><Typography variant="body2" color="text.secondary">{label}</Typography><Typography variant="body2">{value ?? 'Not answered'}</Typography></Stack>)}</Stack> : <Alert severity="info" sx={{ mt: 1 }}>No pre-screen response was saved for this lead.</Alert>}</Box>
-        <Box><Typography fontWeight={750}>Application</Typography>{lead.rentalApplicationId ? <Button startIcon={<FormOutlined />} onClick={() => navigate(`/landlord/listings?tab=applications&applicationId=${lead.rentalApplicationId}`)}>Open application #{lead.rentalApplicationId}</Button> : <Button variant="outlined" startIcon={<FormOutlined />} onClick={convert} disabled={busy || !lead.contactVerified}>Convert to application</Button>}</Box>
+        <Stack spacing={1} alignItems="flex-start">
+          <Typography fontWeight={750}>Application</Typography>
+          {lead.canInviteToApply && (
+            <Button variant="contained" startIcon={<MailOutlined />} onClick={invite} disabled={busy}>
+              Invite to apply
+            </Button>
+          )}
+          {lead.rentalApplicationId && (
+            <Button startIcon={<FormOutlined />} onClick={() => openApplication(lead.rentalApplicationId)} disabled={busy}>
+              Open application
+            </Button>
+          )}
+          {!lead.rentalApplicationId && !lead.canInviteToApply && (
+            <Typography variant="body2" color="text.secondary">
+              {lead.status === 'lost' && 'Reopen this lead to invite them to apply.'}
+              {lead.status !== 'lost' && !lead.contactVerified && 'The prospect must verify their contact information before you can send an invitation.'}
+              {lead.status !== 'lost' && lead.contactVerified && 'This lead is not eligible for an application invitation.'}
+            </Typography>
+          )}
+        </Stack>
       </Stack>}
       {tab === 1 && <Stack spacing={1.25} sx={{ mt: 2 }}><TextField label="Add a private lead note" multiline minRows={3} value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 2000 }} /><Button variant="contained" disabled={busy || !note.trim()} onClick={addNote}>Save note</Button>{!notes.length ? <Alert severity="info">No notes have been saved for this lead.</Alert> : notes.map((item) => <Box key={item.id} sx={{ p: 1.5, border: '1px solid', borderColor: 'divider' }}><Typography variant="body2">{item.body}</Typography><Typography variant="caption" color="text.secondary">User #{item.authorUserId} · {formatZonedDateTime(item.createdAtUtc, timeZone)}</Typography></Box>)}</Stack>}
       {tab === 2 && <Stack spacing={1.25} sx={{ mt: 2 }}><TextField label="Follow-up task" value={task.title} onChange={(e) => setTask((value) => ({ ...value, title: e.target.value }))} /><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><TextField type="number" label="Assignee user ID" value={task.assigneeUserId} onChange={(e) => setTask((value) => ({ ...value, assigneeUserId: e.target.value }))} /><TextField type="datetime-local" label="Due" InputLabelProps={{ shrink: true }} value={task.dueAt} onChange={(e) => setTask((value) => ({ ...value, dueAt: e.target.value }))} /></Stack><Button variant="contained" disabled={busy || !task.title.trim()} onClick={addTask}>Add task</Button>{!tasks.length ? <Alert severity="info">No follow-up tasks have been added.</Alert> : tasks.map((item) => <Box key={item.id} sx={{ p: 1.5, border: '1px solid', borderColor: 'divider' }}><Stack direction="row" justifyContent="space-between"><Box><Typography fontWeight={700}>{item.title}</Typography><Typography variant="caption" color="text.secondary">{item.dueAtUtc ? `Due ${formatZonedDateTime(item.dueAtUtc, timeZone)}` : 'No due date'} · {titleCaseStatus(item.status)}</Typography></Box>{item.status === 'open' && <Button disabled={busy} onClick={() => run(() => completeLeadTask(leadId, item.id, item.concurrencyToken))}>Complete</Button>}</Stack></Box>)}</Stack>}

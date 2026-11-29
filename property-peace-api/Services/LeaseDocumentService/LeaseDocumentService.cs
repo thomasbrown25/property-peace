@@ -219,9 +219,7 @@ namespace brownstone_hub_api.Services.LeaseDocumentService
         {
             var sb = new StringBuilder();
             var landlord = !string.IsNullOrWhiteSpace(lease.LandlordName) ? lease.LandlordName : "Landlord";
-            var tenants = lease.Tenants?.Any() == true
-                ? string.Join(", ", lease.Tenants.Select(t => $"{t.Firstname} {t.Lastname}".Trim()).Where(n => !string.IsNullOrEmpty(n)))
-                : (lease.AddTenantsLater ? "To be added" : "Tenant(s)");
+            var tenants = GetAgreementTenantNames(lease);
             sb.AppendLine($"Landlord: {landlord}");
             sb.AppendLine($"Tenant(s): {tenants}");
             sb.AppendLine($"Property: {lease.PropertyName ?? "N/A"}, Unit: {lease.UnitName ?? "N/A"}");
@@ -279,10 +277,7 @@ Respond with JSON in this exact shape: {{ ""Sections"": [ {{ ""Title"": ""Partie
         private static void CreateFirstPageSummaryContent(IContainer container, LoadLeaseDto lease)
         {
             var landlordName = !string.IsNullOrWhiteSpace(lease.LandlordName) ? lease.LandlordName : "Landlord";
-            var tenantNames = lease.Tenants?.Any() == true
-                ? string.Join(", ", lease.Tenants.Select(t => $"{t.Firstname} {t.Lastname}".Trim()).Where(n => !string.IsNullOrEmpty(n)))
-                : (lease.AddTenantsLater ? "To be added" : "Tenant(s)");
-            if (string.IsNullOrWhiteSpace(tenantNames)) tenantNames = "Tenant(s)";
+            var tenantNames = GetAgreementTenantNames(lease);
             var agreementDate = lease.StartDate?.ToString("MM/dd/yyyy") ?? DateTime.Now.ToString("MM/dd/yyyy");
 
             var totalDeposit = (lease.DepositAmount ?? 0) + (lease.PetDepositAmount ?? 0);
@@ -371,10 +366,7 @@ Respond with JSON in this exact shape: {{ ""Sections"": [ {{ ""Title"": ""Partie
             var sections = new List<DocumentSection>();
 
             var landlordName = !string.IsNullOrWhiteSpace(lease.LandlordName) ? lease.LandlordName : "Landlord";
-            var tenantNames = lease.Tenants?.Any() == true
-                ? string.Join(", ", lease.Tenants.Select(t => $"{t.Firstname} {t.Lastname}".Trim()).Where(n => !string.IsNullOrEmpty(n)))
-                : (lease.AddTenantsLater ? "To be added" : "Tenant(s)");
-            if (string.IsNullOrWhiteSpace(tenantNames)) tenantNames = "Tenant(s)";
+            var tenantNames = GetAgreementTenantNames(lease);
 
             sections.Add(new DocumentSection
             {
@@ -575,7 +567,10 @@ Respond with JSON in this exact shape: {{ ""Sections"": [ {{ ""Title"": ""Partie
                     sig.Item().PaddingTop(18).BorderBottom(0.75f).BorderColor(Colors.Black).Text(" ");
                     sig.Item().PaddingTop(3).Text("Date: __________________").FontSize(8.5f);
                 });
-                foreach (var slot in LeaseSignatureLayout.ForTenantIds(lease.Tenants.Select(t => t.Id)))
+                var tenantIds = lease.Tenants.Select(tenant => tenant.Id);
+                if (GetUnrepresentedApplicant(lease) is { } applicant)
+                    tenantIds = tenantIds.Append(-applicant.ApplicationId);
+                foreach (var slot in LeaseSignatureLayout.ForTenantIds(tenantIds))
                 {
                     column.Item().PaddingTop(12).Column(sig =>
                     {
@@ -585,6 +580,22 @@ Respond with JSON in this exact shape: {{ ""Sections"": [ {{ ""Title"": ""Partie
                     });
                 }
             });
+        }
+
+        private static ApplicationLeaseSignerDto? GetUnrepresentedApplicant(LoadLeaseDto lease) =>
+            lease.ApplicationSigner is { } applicant && !lease.Tenants.Any(tenant =>
+                string.Equals(tenant.Email?.Trim(), applicant.Email, StringComparison.OrdinalIgnoreCase))
+                ? applicant
+                : null;
+
+        private static string GetAgreementTenantNames(LoadLeaseDto lease)
+        {
+            var names = lease.Tenants.Select(tenant => $"{tenant.Firstname} {tenant.Lastname}".Trim())
+                .Where(name => name.Length > 0).ToList();
+            if (GetUnrepresentedApplicant(lease) is { } applicant)
+                names.Add(applicant.Name);
+            if (names.Count > 0) return string.Join(", ", names);
+            return lease.AddTenantsLater ? "To be added" : "Tenant(s)";
         }
 
         public async Task<ServiceResponse<byte[]>> GenerateDocxAsync(long leaseInstanceId, long organizationId)
@@ -1002,9 +1013,7 @@ Respond with JSON in this exact shape: {{ ""Sections"": [ {{ ""Title"": ""Partie
         private static void CreatePreviewAgreementPreamble(IContainer container, LoadLeaseDto lease)
         {
             var landlord = !string.IsNullOrWhiteSpace(lease.LandlordName) ? lease.LandlordName : "Landlord";
-            var tenants = lease.Tenants?.Any() == true
-                ? string.Join(", ", lease.Tenants.Select(t => $"{t.Firstname} {t.Lastname}".Trim()).Where(n => !string.IsNullOrWhiteSpace(n)))
-                : (lease.AddTenantsLater ? "To be added" : "Tenant(s)");
+            var tenants = GetAgreementTenantNames(lease);
             var agreementDate = lease.StartDate?.ToString("MM/dd/yyyy") ?? DateTime.Now.ToString("MM/dd/yyyy");
             var premises = $"{lease.PropertyName ?? "Premises"}{(!string.IsNullOrWhiteSpace(lease.UnitName) ? $", Unit {lease.UnitName}" : string.Empty)}";
 
@@ -1086,8 +1095,16 @@ Respond with JSON in this exact shape: {{ ""Sections"": [ {{ ""Title"": ""Partie
                     sig.Item().PaddingTop(3).Text("Date: __________________").FontSize(8.5f);
                 });
 
-                foreach (var slot in LeaseSignatureLayout.ForTenantIds(
-                    lease.TenantLeases?.Select(tl => tl.TenantId) ?? Enumerable.Empty<long>()))
+                var tenantIds = lease.TenantLeases.Select(link => link.TenantId);
+                var applicant = lease.SourceApplications.SingleOrDefault(application =>
+                    application.OrganizationId == lease.OrganizationId && application.UnitId == lease.UnitId &&
+                    application.PropertyId == lease.Unit.PropertyId &&
+                    application.Status == brownstone_hub_api.Enums.EApplicationStatus.Approved &&
+                    application.ConvertedToTenantId == null);
+                if (applicant != null && !lease.TenantLeases.Any(link =>
+                    string.Equals(link.Tenant?.Email?.Trim(), applicant.Email.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    tenantIds = tenantIds.Append(-applicant.Id);
+                foreach (var slot in LeaseSignatureLayout.ForTenantIds(tenantIds))
                 {
                     column.Item().PaddingTop(12).Column(sig =>
                     {

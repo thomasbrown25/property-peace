@@ -72,8 +72,8 @@ test('approved application create-lease action opens the real drawer with saniti
   assert.match(controls, /openLeaseAddDrawer: useCallback\(\(unitId = null, property = null, applicationContext = null\)/);
   assert.match(leaseDrawer, /context\.desiredMoveInDate/);
   assert.match(leaseDrawer, /context\.rentAmount/);
-  assert.match(leaseDrawer, /no tenant is assigned automatically/);
-  assert.match(leaseDrawer, /Assign the applicant as a tenant/);
+  assert.match(leaseDrawer, /payload\.ApplicationId = application\.applicationId/);
+  assert.match(leaseDrawer, /will appear in Tenants after the lease is fully signed/);
   assert.match(leaseDrawer, /applicationId=\$\{applicationId\}/);
 });
 

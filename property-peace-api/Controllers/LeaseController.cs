@@ -197,6 +197,18 @@ namespace brownstone_hub_api.Controllers
         }
 
         [Authorize(Roles = "Landlord,Admin")]
+        [HttpPost("{leaseId:long}/record-signed-agreement")]
+        public async Task<IActionResult> RecordSignedAgreement(
+            long leaseId, [FromBody] RecordSignedAgreementDto request, CancellationToken cancellationToken)
+        {
+            var response = await _leaseService.RecordSignedApplicationLeaseAsync(
+                leaseId, request.DocumentId, cancellationToken);
+            return response.Success
+                ? Ok(response)
+                : StatusCode(response.StatusCode, new { response.Message, response.Errors });
+        }
+
+        [Authorize(Roles = "Landlord,Admin")]
         [HttpPost("{leaseId}/tenants/{tenantId}")]
         public async Task<IActionResult> AddTenantToLease(long leaseId, long tenantId)
         {

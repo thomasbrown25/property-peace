@@ -1,4 +1,4 @@
-export const RECENT_ACTIVITY_LIMIT = 5;
+export const RECENT_ACTIVITY_LIMIT = 3;
 
 function unwrapResponse(body) {
   if (body?.success === false) throw new Error('Request failed');

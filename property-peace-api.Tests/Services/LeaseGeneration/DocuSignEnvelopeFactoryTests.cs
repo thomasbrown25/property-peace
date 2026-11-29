@@ -61,4 +61,27 @@ public class DocuSignEnvelopeFactoryTests
             "Tenant Signature 10", "Tenant Signature 20", "Tenant Signature 30", "Tenant Signature 40");
         slots.Select(x => x.Anchor).Should().OnlyHaveUniqueItems();
     }
+
+    [Fact]
+    public void Embedded_landlord_signing_routes_the_linked_applicant_to_their_own_email_and_anchor()
+    {
+        var request = new SendLeaseForSignatureDto
+        {
+            LandlordEmail = "owner@example.test", LandlordName = "Owner", UseEmbeddedSigning = true,
+            TenantSigners =
+            [
+                new() { TenantId = -42, Email = "applicant@example.test", Name = "Applicant", SigningOrder = 2 }
+            ]
+        };
+
+        var signers = DocuSignEnvelopeFactory.Create(request, [1, 2, 3], "lease.pdf").Recipients.Signers;
+
+        signers[0].ClientUserId.Should().Be(request.LandlordEmail);
+        signers[1].ClientUserId.Should().BeNull();
+        signers[1].Email.Should().Be("applicant@example.test");
+        signers[1].RoutingOrder.Should().Be("2");
+        signers[1].Tabs.SignHereTabs.Single().AnchorString.Should().Be(
+            LeaseSignatureLayout.ForTenantIds([-42]).Single().Anchor);
+        signers[1].Tabs.SignHereTabs.Single().AnchorString.Should().Be("Applicant Signature 42");
+    }
 }

@@ -57,6 +57,20 @@ public sealed class LeasingPipelineContractTests
     }
 
     [Fact]
+    public void Application_review_remains_available_when_screening_is_unavailable()
+    {
+        var result = LeasingPipelineProjector.Project(new LeasingPipelineFacts
+        {
+            HasSubmittedApplication = true,
+            ScreeningReady = false
+        });
+
+        result.Stage.Should().Be(LeasingLifecycleStage.Applied);
+        result.Blocker.Should().BeNull();
+        result.Action!.Code.Should().Be("reviewApplication");
+    }
+
+    [Fact]
     public void Terminal_records_do_not_advance_and_readiness_blocks_provider_action()
     {
         var result = LeasingPipelineProjector.Project(new LeasingPipelineFacts

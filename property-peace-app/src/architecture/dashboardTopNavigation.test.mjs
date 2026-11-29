@@ -48,6 +48,8 @@ test('the landlord shell replaces the header with the logo and utilities in the 
   assert.match(layout, /\{!isLandlordPortal && \(\s*<Header\b/);
   assert.match(sidebar, /to="\/landlord\/dashboard"\s+aria-label="Property Peace home"[\s\S]*?src=\{landlordLogo\}[\s\S]*?\{mainItems\.map/);
   assert.match(sidebar, /label: 'Settings'[^\n]+\n\s*\{ label: 'Notifications', to: '\/landlord\/notifications'/);
+  assert.match(sidebar, /placement: desktop \? 'right-end' : 'top'/);
+  assert.match(sidebar, /if \(item\.preview\)[\s\S]*?<NotificationDropdown[\s\S]*?sidebar=\{\{ to: item\.to, active, rowSx: navRowSx, onNavigate, popperProps: actionPopperProps \}\}/);
   assert.match(sidebar, /aria-label="Landlord shortcuts"[\s\S]*?<Profile sidebar\b[^>]*\/>/);
   assert.doesNotMatch(sidebar, /<(?:MobileSearch|Message|Notification)\b/);
 

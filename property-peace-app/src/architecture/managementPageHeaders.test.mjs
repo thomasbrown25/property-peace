@@ -12,6 +12,7 @@ const managementPages = [
   '../pages/landlord/listings.jsx',
   '../pages/landlord/documents.jsx',
   '../pages/landlord/calendar.jsx',
+  '../pages/landlord/notifications.jsx',
   '../sections/landlord/finances/FinancesHeader.jsx'
 ];
 const sharedHeaderSource = fs.readFileSync(new URL('../components/headers/ManagementPageHeader.jsx', import.meta.url), 'utf8');

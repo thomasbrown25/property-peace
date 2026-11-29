@@ -8,8 +8,6 @@ namespace brownstone_hub_api.Dtos.Application
         public EApplicationStatus? Status { get; set; }
         public string? RejectionReason { get; set; }
         public string? ReviewNotes { get; set; }
-        public long? ConvertedToTenantId { get; set; }
-        public long? ConvertedToLeaseId { get; set; }
         
         // Allow updating any field
         public string? FirstName { get; set; }

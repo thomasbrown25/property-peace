@@ -1,8 +1,12 @@
 import { rentalMode } from './rentalMode.js';
-import { getPropertyOccupancy } from './occupancy.mjs';
+import { getPropertyOccupancy, getUnitActiveLease, isActiveOccupancyLease } from './occupancy.mjs';
 import { getLeaseHeaderBalance } from './leaseHeaderSummary.js';
+import { isHighPriorityMaintenanceRequest } from './maintenanceStatus.js';
 import { normalizeRentCollectionMetrics } from './rentCollectionMetrics.js';
 import { isDetachedSingleUnitType } from './propertyType.js';
+
+const formatDollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const LEASE_EXPIRATION_WINDOW_DAYS = 90;
 
 export function getPropertyOverdueRent(propertyId, records = [], unavailable = false) {
   if (unavailable || !Array.isArray(records)) return null;
@@ -84,4 +88,89 @@ export function getOwnerNextStep({ reminders = [] } = {}) {
     };
   }
   return null;
+}
+
+export function getOwnerAttentionItems({ properties = [], rentSummary, maintenanceRequests = [], reminders = [] } = {}, now = new Date()) {
+  const items = [];
+  const urgentRequests = maintenanceRequests.filter(isHighPriorityMaintenanceRequest);
+  if (urgentRequests.length) {
+    const [request] = urgentRequests;
+    const single = urgentRequests.length === 1;
+    const requestId = read(request, 'id', 'Id');
+    items.push({
+      key: 'urgent-maintenance',
+      label: single ? '1 urgent maintenance request' : `${urgentRequests.length} urgent maintenance requests`,
+      detail: single ? read(request, 'title', 'Title') : undefined,
+      href: single && requestId != null ? `/landlord/maintenance/${encodeURIComponent(requestId)}` : '/landlord/maintenances'
+    });
+  }
+
+  const overdue = getOwnerRentOverview(rentSummary)?.overdue;
+  if (overdue > 0) {
+    items.push({
+      key: 'overdue-rent',
+      label: `${formatDollars.format(overdue)} in overdue rent`,
+      href: '/landlord/leases?view=overdue'
+    });
+  }
+
+  const next = getOwnerNextStep({ reminders });
+  if (next) {
+    items.push({ key: 'scheduled-today', label: next.title, detail: next.label, href: next.href });
+  }
+
+  const firstDayOutsideWindow = new Date(now);
+  firstDayOutsideWindow.setUTCDate(now.getUTCDate() + LEASE_EXPIRATION_WINDOW_DAYS + 1);
+  const today = now.toISOString().slice(0, 10);
+  const expiringLeases = [];
+  const unleasedProperties = [];
+
+  for (const property of getOwnerProperties(properties, now)) {
+    const { original } = property;
+    if (read(original, 'isActive', 'IsActive') === false || read(original, 'isDeleted', 'IsDeleted')) continue;
+    const longTermUnits = (read(original, 'units', 'Units') || []).filter((unit) =>
+      read(unit, 'id', 'Id') != null &&
+      !read(unit, 'isDeleted', 'IsDeleted') &&
+      String(read(unit, 'status', 'Status') || '').toLowerCase() !== 'draft' &&
+      String(rentalMode(unit)).toLowerCase() === 'longterm'
+    );
+    const activeLeases = longTermUnits.map((unit) => getUnitActiveLease(unit, now)).filter(Boolean);
+    for (const lease of activeLeases) {
+      if (!isActiveOccupancyLease(lease, firstDayOutsideWindow)) expiringLeases.push({ lease, property });
+    }
+
+    if (longTermUnits.length && !activeLeases.length) {
+      const hasScheduledLease = longTermUnits.some((unit) => {
+        const leases = read(unit, 'leases', 'Leases') || [];
+        return [...leases, read(unit, 'lease', 'Lease')].some((lease) => {
+          const start = read(lease, 'startDate', 'StartDate');
+          return typeof start === 'string' && start.slice(0, 10) > today && isActiveOccupancyLease(lease, start);
+        });
+      });
+      if (!hasScheduledLease) unleasedProperties.push(property);
+    }
+  }
+
+  if (expiringLeases.length) {
+    const [{ lease, property }] = expiringLeases;
+    const single = expiringLeases.length === 1;
+    const leaseId = read(lease, 'id', 'Id');
+    items.push({
+      key: 'expiring-leases',
+      label: single ? '1 lease expiring soon' : `${expiringLeases.length} leases expiring soon`,
+      detail: single ? property.name : undefined,
+      href: single && leaseId != null ? `/landlord/leases/${encodeURIComponent(leaseId)}` : '/landlord/leases?view=renewals'
+    });
+  }
+  if (unleasedProperties.length) {
+    const [property] = unleasedProperties;
+    const single = unleasedProperties.length === 1;
+    items.push({
+      key: 'unleased-properties',
+      label: single ? '1 property without an active lease' : `${unleasedProperties.length} properties without active leases`,
+      detail: single ? property.name : undefined,
+      href: single ? property.href : '/landlord/properties'
+    });
+  }
+  return items;
 }

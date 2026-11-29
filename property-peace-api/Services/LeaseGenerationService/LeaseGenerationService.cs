@@ -379,13 +379,16 @@ namespace brownstone_hub_api.Services.LeaseGenerationService
                 property = null;
             var unit = property?.Units?.FirstOrDefault(u => u.Id == lease.UnitId);
 
-            // Only persisted TenantLease relationships determine the agreement's parties.
+            // Use assigned tenants and the approved applicant expressly linked to this lease.
             var tenants = await _tenantRepository.GetTenantsByLeaseId(lease.Id);
 
             // Resolve tenant placeholders
-            if (tenants.Any())
+            var tenantNames = tenants.Select(t => $"{t.Firstname} {t.Lastname}").ToList();
+            if (lease.ApplicationSigner is { } applicant && !tenants.Any(tenant =>
+                string.Equals(tenant.Email?.Trim(), applicant.Email, StringComparison.OrdinalIgnoreCase)))
+                tenantNames.Add(applicant.Name);
+            if (tenantNames.Count > 0)
             {
-                var tenantNames = tenants.Select(t => $"{t.Firstname} {t.Lastname}").ToList();
                 variables.Add(new LeaseVariable { VariableKey = "Tenant.FullNameList", VariableValue = string.Join(", ", tenantNames), VariableType = "String" });
                 variables.Add(new LeaseVariable { VariableKey = "Tenant.FullNameListWithAnd", VariableValue = string.Join(" and ", tenantNames), VariableType = "String" });
             }

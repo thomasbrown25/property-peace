@@ -141,8 +141,9 @@ public sealed class LeadController(ILeadService service) : ControllerBase
             Ok(await service.CompleteTaskAsync(org, user, leadId, taskId, request.ConcurrencyToken, ct)));
 
     [HttpPost("{leadId:long}/convert-to-application")]
-    public async Task<IActionResult> Convert(long leadId, CancellationToken ct) =>
-        await Execute(async (org, user) => Ok(await service.ConvertToApplicationAsync(org, user, leadId, ct)));
+    [HttpPost("{leadId:long}/invite-to-apply")]
+    public async Task<IActionResult> InviteToApply(long leadId, CancellationToken ct) =>
+        await Execute(async (org, user) => Ok(await service.InviteToApplyAsync(org, user, leadId, ct)));
 
     [HttpPut("listings/{listingId:long}/pre-screen")]
     public async Task<IActionResult> Config(long listingId, PreScreenConfigurationDto request, CancellationToken ct) =>

@@ -77,7 +77,7 @@ namespace brownstone_hub_api.Configurations
                 .OnDelete(DeleteBehavior.SetNull);
 
             builder.HasOne(ra => ra.ConvertedToLease)
-                .WithMany()
+                .WithMany(lease => lease.SourceApplications)
                 .HasForeignKey(ra => ra.ConvertedToLeaseId)
                 .OnDelete(DeleteBehavior.SetNull);
 

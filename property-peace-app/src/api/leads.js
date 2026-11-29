@@ -21,7 +21,7 @@ export const addLeadNote = async (leadId, body) => data(await axiosServices.post
 export const getLeadTasks = async (leadId) => data(await axiosServices.get(`/api/leads/${id(leadId, 'lead id')}/tasks`));
 export const addLeadTask = async (leadId, request) => data(await axiosServices.post(`/api/leads/${id(leadId, 'lead id')}/tasks`, request));
 export const completeLeadTask = async (leadId, taskId, concurrencyToken) => data(await axiosServices.post(`/api/leads/${id(leadId, 'lead id')}/tasks/${id(taskId, 'task id')}/complete`, { concurrencyToken }));
-export const convertLeadToApplication = async (leadId) => data(await axiosServices.post(`/api/leads/${id(leadId, 'lead id')}/convert-to-application`));
+export const inviteLeadToApply = async (leadId) => data(await axiosServices.post(`/api/leads/${id(leadId, 'lead id')}/invite-to-apply`));
 
 export const getPreScreenCatalog = async (listingId) => data(await axiosServices.get(`/api/public/listings/${id(listingId, 'listing id')}/leads/pre-screen`, { skipAuthRedirect: true }));
 export const setPreScreenConfiguration = async (listingId, request) => data(await axiosServices.put(`/api/leads/listings/${id(listingId, 'listing id')}/pre-screen`, request));

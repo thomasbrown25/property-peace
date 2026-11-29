@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { combinePropertyFinances, financeUnitName, hasFinanceUnits, paymentCategory, paymentTenantName } from './propertyFinances.mjs';
+import { combinePropertyFinances, financeUnitName, hasFinanceUnits, paymentActivityTitle, paymentCategory, paymentTenantName } from './propertyFinances.mjs';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 
@@ -46,6 +46,32 @@ test('manual property payments show the tenant on their own lease when payment n
   assert.equal(paymentTenantName({ leaseId: 10 }, property), '—');
   assert.equal(paymentTenantName({ leaseId: 8, tenantName: 'Recorded Payer' }, property), 'Recorded Payer');
   assert.equal(paymentTenantName({ leaseId: 8, lease: { tenantName: 'Lease Payer' } }, property), 'Lease Payer');
+});
+
+test('activity names the recorded payer or the tenant account that sent the payment', () => {
+  const property = { Units: [{ Leases: [{ Id: 8, Tenants: [
+    { Id: 1, UserId: 10, Firstname: 'Avery', Lastname: 'Stone' },
+    { Id: 2, UserId: 20, Firstname: 'Jordan', Lastname: 'Lee' }
+  ] }] }] };
+
+  assert.equal(paymentActivityTitle({ TenantId: 2, TenantName: ' Jordan Lee ', CreatedByUserId: 99 }, property), 'Money received from Jordan Lee');
+  assert.equal(paymentActivityTitle({ leaseId: 8, tenantId: '2', createdByUserId: 10 }, property), 'Money received from Jordan Lee');
+  assert.equal(paymentActivityTitle({ leaseId: 8, tenantName: 'Avery Stone', createdByUserId: 20 }, property), 'Money received from Jordan Lee');
+  assert.equal(paymentActivityTitle({ leaseId: 8, tenantName: 'Avery Stone', createdByUserId: 99 }, property), 'Money received');
+  assert.equal(paymentActivityTitle({ leaseId: 8 }, property), 'Money received');
+});
+
+test('unassigned manual activity names the only tenant on the payment lease', () => {
+  const tenant = { id: 2, firstname: 'Jordan', lastname: 'Lee' };
+  const property = { units: [{ lease: { id: 9, tenants: [tenant] } }] };
+  const payment = { leaseId: 8, method: 'Manual Entry', tenantId: null, leaseTenantCount: 1, tenantName: 'Jordan Lee' };
+
+  assert.equal(paymentActivityTitle(payment, property), 'Money received from Jordan Lee');
+  assert.equal(paymentActivityTitle({ LeaseId: 8, Method: 'Check', CreatedByUserId: 99, LeaseTenantCount: 1, TenantName: 'Jordan Lee' }), 'Money received from Jordan Lee');
+  assert.equal(paymentActivityTitle({ ...payment, leaseId: 9, leaseTenantCount: 2 }, property), 'Money received');
+  assert.equal(paymentActivityTitle({ ...payment, leaseId: 9, leaseTenantCount: undefined }, property), 'Money received');
+  assert.equal(paymentActivityTitle({ ...payment, tenantName: undefined }, property), 'Money received');
+  assert.equal(paymentActivityTitle({ ...payment, method: 'ACH' }, property), 'Money received');
 });
 
 test('property finances are separate tabs, with legacy links opening payments', async () => {

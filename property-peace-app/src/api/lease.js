@@ -1,5 +1,11 @@
 import axiosServices from 'utils/axios';
 
+export const getLeaseById = async (leaseId, organizationId) => {
+  const response = await axiosServices.get(`/api/Lease/by-id/${leaseId}`, { headers: { 'X-Organization-Id': String(organizationId) } });
+  if (!response.data?.success || !response.data.data) throw new Error(response.data?.message || 'Could not load the lease.');
+  return response.data.data;
+};
+
 /**
  * Add or update lease
  * POST: /api/Lease
@@ -51,6 +57,13 @@ export const resendLeaseSignature = async (leaseId) => {
  */
 export const completeLeaseDraft = async (leaseId) => {
   const response = await axiosServices.post(`/api/Lease/${leaseId}/complete-draft`);
+  return response.data;
+};
+
+export const recordSignedLeaseAgreement = async (leaseId, documentId, organizationId) => {
+  const response = await axiosServices.post(`/api/Lease/${leaseId}/record-signed-agreement`, { documentId }, {
+    headers: { 'X-Organization-Id': String(organizationId) }
+  });
   return response.data;
 };
 

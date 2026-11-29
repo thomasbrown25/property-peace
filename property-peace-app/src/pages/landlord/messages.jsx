@@ -2,7 +2,7 @@ import AppIcon from 'components/AppIcon';
 import { isDetachedSingleUnitType, isSingleFamilyPropertyType } from 'utils/propertyType';
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from 'react';
 import { formatCurrency } from 'utils/formatters';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useDashboardLoading } from 'contexts/DashboardLoadingContext';
 
@@ -153,6 +153,7 @@ function formatUnitLabel(unitName) {
 
 export default function Messages() {
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const dispatch = useDispatch();
   const { user } = useAuth();
   const { currentOrganization } = useOrganization();
@@ -759,7 +760,17 @@ export default function Messages() {
     }
   };
 
+  const openNewMessage = useCallback(() => {
+    setIsNewConversation(true);
+    setDraftTenant(null);
+    setNewMessageDraft('');
+    setRecipientOpen(true);
+    setTenantSearchQuery('');
+    dispatch(setSelectedConversation(null));
+  }, [dispatch]);
+
   const [searchParams] = useSearchParams();
+  const composeRequested = searchParams.get('compose') === 'new';
   const conversationIdParam = searchParams.get('conversationId');
 
   useEffect(() => {
@@ -768,6 +779,14 @@ export default function Messages() {
   }, [loadConversations, loadSuppressedMessageIds]);
 
   useEffect(() => {
+    if (composeRequested) {
+      openNewMessage();
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('compose');
+      nextParams.delete('conversationId');
+      navigate({ search: nextParams.toString(), hash }, { replace: true });
+      return;
+    }
     if (conversationIdParam && conversations.length > 0) {
       const conversationId = parseInt(conversationIdParam, 10);
       if (!isNaN(conversationId)) {
@@ -778,7 +797,7 @@ export default function Messages() {
         }
       }
     }
-  }, [conversationIdParam, conversations, handleSelectConversation, navigate]);
+  }, [composeRequested, conversationIdParam, conversations, handleSelectConversation, hash, navigate, openNewMessage, searchParams]);
 
   useEffect(() => {
     if (!isConnected) return;
@@ -1175,14 +1194,7 @@ export default function Messages() {
                     <IconButton
                       aria-label="New message"
                       size="small"
-                      onClick={() => {
-                        setIsNewConversation(true);
-                        setDraftTenant(null);
-                        setNewMessageDraft('');
-                        setRecipientOpen(true);
-                        setTenantSearchQuery('');
-                        dispatch(setSelectedConversation(null));
-                      }}
+                      onClick={openNewMessage}
                       sx={{ color: 'text.secondary', width: 36, height: 36 }}
                     >
                       <AppIcon name="edit" size={19} />
@@ -1348,14 +1360,7 @@ export default function Messages() {
                         size="small"
                         variant="contained"
                         startIcon={<AppIcon name="add" />}
-                        onClick={() => {
-                          setIsNewConversation(true);
-                          setDraftTenant(null);
-                          setNewMessageDraft('');
-                          setRecipientOpen(true);
-                          setTenantSearchQuery('');
-                          dispatch(setSelectedConversation(null));
-                        }}
+                        onClick={openNewMessage}
                         sx={{ textTransform: 'none' }}
                       >
                         Start a message
@@ -2206,13 +2211,7 @@ export default function Messages() {
                       <Button
                         variant="contained"
                         startIcon={<AppIcon name="add" />}
-                        onClick={() => {
-                          setIsNewConversation(true);
-                          setDraftTenant(null);
-                          setNewMessageDraft('');
-                          setRecipientOpen(true);
-                          setTenantSearchQuery('');
-                        }}
+                        onClick={openNewMessage}
                         sx={{ mt: 0.5, textTransform: 'none' }}
                       >
                         New message

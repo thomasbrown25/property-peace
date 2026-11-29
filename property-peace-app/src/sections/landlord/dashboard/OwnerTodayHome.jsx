@@ -11,16 +11,32 @@ import AppIcon from 'components/AppIcon';
 import BrandedIcon from 'components/BrandedIcon';
 import { getTableStyles } from 'themes/tableStyles';
 import OwnerHomeSidebar from './OwnerHomeSidebar';
+import OwnerNeedsAttention from './OwnerNeedsAttention';
+import OwnerQuickActions from './OwnerQuickActions';
 import OwnerRentOverview from './OwnerRentOverview';
 import OwnerSetupTodos from './OwnerSetupTodos';
-import { dashboardEntranceDelay, dashboardRowHoverSx, dashboardRowLinkSx, dashboardSlideDownSx } from './dashboardEntrance.mjs';
-import { getOwnerNextStep, getOwnerProperties, getPropertyMonthRent, getPropertyOverdueRent, getPropertyRentDueDate } from 'utils/ownerHome';
+import { dashboardEntranceDelay, dashboardRaisedRowSx, dashboardRowLiftSx, dashboardRowLinkSx, dashboardSlideDownSx } from './dashboardEntrance.mjs';
+import { getOwnerAttentionItems, getOwnerProperties, getPropertyMonthRent, getPropertyOverdueRent, getPropertyRentDueDate } from 'utils/ownerHome';
 
 const money = (value) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value);
 const columns = 'minmax(190px, 1.3fr) minmax(220px, 1.75fr) minmax(110px, .8fr) minmax(150px, 1fr)';
 const propertyRowLimit = 8;
 
-export default function OwnerTodayHome({ reminders = [], properties = [], propertiesLoading = false, propertiesError = false, rentSummary, rentRecords = [], rentLoading = false, rentError = false, rentReady = false, paymentAccountStatus }) {
+export default function OwnerTodayHome({
+  reminders = [],
+  properties = [],
+  propertiesLoading = false,
+  propertiesError = false,
+  rentSummary,
+  rentRecords = [],
+  rentLoading = false,
+  rentError = false,
+  rentReady = false,
+  maintenanceRequests,
+  attentionLoading = false,
+  attentionError = false,
+  paymentAccountStatus
+}) {
   const theme = useTheme();
   const { user } = useAuth();
   const { currentOrganization } = useOrganization();
@@ -44,7 +60,12 @@ export default function OwnerTodayHome({ reminders = [], properties = [], proper
   }, [user, visitScope]);
 
   const tableStyles = getTableStyles(theme);
-  const next = getOwnerNextStep({ reminders });
+  const attentionItems = getOwnerAttentionItems({
+    properties: propertiesStatus === 'ready' ? properties : undefined,
+    rentSummary: rentReady && !rentError ? rentSummary : undefined,
+    maintenanceRequests,
+    reminders
+  });
   const places = sortPropertiesByLastVisit(getOwnerProperties(properties), visitDates);
 
   return (
@@ -83,22 +104,51 @@ export default function OwnerTodayHome({ reminders = [], properties = [], proper
         {propertiesLoading && !places.length ? <CircularProgress aria-label="Loading properties" size={24} /> : propertiesError && !places.length ? (
           <Typography color="text.secondary">Properties could not be loaded. Try again later.</Typography>
         ) : places.length ? (
-          <Box style={{ ...tableStyles.container, backgroundColor: 'transparent' }} sx={{ overflow: 'hidden' }}>
+          <Box style={{ ...tableStyles.container, backgroundColor: 'transparent' }}>
             <Box>
-              <Box style={{ ...tableStyles.header, borderBottom: tableStyles.headerCell.borderBottom }} sx={{ display: { xs: 'none', xl: 'grid' }, gridTemplateColumns: columns, gap: 2, px: 2, py: 1.15 }}>
+              <Box style={{ ...tableStyles.header, borderBottom: tableStyles.headerCell.borderBottom }} sx={{ display: { xs: 'none', xl: 'grid' }, gridTemplateColumns: columns, gap: 2, px: 2, py: 1.15, borderRadius: '7px 7px 0 0' }}>
                 {['Property', 'Rent paid', 'Rent status', 'Next rent due'].map((label) => (
                   <Typography key={label} style={{ ...tableStyles.headerCell, padding: 0, borderBottom: 0 }}>{label}</Typography>
                 ))}
               </Box>
               {places.slice(0, propertyRowLimit).map((property, index) => {
+                const propertyIcon = property.isSingleUnit ? 'house' : 'properties';
                 const rent = getPropertyMonthRent(property.id, rentRecords, rentError || !rentReady);
                 const overdue = getPropertyOverdueRent(property.id, rentRecords, rentError || !rentReady);
                 const dueDate = getPropertyRentDueDate(property.id, rentRecords, rentError || !rentReady);
                 return (
-                  <Box component={RouterLink} to={property.href} key={property.id} style={{ '--dashboard-deal-delay': dashboardEntranceDelay(index) }} sx={{ ...dashboardSlideDownSx, bgcolor: 'background.paper', ...dashboardRowHoverSx, ...dashboardRowLinkSx, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: columns }, alignItems: 'center', gap: { xs: 1.5, xl: 2 }, px: 2, py: 1.5, borderTop: index ? '1px solid' : 0, borderColor: 'divider' }}>
+                  <Box
+                    component={RouterLink}
+                    to={property.href}
+                    key={property.id}
+                    style={{ '--dashboard-deal-delay': dashboardEntranceDelay(index) }}
+                    sx={{
+                      ...dashboardSlideDownSx,
+                      ...dashboardRaisedRowSx,
+                      ...dashboardRowLiftSx,
+                      ...dashboardRowLinkSx,
+                      bgcolor: 'background.paper',
+                      display: 'grid',
+                      gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: columns },
+                      alignItems: 'center',
+                      gap: { xs: 1.5, xl: 2 },
+                      px: 2,
+                      py: 1.5,
+                      borderTop: index ? '1px solid' : 0,
+                      borderColor: 'divider',
+                      ...(index === 0 && {
+                        borderTopLeftRadius: { xs: '7px', xl: 0 },
+                        borderTopRightRadius: { xs: '7px', xl: 0 }
+                      }),
+                      ...(index === places.length - 1 && {
+                        borderBottomLeftRadius: '7px',
+                        borderBottomRightRadius: '7px'
+                      })
+                    }}
+                  >
                     <Stack direction="row" spacing={1.4} alignItems="center" sx={{ minWidth: 0 }}>
-                      <Box aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', width: 30, height: 30, flexShrink: 0 }}>
-                        <BrandedIcon name={property.isSingleUnit ? 'house' : 'properties'} size={28} />
+                      <Box aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', width: 30, height: 30, flexShrink: 0, color: 'primary.main' }}>
+                        <BrandedIcon name={propertyIcon} size={28} fallback={<AppIcon name={propertyIcon} size={18} />} />
                       </Box>
                       <Typography sx={{ minWidth: 0, fontWeight: 700, color: 'text.primary', overflowWrap: 'anywhere', lineHeight: 1.3 }}>{property.name}</Typography>
                     </Stack>
@@ -138,7 +188,7 @@ export default function OwnerTodayHome({ reminders = [], properties = [], proper
               })}
             </Box>
             {places.length > propertyRowLimit && (
-              <Button component={RouterLink} to="/landlord/properties" fullWidth sx={{ borderTop: '1px solid', borderColor: 'divider', borderRadius: 0, py: 1.25, textTransform: 'none' }}>
+              <Button component={RouterLink} to="/landlord/properties" fullWidth sx={{ borderTop: '1px solid', borderColor: 'divider', borderRadius: '0 0 7px 7px', py: 1.25, textTransform: 'none' }}>
                 View more
               </Button>
             )}
@@ -147,22 +197,12 @@ export default function OwnerTodayHome({ reminders = [], properties = [], proper
       </Box>
         </Box>
         <Stack spacing={3} sx={{ gridArea: 'sidebar', pt: { xs: 3, md: 4 }, pb: { xs: 1, lg: 0 }, minWidth: 0 }}>
-          <Box component="section" aria-labelledby="owner-next-heading">
-            <Typography id="owner-next-heading" component="h2" variant="h5" sx={{ mb: 1.5, fontWeight: 700 }}>Tasks</Typography>
-            {next ? (
-              <Box sx={{ ...dashboardSlideDownSx, display: 'flex', alignItems: 'flex-start', flexDirection: 'column', gap: 2, p: { xs: 2, sm: 2.5 }, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{next.label}</Typography>
-                  <Typography variant="h5" sx={{ mt: 0.5, overflowWrap: 'anywhere', color: 'text.primary' }}>{next.title}</Typography>
-                </Box>
-                <Button component={RouterLink} to={next.href} variant="contained" endIcon={<AppIcon name="arrowRight" />} sx={{ flexShrink: 0, textTransform: 'none' }}>Open</Button>
-              </Box>
-            ) : (
-              <Typography color="text.secondary" sx={{ py: 2 }}>
-                Nothing scheduled for today.
-              </Typography>
-            )}
-          </Box>
+          <OwnerNeedsAttention
+            items={attentionItems}
+            loading={attentionLoading || propertiesStatus === 'pending' || rentLoading || !rentReady}
+            error={attentionError || propertiesStatus === 'failed' || Boolean(propertiesError) || rentError}
+          />
+          <OwnerQuickActions />
           <OwnerHomeSidebar />
         </Stack>
       </Box>

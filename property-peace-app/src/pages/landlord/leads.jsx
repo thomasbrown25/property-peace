@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Grid, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { CalendarOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons';
-import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import LeadFilters from 'components/lead-crm/LeadFilters';
 import LeadTable from 'components/lead-crm/LeadTable';
 import LeadDetailDrawer from 'components/lead-crm/LeadDetailDrawer';
@@ -28,6 +27,7 @@ export default function Leads() {
   const [error, setError] = useState('');
   const [showingsError, setShowingsError] = useState('');
   const [listingsError, setListingsError] = useState('');
+  const leadRequest = useRef(0);
 
   const namedListings = useMemo(() => listings
     .map((listing) => ({ id: read(listing, 'id', 'Id'), label: listingLabel(listing) }))
@@ -35,6 +35,7 @@ export default function Leads() {
   const listingLabels = useMemo(() => Object.fromEntries(namedListings.map((item) => [item.id, item.label])), [namedListings]);
 
   const loadLeads = useCallback(async () => {
+    const request = ++leadRequest.current;
     setLoading(true);
     setError('');
     setLeads([]);
@@ -48,12 +49,15 @@ export default function Leads() {
       }
       if (filters.followUp === 'none') serverFilters.followUpMissing = true;
       const response = await getLeads(serverFilters);
+      if (request !== leadRequest.current) return;
       setLeads(Array.isArray(response?.items) ? response.items : []);
       setMetrics(response?.metrics || null);
     } catch (requestError) {
-      setError(getLeadErrorMessage(requestError, 'Lead workspace unavailable. Nothing is shown until access can be verified.'));
+      if (request !== leadRequest.current) return;
+      setMetrics(null);
+      setError(getLeadErrorMessage(requestError, 'Inquiries could not be loaded.'));
     } finally {
-      setLoading(false);
+      if (request === leadRequest.current) setLoading(false);
     }
   }, [filters]);
 
@@ -71,7 +75,10 @@ export default function Leads() {
     }
   }, []);
 
-  useEffect(() => { loadLeads(); }, [loadLeads]);
+  useEffect(() => {
+    loadLeads();
+    return () => { leadRequest.current += 1; };
+  }, [loadLeads]);
   useEffect(() => {
     loadShowings();
     listingApi.getListings()
@@ -89,24 +96,33 @@ export default function Leads() {
   const filtersApplied = filters.followUp !== 'all' || filters.status !== 'all' || Boolean(filters.listingId || filters.ownerUserId);
 
   return <>
-    <PageBreadcrumbs items={[{ label: 'Dashboard', path: '/landlord/dashboard' }, { label: 'Leads & Showings' }]} />
-    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} sx={{ mb: 2 }}>
-      <Box><Typography variant="h3">Leads & Showings</Typography><Typography color="text.secondary">Manage saved inquiries, follow-ups, showing availability, and applications.</Typography></Box>
+    <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}>
       <Button startIcon={<ReloadOutlined />} onClick={() => { loadLeads(); loadShowings(); }} disabled={loading || showingsLoading}>Refresh</Button>
     </Stack>
     <Grid container spacing={1.5} sx={{ mb: 2 }}>{[
       ['Total inquiries', metrics?.total ?? '—', <TeamOutlined key="team" />],
-      ['Showing reached', metrics?.showings ?? '—', <CalendarOutlined key="calendar" />],
-      ['Inquiry → application', metrics ? `${(Number(metrics.inquiryToApplicationRate) * 100).toFixed(1)}%` : '—', <ReloadOutlined key="conversion" />]
+      ['Inquiries with showings', metrics?.showings ?? '—', <CalendarOutlined key="calendar" />],
+      ['Inquiry to submitted application', metrics ? `${(Number(metrics.inquiryToApplicationRate) * 100).toFixed(1)}%` : '—', <ReloadOutlined key="conversion" />]
     ].map(([label, value, icon]) => <Grid size={{ xs: 12, sm: 4 }} key={label}><Stack direction="row" justifyContent="space-between" sx={{ p: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', borderRadius: 1.5 }}><Box><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="h4">{value}</Typography></Box>{icon}</Stack></Grid>)}</Grid>
     <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
       <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto" aria-label="Lead workspace sections"><Tab id="lead-tab-0" aria-controls="lead-panel-0" label="Lead inbox" /><Tab id="lead-tab-1" aria-controls="lead-panel-1" label="Showings" /><Tab id="lead-tab-2" aria-controls="lead-panel-2" label="Listing setup" /></Tabs>
       <Box role="tabpanel" id={`lead-panel-${tab}`} aria-labelledby={`lead-tab-${tab}`} sx={{ p: { xs: 1.5, md: 2.5 }, borderTop: '1px solid', borderColor: 'divider' }}>
-        {tab === 0 && <Stack spacing={2}>{listingsError && <Alert severity="warning">{listingsError}</Alert>}<LeadFilters filters={filters} onChange={setFilters} listings={namedListings} />{loading ? <Stack alignItems="center" sx={{ py: 8 }} role="status"><CircularProgress /><Typography sx={{ mt: 1 }}>Loading inquiries…</Typography></Stack> : error ? <Alert severity="error" action={<Button color="inherit" onClick={loadLeads}>Retry</Button>}><strong>Lead workspace unavailable.</strong> {error}</Alert> : !leads.length ? <Alert severity="info">{filtersApplied ? 'No leads match these filters.' : 'No inquiries yet. New public inquiries will appear here after the API accepts them.'}</Alert> : <LeadTable leads={leads} listingLabels={listingLabels} timeZone={timeZone} onOpen={setSelectedLeadId} />}</Stack>}
+        {tab === 0 && <Stack spacing={2}>{listingsError && <Alert severity="warning">{listingsError}</Alert>}<LeadFilters filters={filters} onChange={setFilters} listings={namedListings} />{loading ? <Stack alignItems="center" sx={{ py: 8 }} role="status"><CircularProgress /><Typography sx={{ mt: 1 }}>Loading inquiries…</Typography></Stack> : error ? <Alert severity="error" action={<Button color="inherit" onClick={loadLeads}>Retry</Button>}><strong>Lead workspace unavailable.</strong> {error}</Alert> : !leads.length ? <Alert severity="info">{filtersApplied ? 'No leads match these filters.' : 'No inquiries yet. Inquiries from your public listings will appear here.'}</Alert> : <LeadTable leads={leads} listingLabels={listingLabels} timeZone={timeZone} onOpen={setSelectedLeadId} />}</Stack>}
         {tab === 1 && <Stack spacing={2}><Box><Typography variant="h5">Showings</Typography><Typography variant="body2" color="text.secondary">Review confirmed and completed showings. Add bookable windows in Listing setup; prospects book through verified backend links.</Typography></Box><ShowingsPanel showings={showings} loading={showingsLoading} error={showingsError} timeZone={timeZone} onChanged={() => { loadShowings(); loadLeads(); }} /></Stack>}
         {tab === 2 && (listingsError ? <Alert severity="error"><strong>Listing setup unavailable.</strong> {listingsError}</Alert> : <ListingLeadSettings listings={namedListings} timeZone={timeZone} />)}
       </Box>
     </Box>
-    <LeadDetailDrawer leadId={selectedLeadId} open={Boolean(selectedLeadId)} onClose={() => setSelectedLeadId(null)} showings={showings} showingsLoading={showingsLoading} showingsError={showingsError} onChanged={loadLeads} onShowingsChanged={loadShowings} timeZone={timeZone} />
+    <LeadDetailDrawer
+      key={selectedLeadId}
+      leadId={selectedLeadId}
+      open={Boolean(selectedLeadId)}
+      onClose={() => setSelectedLeadId(null)}
+      showings={showings}
+      showingsLoading={showingsLoading}
+      showingsError={showingsError}
+      onChanged={loadLeads}
+      onShowingsChanged={loadShowings}
+      timeZone={timeZone}
+    />
   </>;
 }

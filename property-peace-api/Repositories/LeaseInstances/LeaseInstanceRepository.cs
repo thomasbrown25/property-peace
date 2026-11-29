@@ -1,4 +1,5 @@
 using brownstone_hub_api.Data;
+using brownstone_hub_api.Enums;
 using brownstone_hub_api.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
@@ -30,6 +31,9 @@ namespace brownstone_hub_api.Repositories.LeaseInstances
                     .Include(i => i.Lease)
                         .ThenInclude(l => l.TenantLeases)
                             .ThenInclude(tl => tl.Tenant)
+                    .Include(i => i.Lease)
+                        .ThenInclude(l => l.SourceApplications.Where(application =>
+                            application.Status == EApplicationStatus.Approved && application.ConvertedToTenantId == null))
                     .Include(i => i.LeaseTemplate)
                     .Include(i => i.Variables)
                     .Include(i => i.Documents)

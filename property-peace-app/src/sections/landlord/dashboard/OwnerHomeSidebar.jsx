@@ -9,7 +9,7 @@ import { formatRelativeTime } from 'utils/formatters';
 import useCurrentTime from 'hooks/useCurrentTime';
 import { getActivityDestination, getActivityKey } from 'utils/activityNavigation.mjs';
 import { loadDashboardActivity } from './dashboardActivity.mjs';
-import { dashboardEntranceDelay, dashboardRowHoverSx, dashboardRowLinkSx, dashboardSlideDownSx } from './dashboardEntrance.mjs';
+import { dashboardEntranceDelay, dashboardSidebarItemSx, dashboardSidebarRowSx, dashboardSlideDownSx } from './dashboardEntrance.mjs';
 
 function LoadState({ loading, error, onRetry, children }) {
   if (loading) return <Typography role="status" color="text.secondary" variant="body2">Loading…</Typography>;
@@ -36,7 +36,7 @@ export default function OwnerHomeSidebar() {
     <Box component="aside" aria-labelledby="owner-recent-activity-heading" sx={{ minWidth: 0 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
         <Typography id="owner-recent-activity-heading" component="h2" variant="h5" fontWeight={700}>Recent activity</Typography>
-        <Link component={RouterLink} to="/landlord/activity" underline="hover" sx={{ whiteSpace: 'nowrap', fontSize: '0.8rem', fontWeight: 600 }}>View all</Link>
+        <Link component={RouterLink} to="/landlord/activity" aria-label="View all activity" underline="hover" sx={{ whiteSpace: 'nowrap', fontSize: '0.8rem', fontWeight: 600 }}>View all</Link>
       </Stack>
       <LoadState loading={organizationLoading || activity.isLoading} error={activity.error} onRetry={() => activity.mutate()}>
         <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none' }}>
@@ -44,21 +44,13 @@ export default function OwnerHomeSidebar() {
             <Box
               component="li" key={getActivityKey(item, index)}
               style={{ '--dashboard-deal-delay': dashboardEntranceDelay(index) }}
-              sx={{
-                ...dashboardSlideDownSx,
-                bgcolor: 'background.paper',
-                border: '1px solid',
-                borderBottomWidth: 0,
-                borderColor: 'divider',
-                '&:first-child': { borderTopLeftRadius: 2, borderTopRightRadius: 2 },
-                '&:last-child': { borderBottomWidth: 1, borderBottomLeftRadius: 2, borderBottomRightRadius: 2 }
-              }}
+              sx={{ ...dashboardSlideDownSx, ...dashboardSidebarItemSx }}
             >
               <Link
                 component={RouterLink}
                 to={getActivityDestination(item) || '/landlord/activity'}
                 underline="none"
-                sx={{ ...dashboardRowLinkSx, ...dashboardRowHoverSx, display: 'flex', alignItems: 'center', gap: 1.25, py: 1, px: 1.5, borderRadius: 'inherit' }}
+                sx={dashboardSidebarRowSx}
               >
                 <Box aria-hidden="true" sx={{ display: 'flex', flexShrink: 0, color: 'primary.main' }}>
                   <AppIcon name="activity" />

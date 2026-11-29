@@ -1,3 +1,5 @@
+import { alpha } from '@mui/material/styles';
+
 // Match the lease payment-history deal, directed downward for dashboard lists.
 export const dashboardSlideDownSx = {
   '@keyframes dashboardSlideDown': {
@@ -33,4 +35,56 @@ export const dashboardRowLinkSx = {
     outlineColor: 'primary.main',
     outlineOffset: -2
   }
+};
+
+export const dashboardRaisedRowSx = {
+  position: 'relative',
+  '&:hover': { zIndex: 1 }
+};
+
+export const dashboardSidebarItemSx = {
+  ...dashboardRaisedRowSx,
+  bgcolor: 'background.paper',
+  border: '1px solid',
+  borderBottomWidth: 0,
+  borderColor: 'divider',
+  '&:first-child': { borderTopLeftRadius: '2px', borderTopRightRadius: '2px' },
+  '&:last-child': { borderBottomWidth: 1, borderBottomLeftRadius: '2px', borderBottomRightRadius: '2px' }
+};
+
+export const dashboardRowLiftSx = {
+  position: 'relative',
+  isolation: 'isolate',
+  // Lift the painted surface and its contents while the clickable area stays in place.
+  '&::before': {
+    content: '""',
+    position: 'absolute',
+    inset: 0,
+    zIndex: -1,
+    bgcolor: 'background.paper',
+    borderRadius: 'inherit',
+    pointerEvents: 'none'
+  },
+  '&:hover::before': {
+    boxShadow: (theme) => {
+      const green = theme.palette.success.main;
+      return `0 0 0 1px ${alpha(green, 0.72)}, 0 0 14px 2px ${alpha(green, 0.38)}`;
+    }
+  },
+  '@media (prefers-reduced-motion: no-preference)': {
+    '&::before': { transition: 'translate 160ms ease-out, box-shadow 160ms ease-out' },
+    '& > *': { transition: 'translate 160ms ease-out' },
+    '&:hover::before, &:hover > *': { translate: '0 -3px' }
+  }
+};
+
+export const dashboardSidebarRowSx = {
+  ...dashboardRowLinkSx,
+  ...dashboardRowLiftSx,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 1.25,
+  py: 1,
+  px: 1.5,
+  borderRadius: 'inherit'
 };

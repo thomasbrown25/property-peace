@@ -5,17 +5,15 @@ import {
   Typography,
   Button,
   Stack,
-  Avatar,
-  Divider,
   Chip,
   CircularProgress,
   IconButton,
   Tooltip,
   alpha,
-  FormControl,
+  InputAdornment,
   Select,
   MenuItem,
-  InputLabel,
+  Pagination,
   Tabs,
   Tab,
   TextField,
@@ -23,7 +21,8 @@ import {
 } from '@mui/material';
 import MainCard from 'components/MainCard';
 import CircularWithPath from 'components/@extended/progress/CircularWithPath';
-import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
+import ManagementPageHeader from 'components/headers/ManagementPageHeader';
+import { paginateRows } from 'components/table/paginateRows.mjs';
 import useFetchNotifications from 'hooks/useFetchNotifications';
 import useFetchRentCollection from 'hooks/useFetchRentCollection';
 import useFetchMaintenances from 'hooks/useFetchMaintenances';
@@ -31,10 +30,14 @@ import PropertySelect from 'components/PropertySelect';
 import { useDispatch, useSelector } from 'react-redux';
 import { selectProperty } from 'store/property/property.selector';
 import { setProperty } from 'store/property/property.action';
+import { setLease } from 'store/lease/lease.action';
 import { formatDateAndTime } from 'utils/formatters';
 import axiosServices from 'utils/axios';
 import { openSnackbar } from 'api/snackbar';
 import useAuth from 'hooks/useAuth';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
+import { getManagementGridTableStyles } from 'themes/tableStyles';
+import { recordTabsSx } from 'sections/landlord/property/recordTabsStyle';
 
 // Icons
 import SettingOutlined from '@ant-design/icons/SettingOutlined';
@@ -45,6 +48,8 @@ import ToolOutlined from '@ant-design/icons/ToolOutlined';
 import CheckCircleOutlined from '@ant-design/icons/CheckCircleOutlined';
 import FileTextOutlined from '@ant-design/icons/FileTextOutlined';
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
+import DownOutlined from '@ant-design/icons/DownOutlined';
+import SearchOutlined from '@ant-design/icons/SearchOutlined';
 
 // ==============================|| NOTIFICATIONS PAGE ||============================== //
 
@@ -61,17 +66,16 @@ const getNotificationIcon = (type) => {
   return iconMap[type] || iconMap.default;
 };
 
-const getNotificationColor = (type) => {
+const getNotificationIconColor = (type) => {
   const colorMap = {
-    rent: 'primary',
-    maintenance: 'warning',
-    payment: 'success',
-    lease: 'info',
-    message: 'secondary',
-    rentPaymentSetupReminder: 'primary',
-    default: 'default'
+    rent: 'primary.main',
+    maintenance: 'warning.main',
+    payment: 'success.main',
+    lease: 'info.main',
+    message: 'secondary.main',
+    rentPaymentSetupReminder: 'primary.main'
   };
-  return colorMap[type] || colorMap.default;
+  return colorMap[type] || 'text.secondary';
 };
 
 const parseUtcDate = (dateStr) => {
@@ -116,11 +120,22 @@ const getDateGroup = (dateStr) => {
 };
 
 const DATE_GROUP_ORDER = ['Today', 'Yesterday', 'This Week', 'Older'];
+const PAGE_SIZE = 10;
+
+function groupNotifications(notifications) {
+  const groups = {};
+  for (const notification of notifications) {
+    const label = getDateGroup(notification.createdAt);
+    (groups[label] ??= []).push(notification);
+  }
+  return DATE_GROUP_ORDER.filter((label) => groups[label]).map((label) => ({ label, items: groups[label] }));
+}
 
 export default function Notifications() {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const theme = useTheme();
+  const tableStyles = getManagementGridTableStyles(theme);
   const { user } = useAuth();
   const { notifications, notificationsLoading, notificationsError, refetch } = useFetchNotifications();
   const [markingAsRead, setMarkingAsRead] = useState(null);
@@ -129,19 +144,39 @@ export default function Notifications() {
   // Primary filter: read status tab
   const [filterReadStatus, setFilterReadStatus] = useState('all');
   // Secondary filters
+  const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [page, setPage] = useState(0);
 
   const { rentRecords } = useFetchRentCollection(null, true);
   const { maintenances, historyMaintenances } = useFetchMaintenances();
   const allMaintenances = useMemo(() => [...(maintenances || []), ...(historyMaintenances || [])], [maintenances, historyMaintenances]);
 
   const selectedProperty = useSelector(selectProperty);
+  const selectedPropertyId = selectedProperty?.id;
+  const searchQuery = search.trim().toLowerCase();
+  const hasFilters = Boolean(searchQuery || selectedProperty?.id || filterType !== 'all' || dateFrom || dateTo);
 
   useEffect(() => {
     dispatch(setProperty(null));
   }, [dispatch]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [searchQuery, filterType, filterReadStatus, selectedPropertyId, dateFrom, dateTo]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setFilterType('all');
+    setDateFrom('');
+    setDateTo('');
+    if (selectedPropertyId) {
+      dispatch(setProperty(null));
+      dispatch(setLease({}));
+    }
+  };
 
   const handleMarkAsRead = async (notificationId) => {
     try {
@@ -229,12 +264,16 @@ export default function Notifications() {
     if (filterReadStatus === 'unread') filtered = filtered.filter((n) => !n.isRead);
     else if (filterReadStatus === 'read') filtered = filtered.filter((n) => n.isRead);
 
+    if (searchQuery) {
+      filtered = filtered.filter((n) => [n.title, n.message].some((text) => text?.toLowerCase().includes(searchQuery)));
+    }
+
     if (filterType !== 'all') filtered = filtered.filter((n) => n.type?.toLowerCase() === filterType.toLowerCase());
 
-    if (selectedProperty?.id) {
+    if (selectedPropertyId) {
       filtered = filtered.filter((n) => {
         const pid = getNotificationPropertyId(n);
-        return pid && String(pid) === String(selectedProperty.id);
+        return pid && String(pid) === String(selectedPropertyId);
       });
     }
 
@@ -258,17 +297,14 @@ export default function Notifications() {
     }
 
     return filtered;
-  }, [notifications, filterType, filterReadStatus, selectedProperty, dateFrom, dateTo, getNotificationPropertyId]);
+  }, [notifications, filterType, filterReadStatus, searchQuery, selectedPropertyId, dateFrom, dateTo, getNotificationPropertyId]);
 
-  const groupedNotifications = useMemo(() => {
-    const groups = {};
-    filteredNotifications.forEach((n) => {
-      const g = getDateGroup(n.createdAt);
-      if (!groups[g]) groups[g] = [];
-      groups[g].push(n);
-    });
-    return DATE_GROUP_ORDER.filter((g) => groups[g]).map((g) => ({ label: g, items: groups[g] }));
-  }, [filteredNotifications]);
+  const orderedNotifications = useMemo(
+    () => groupNotifications(filteredNotifications).flatMap(({ items }) => items),
+    [filteredNotifications]
+  );
+  const { page: visiblePage, pageCount, rows: visibleNotifications, start, end } = paginateRows(orderedNotifications, page, PAGE_SIZE);
+  const groupedNotifications = groupNotifications(visibleNotifications);
 
   const totalUnread = useMemo(() => notifications?.filter((n) => !n.isRead).length || 0, [notifications]);
   const totalRead = useMemo(() => notifications?.filter((n) => n.isRead).length || 0, [notifications]);
@@ -304,62 +340,14 @@ export default function Notifications() {
       <NotificationsHeader navigate={navigate} />
 
       {/* Primary tabs + actions row */}
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        spacing={2}
-        sx={{
-          mb: 2,
-          position: 'relative',
-          isolation: 'isolate',
-          width: '100%',
-          '&::after': {
-            content: '""',
-            position: 'absolute',
-            right: 0,
-            bottom: 0,
-            left: 0,
-            height: '1px',
-            bgcolor: alpha(theme.palette.text.primary, theme.palette.mode === 'dark' ? 0.22 : 0.12),
-            pointerEvents: 'none',
-            zIndex: 0
-          }
-        }}
-      >
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} sx={recordTabsSx}>
         <Tabs
           value={filterReadStatus}
           onChange={(_, v) => setFilterReadStatus(v)}
           variant="scrollable"
           scrollButtons="auto"
-          sx={{
-            minHeight: 42,
-            minWidth: 0,
-            '& .MuiTab-root': {
-              minHeight: 42,
-              px: 1.25,
-              mr: 1.5,
-              borderRadius: 1.5,
-              py: 1,
-              textTransform: 'none',
-              fontWeight: 700,
-              color: 'text.secondary',
-              '&:hover': {
-                color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-                bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.16 : 0.08)
-              },
-              '&.Mui-selected': {
-                color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-                bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.12 : 0.04)
-              }
-            },
-            '& .MuiTabs-indicator': {
-              zIndex: 1,
-              height: 2,
-              borderRadius: 2,
-              bgcolor: 'primary.main'
-            }
-          }}
+          aria-label="Notifications by read status"
+          sx={{ minWidth: 0 }}
         >
           <Tab
             label={
@@ -412,38 +400,49 @@ export default function Notifications() {
         </Stack>
       </Stack>
 
-      {/* Secondary filters */}
       <Box
+        data-testid="notification-filters"
         sx={{
-          mb: 2.5,
-          '& .MuiOutlinedInput-root': {
-            bgcolor: 'background.paper'
-          }
+          mb: 2,
+          '& .MuiOutlinedInput-root': filterControlSx,
+          '& .MuiAutocomplete-root .MuiOutlinedInput-root.MuiInputBase-sizeSmall': { py: 0.625 }
         }}
       >
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }}>
-          <Box sx={{ flex: 1.2, minWidth: 0 }}>
-            <PropertySelect disableAllOption={false} />
-          </Box>
-          <FormControl size="small" sx={{ minWidth: 160 }}>
-            <InputLabel>Type</InputLabel>
-            <Select value={filterType} onChange={(e) => setFilterType(e.target.value)} label="Type">
-              <MenuItem value="all">All Types</MenuItem>
-              <MenuItem value="rent">Rent</MenuItem>
-              <MenuItem value="maintenance">Maintenance</MenuItem>
-              <MenuItem value="payment">Payment</MenuItem>
-              <MenuItem value="lease">Lease</MenuItem>
-              <MenuItem value="message">Message</MenuItem>
-            </Select>
-          </FormControl>
+        <Box sx={getFilterToolbarGridSx([180, 160, 148, 148])}>
+          <TextField
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search notifications"
+            type="search"
+            size="small"
+            slotProps={{
+              htmlInput: { 'aria-label': 'Search notifications' },
+              input: { startAdornment: <InputAdornment position="start"><SearchOutlined /></InputAdornment> }
+            }}
+            sx={filterToolbarSearchSx}
+          />
+          <PropertySelect width="100%" label={null} placeholder="All properties" />
+          <Select
+            size="small"
+            value={filterType}
+            onChange={(event) => setFilterType(event.target.value)}
+            inputProps={{ 'aria-label': 'Notification type' }}
+            IconComponent={DownOutlined}
+          >
+            <MenuItem value="all">All types</MenuItem>
+            <MenuItem value="rent">Rent</MenuItem>
+            <MenuItem value="maintenance">Maintenance</MenuItem>
+            <MenuItem value="payment">Payment</MenuItem>
+            <MenuItem value="lease">Lease</MenuItem>
+            <MenuItem value="message">Message</MenuItem>
+          </Select>
           <TextField
             size="small"
             type="date"
             label="From"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            InputLabelProps={{ shrink: true }}
-            sx={{ minWidth: 148 }}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
           <TextField
             size="small"
@@ -451,24 +450,19 @@ export default function Notifications() {
             label="To"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            InputLabelProps={{ shrink: true }}
-            sx={{ minWidth: 148 }}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
-          {(filterType !== 'all' || dateFrom || dateTo) && (
-            <Button
-              size="small"
-              variant="text"
-              sx={{ textTransform: 'none', color: 'text.secondary', whiteSpace: 'nowrap' }}
-              onClick={() => { setFilterType('all'); setDateFrom(''); setDateTo(''); }}
-            >
-              Clear filters
-            </Button>
-          )}
+        </Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.25 }}>
+          <Typography variant="body2" color="text.secondary" aria-live="polite">
+            {filteredNotifications.length} of {notifications?.length ?? 0} notifications
+          </Typography>
+          {hasFilters && <Button size="small" onClick={resetFilters} sx={{ textTransform: 'none' }}>Reset filters</Button>}
         </Stack>
       </Box>
 
       {/* Notification list */}
-      <MainCard sx={{ bgcolor: 'background.paper' }} contentSX={{ p: 0 }}>
+      <Box data-testid="notification-list" sx={tableStyles.container}>
         {filteredNotifications.length === 0 ? (
           <Box sx={{ py: 8, textAlign: 'center' }}>
             <BellOutlined style={{ fontSize: 52, color: alpha(theme.palette.text.primary, 0.12) }} />
@@ -482,164 +476,134 @@ export default function Notifications() {
             </Typography>
           </Box>
         ) : (
-          groupedNotifications.map((group, gIdx) => (
+          groupedNotifications.map((group) => (
             <Box key={group.label}>
-              {/* Date group header */}
-              <Box sx={{ px: 2.5, pt: gIdx === 0 ? 2 : 2.5, pb: 0.75 }}>
-                <Typography
-                  variant="caption"
-                  fontWeight={700}
-                  color="text.secondary"
-                  sx={{ textTransform: 'uppercase', letterSpacing: 0.6, fontSize: 11 }}
-                >
-                  {group.label}
-                </Typography>
+              <Box sx={{ ...tableStyles.header, display: 'block' }}>
+                <Typography component="h2" sx={tableStyles.heading}>{group.label}</Typography>
               </Box>
 
-              {group.items.map((notification, idx) => {
+              {group.items.map((notification) => {
                 const Icon = getNotificationIcon(notification.type);
-                const color = getNotificationColor(notification.type);
                 const isUnread = !notification.isRead;
                 const isMarking = markingAsRead === notification.id;
 
                 return (
-                  <Box key={notification.id}>
+                  <Box
+                    key={notification.id}
+                    onClick={() => handleNotificationClick(notification)}
+                    sx={{
+                      ...tableStyles.row,
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 1.25,
+                      py: 0.875,
+                      cursor: 'pointer',
+                      borderLeft: isUnread ? `3px solid ${theme.palette.primary.main}` : '3px solid transparent',
+                      ...(isUnread && {
+                        bgcolor: alpha(theme.palette.primary.main, 0.04),
+                        '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.08) }
+                      })
+                    }}
+                  >
                     <Box
-                      onClick={() => handleNotificationClick(notification)}
+                      aria-hidden="true"
                       sx={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        px: 2.5,
-                        py: 1.5,
-                        cursor: 'pointer',
-                        position: 'relative',
-                        borderLeft: isUnread ? `3px solid ${theme.palette.primary.main}` : '3px solid transparent',
-                        bgcolor: isUnread ? alpha(theme.palette.primary.main, 0.04) : 'transparent',
-                        transition: 'background-color 0.15s',
-                        '&:hover': {
-                          bgcolor: alpha(theme.palette.primary.main, isUnread ? 0.08 : 0.04)
-                        }
+                        display: 'grid',
+                        placeItems: 'center',
+                        width: 20,
+                        height: 20,
+                        flexShrink: 0,
+                        color: getNotificationIconColor(notification.type),
+                        opacity: isUnread ? 1 : 0.7
                       }}
                     >
-                      {/* Icon avatar */}
-                      <Box sx={{ position: 'relative', mr: 2, flexShrink: 0 }}>
-                        <Avatar
-                          sx={{
-                            width: 40,
-                            height: 40,
-                            bgcolor: `${color}.lighter`,
-                            color: `${color}.main`,
-                            opacity: isUnread ? 1 : 0.7
-                          }}
-                        >
-                          <Icon style={{ fontSize: 18 }} />
-                        </Avatar>
-                        {isUnread && (
-                          <Box
-                            sx={{
-                              position: 'absolute',
-                              top: -2,
-                              right: -2,
-                              width: 10,
-                              height: 10,
-                              borderRadius: '50%',
-                              bgcolor: 'primary.main',
-                              border: `2px solid ${theme.palette.background.paper}`
-                            }}
-                          />
-                        )}
-                      </Box>
+                      <Icon style={{ fontSize: 16 }} />
+                    </Box>
 
-                      {/* Content */}
-                      <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25 }}>
-                          <Typography
-                            variant="body2"
-                            fontWeight={isUnread ? 600 : 500}
-                            color={isUnread ? 'text.primary' : 'text.secondary'}
-                            noWrap
-                          >
-                            {notification.title}
-                          </Typography>
-                        </Stack>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Stack direction="row" alignItems="baseline" justifyContent="space-between" spacing={1}>
                         <Typography
                           variant="body2"
-                          color="text.secondary"
-                          sx={{
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                            lineHeight: 1.5,
-                            opacity: isUnread ? 1 : 0.75
-                          }}
+                          fontWeight={isUnread ? 600 : 500}
+                          color={isUnread ? 'text.primary' : 'text.secondary'}
+                          noWrap
                         >
-                          {notification.message}
+                          {notification.title}
                         </Typography>
-                        <Typography variant="caption" color="text.disabled" sx={{ mt: 0.5, display: 'block' }}>
+                        <Typography variant="caption" color="text.disabled" noWrap sx={{ flexShrink: 0 }}>
                           {relativeTime(notification.createdAt)}
                         </Typography>
-                      </Box>
-
-                      {/* Mark as read action */}
-                      {isUnread && (
-                        <Box sx={{ ml: 1, flexShrink: 0 }}>
-                          {isMarking ? (
-                            <CircularProgress size={16} />
-                          ) : (
-                            <Tooltip title="Mark as read">
-                              <IconButton
-                                size="small"
-                                onClick={(e) => { e.stopPropagation(); handleMarkAsRead(notification.id); }}
-                                sx={{ color: 'text.disabled', '&:hover': { color: 'primary.main' } }}
-                              >
-                                <CheckOutlined style={{ fontSize: 14 }} />
-                              </IconButton>
-                            </Tooltip>
-                          )}
-                        </Box>
-                      )}
+                      </Stack>
+                      <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                          lineHeight: 1.4,
+                          opacity: isUnread ? 1 : 0.75
+                        }}
+                      >
+                        {notification.message}
+                      </Typography>
                     </Box>
-                    {idx < group.items.length - 1 && <Divider sx={{ mx: 2.5 }} />}
+
+                    {isUnread && (
+                      <Box sx={{ alignSelf: 'center', flexShrink: 0 }}>
+                        {isMarking ? (
+                          <CircularProgress size={16} />
+                        ) : (
+                          <Tooltip title="Mark as read">
+                            <IconButton
+                              size="small"
+                              onClick={(e) => { e.stopPropagation(); handleMarkAsRead(notification.id); }}
+                              sx={{ color: 'text.disabled', '&:hover': { color: 'primary.main' } }}
+                            >
+                              <CheckOutlined style={{ fontSize: 14 }} />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                      </Box>
+                    )}
                   </Box>
                 );
               })}
-
-              {gIdx < groupedNotifications.length - 1 && <Divider sx={{ mt: 1 }} />}
             </Box>
           ))
         )}
-      </MainCard>
+
+        {pageCount > 1 && (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="center" justifyContent="space-between" sx={{ p: 2 }}>
+            <Typography aria-live="polite" sx={{ fontSize: '0.76rem', color: 'text.secondary' }}>
+              Showing {start}–{end} of {filteredNotifications.length}
+            </Typography>
+            <Pagination count={pageCount} page={visiblePage + 1} onChange={(_, value) => setPage(value - 1)} color="primary" shape="rounded" />
+          </Stack>
+        )}
+      </Box>
     </Box>
   );
 }
 
 function NotificationsHeader({ navigate }) {
   return (
-    <Box sx={{ mb: 3 }}>
-      <PageBreadcrumbs
-        items={[
-          { label: 'Dashboard', path: '/landlord/dashboard' },
-          { label: 'Notifications' }
-        ]}
-      />
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={2}>
-        <Box>
-          <Typography variant="h3" fontWeight={700}>Notifications</Typography>
-          <Typography variant="body1" color="text.secondary">
-            View and manage your alerts across all properties.
-          </Typography>
-        </Box>
+    <ManagementPageHeader
+      title="Notifications"
+      titleComponent="h1"
+      showBreadcrumbs={false}
+      actions={
         <Button
           variant="outlined"
           size="small"
           startIcon={<SettingOutlined />}
           onClick={() => navigate('/landlord/settings?tab=notifications')}
-          sx={{ mt: 0.5, flexShrink: 0, textTransform: 'none', fontWeight: 500 }}
+          sx={{ textTransform: 'none', fontWeight: 500 }}
         >
           Settings
         </Button>
-      </Stack>
-    </Box>
+      }
+    />
   );
 }

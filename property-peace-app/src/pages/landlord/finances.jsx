@@ -21,6 +21,8 @@ import NeedsReviewTab from 'sections/landlord/finances/NeedsReviewTab';
 import PaymentsTab from 'sections/landlord/finances/PaymentsTab';
 import UpcomingTab from 'sections/landlord/finances/UpcomingTab';
 import OnlinePaymentTransactions from 'sections/landlord/payments/OnlinePaymentTransactions';
+import { recordTabsSx } from 'sections/landlord/property/recordTabsStyle';
+import { filterControlSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
 import {
   buildFinancesMoneyQuery,
   isFinancesPageLoading,
@@ -199,55 +201,7 @@ export default function FinancesPage() {
         exportState={activeExport}
       />
 
-      <Box
-        sx={{
-          mt: 0.5,
-          mb: 2.5,
-          position: 'relative',
-          isolation: 'isolate',
-          width: '100%',
-          '&::after': {
-            content: '""',
-            position: 'absolute',
-            right: 0,
-            bottom: 0,
-            left: 0,
-            height: '1px',
-            bgcolor: alpha(theme.palette.text.primary, theme.palette.mode === 'dark' ? 0.22 : 0.12),
-            pointerEvents: 'none',
-            zIndex: 0
-          },
-          '& .MuiTabs-root': { minHeight: 42 },
-          '& .MuiTab-root': {
-            minHeight: 42,
-            px: 1.25,
-            mr: 1.5,
-            borderRadius: 1.5,
-            textTransform: 'none',
-            fontSize: '0.875rem',
-            fontWeight: 700,
-            color: 'text.secondary',
-            transition: theme.transitions.create(['background-color', 'box-shadow', 'color'], {
-              duration: theme.transitions.duration.shorter
-            }),
-            '&:hover': {
-              color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-              backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.16 : 0.08),
-              boxShadow: theme.palette.mode === 'dark' ? `inset 0 0 0 1px ${alpha(theme.palette.primary.main, 0.24)}` : 'none'
-            },
-            '&.Mui-selected': {
-              color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-              backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.12 : 0.04)
-            }
-          },
-          '& .MuiTabs-indicator': {
-            zIndex: 1,
-            height: 2,
-            borderRadius: 2,
-            backgroundColor: 'primary.main'
-          }
-        }}
-      >
+      <Box sx={recordTabsSx}>
         <Tabs value={activeTab} onChange={(_, tab) => setTab(tab)} variant="scrollable" scrollButtons="auto" aria-label="Finances views">
           {FINANCES_TAB_LABELS.map(([value, label]) => <Tab key={value} value={value} label={label} id={`finances-${value}-tab`} aria-controls={`finances-${value}-panel`} />)}
         </Tabs>
@@ -273,18 +227,16 @@ export default function FinancesPage() {
         </Box>
       ) : (
         <>
-          <Box data-testid="finance-scope-filters" sx={{ mb: 2.5 }}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
-              <Box sx={{ minWidth: { xs: '100%', md: 260 } }}>
-                <PropertySelect
-                  width="100%"
-                  label="Property"
-                  localSelectedProperty={selectedProperty || ALL_PROPERTIES_SCOPE}
-                  requestedPropertyId={propertyId}
-                  onPropertyChange={setPropertyScope}
-                />
-              </Box>
-              <FormControl size="small" sx={{ minWidth: 170 }}>
+          <Box data-testid="finance-scope-filters" sx={{ mb: 2, '& .MuiOutlinedInput-root': filterControlSx }}>
+            <Box sx={{ ...getFilterToolbarGridSx(period === 'custom' ? [170, 148, 148] : [170]), maxWidth: { md: period === 'custom' ? 754 : 440 } }}>
+              <PropertySelect
+                width="100%"
+                label="Property"
+                localSelectedProperty={selectedProperty || ALL_PROPERTIES_SCOPE}
+                requestedPropertyId={propertyId}
+                onPropertyChange={setPropertyScope}
+              />
+              <FormControl size="small">
                 <InputLabel id="finances-period-label">Period</InputLabel>
                 <Select labelId="finances-period-label" label="Period" value={period} onChange={(event) => setPeriod(event.target.value)}>
                   {PERIOD_OPTIONS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
@@ -296,7 +248,7 @@ export default function FinancesPage() {
                   <TextField size="small" type="date" label="Through" InputLabelProps={{ shrink: true }} value={customTo} onChange={(event) => updateSearch({ period: 'custom', to: event.target.value })} />
                 </>
               )}
-            </Stack>
+            </Box>
           </Box>
 
           {period === 'custom' && !customRangeValid && (

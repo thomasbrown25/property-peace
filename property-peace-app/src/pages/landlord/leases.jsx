@@ -40,6 +40,7 @@ import {
 } from '@mui/material';
 import MainCard from 'components/MainCard';
 import AnimateIn from 'components/AnimateIn';
+import BrandedIcon from 'components/BrandedIcon';
 import {
   PlusOutlined,
   HomeOutlined,
@@ -97,7 +98,9 @@ import { leasesWorkspaceSearch, leasesWorkspaceTabFromSearch, leaseWorkspaceView
 
 // Enhanced components
 import LeasesHeader from 'sections/landlord/leases/LeasesHeader';
+import { recordTabsSx } from 'sections/landlord/property/recordTabsStyle';
 import { creationActionSx } from 'components/headers/managementPageHeaderStyles';
+import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
 
 // TabPanel component with slide animation
 function TabPanel({ children, value, index, slideDirection, ...other }) {
@@ -112,7 +115,7 @@ function TabPanel({ children, value, index, slideDirection, ...other }) {
           unmountOnExit
           timeout={300}
         >
-          <Box sx={{ pt: 3 }}>{children}</Box>
+          <Box>{children}</Box>
         </Slide>
       )}
     </div>
@@ -139,8 +142,9 @@ const leaseSectionHeaderSx = {
   textTransform: 'uppercase'
 };
 
-function SummaryCard({ label, value, helper, icon, color, active, onClick }) {
+function SummaryCard({ label, value, helper, icon, artwork, color, active, onClick }) {
   const theme = useTheme();
+  const iconBadge = <Avatar aria-hidden="true" sx={{ width: 38, height: 38, bgcolor: alpha(color, 0.12), color }}>{icon}</Avatar>;
 
   return (
     <Box
@@ -172,7 +176,7 @@ function SummaryCard({ label, value, helper, icon, color, active, onClick }) {
           <Typography sx={{ mt: 0.55, fontSize: '1.45rem', lineHeight: 1.15, fontWeight: 750 }} noWrap>{value}</Typography>
           <Typography sx={{ mt: 0.55, fontSize: '0.75rem', color: 'text.secondary' }} noWrap>{helper}</Typography>
         </Box>
-        <Avatar sx={{ width: 38, height: 38, bgcolor: alpha(color, 0.12), color }}>{icon}</Avatar>
+        {artwork ? <BrandedIcon name={artwork} size={40} fallback={iconBadge} /> : iconBadge}
       </Stack>
     </Box>
   );
@@ -1304,73 +1308,26 @@ export default function LeasesPage({ onEditLease }) {
 
         {/* Tabs */}
         <AnimateIn direction="bottom" delay={200} distance={120}>
-        <Box
-          sx={{
-            mt: 0.5,
-            position: 'relative',
-            isolation: 'isolate',
-            width: '100%',
-            '&::after': {
-              content: '""',
-              position: 'absolute',
-              right: 0,
-              bottom: 0,
-              left: 0,
-              height: '1px',
-              bgcolor: alpha(theme.palette.text.primary, theme.palette.mode === 'dark' ? 0.22 : 0.12),
-              pointerEvents: 'none',
-              zIndex: 0
-            },
-            '& .MuiTabs-root': { minHeight: 42 },
-            '& .MuiTab-root': {
-              minHeight: 42,
-              px: 1.25,
-              mr: 1.5,
-              borderRadius: 1.5,
-              textTransform: 'none',
-              fontSize: '0.875rem',
-              fontWeight: 700,
-              color: 'text.secondary',
-              transition: theme.transitions.create(['background-color', 'box-shadow', 'color'], {
-                duration: theme.transitions.duration.shorter
-              }),
-              '&:hover': {
-                color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-                backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.16 : 0.08),
-                boxShadow: theme.palette.mode === 'dark' ? `inset 0 0 0 1px ${alpha(theme.palette.primary.main, 0.24)}` : 'none'
-              },
-              '&.Mui-selected': {
-                color: theme.palette.mode === 'dark' ? 'primary.light' : 'primary.main',
-                backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.12 : 0.04)
-              }
-            },
-            '& .MuiTabs-indicator': {
-              zIndex: 1,
-              height: 2,
-              borderRadius: 2,
-              backgroundColor: 'primary.main'
-            }
-          }}
-        >
-          <Tabs value={activeTab} onChange={handleTabChange} variant="scrollable" scrollButtons="auto">
-            <Tab
-              label={(
-                <Stack direction="row" spacing={0.75} alignItems="center">
-                  <Typography component="span" variant="body2" fontWeight={700}>Leases</Typography>
-                  <Chip label={allLeases.length} size="small" sx={{ height: 18, minWidth: 18, '& .MuiChip-label': { px: 0.65, fontSize: '0.68rem', fontWeight: 700 } }} />
-                </Stack>
-              )}
-            />
-            <Tab
-              label={(
-                <Stack direction="row" spacing={0.75} alignItems="center">
-                  <Typography component="span" variant="body2" fontWeight={700}>Lease agreements</Typography>
-                  <Chip label={filteredLeaseAgreements.length} size="small" sx={{ height: 18, minWidth: 18, '& .MuiChip-label': { px: 0.65, fontSize: '0.68rem', fontWeight: 700 } }} />
-                </Stack>
-              )}
-            />
-          </Tabs>
-        </Box>
+          <Box sx={recordTabsSx}>
+            <Tabs value={activeTab} onChange={handleTabChange} variant="scrollable" scrollButtons="auto" aria-label="Lease views">
+              <Tab
+                label={(
+                  <Stack direction="row" spacing={0.75} alignItems="center">
+                    <span>Leases</span>
+                    <Chip label={allLeases.length} size="small" sx={{ height: 18, minWidth: 18, '& .MuiChip-label': { px: 0.65, fontSize: '0.68rem', fontWeight: 700 } }} />
+                  </Stack>
+                )}
+              />
+              <Tab
+                label={(
+                  <Stack direction="row" spacing={0.75} alignItems="center">
+                    <span>Lease agreements</span>
+                    <Chip label={filteredLeaseAgreements.length} size="small" sx={{ height: 18, minWidth: 18, '& .MuiChip-label': { px: 0.65, fontSize: '0.68rem', fontWeight: 700 } }} />
+                  </Stack>
+                )}
+              />
+            </Tabs>
+          </Box>
         </AnimateIn>
 
         {/* Tab Content */}
@@ -1384,6 +1341,7 @@ export default function LeasesPage({ onEditLease }) {
                   label="Active leases"
                   value={overviewMetrics.billingCount}
                   helper={`${allLeases.length - overviewMetrics.billingCount} not started or archived`}
+                  artwork="leaseActive"
                   icon={<HomeOutlined />}
                   color={theme.palette.success.main}
                   active={filters.status?.[0] === 'active'}
@@ -1395,6 +1353,7 @@ export default function LeasesPage({ onEditLease }) {
                   label="Monthly rent roll"
                   value={formatCurrency(overviewMetrics.expectedThisMonth)}
                   helper={`${overviewMetrics.billingCount} active lease${overviewMetrics.billingCount === 1 ? '' : 's'} billing`}
+                  artwork="leaseRentRoll"
                   icon={<DollarOutlined />}
                   color={theme.palette.primary.main}
                   active={sortField === 'rentAmount' && sortOrder === 'desc'}
@@ -1406,6 +1365,7 @@ export default function LeasesPage({ onEditLease }) {
                   label="Outstanding"
                   value={formatCurrency(overviewMetrics.outstanding)}
                   helper={`${overviewMetrics.overdueCount} overdue lease${overviewMetrics.overdueCount === 1 ? '' : 's'}`}
+                  artwork="leaseOutstanding"
                   icon={<AlertOutlined />}
                   color={theme.palette.error.main}
                   active={filters.status?.[0] === 'overdue'}
@@ -1417,6 +1377,7 @@ export default function LeasesPage({ onEditLease }) {
                   label="Renewals due"
                   value={overviewMetrics.expiringCount}
                   helper={overviewMetrics.nextExpiring ? `Next: ${formatDate(overviewMetrics.nextExpiring.endDate)}` : 'No expirations in 90 days'}
+                  artwork="leaseRenewals"
                   icon={<ClockCircleOutlined />}
                   color={theme.palette.warning.main}
                   active={filters.status?.[0] === 'renewals'}
@@ -1428,45 +1389,24 @@ export default function LeasesPage({ onEditLease }) {
 
             {/* Toolbar */}
             <AnimateIn direction="bottom" delay={400} distance={120}>
-            <Box
-              sx={{
-                display: 'flex',
-                gap: 1.5,
-                alignItems: { xl: 'center' },
-                justifyContent: 'space-between',
-                mb: 2,
-                flexDirection: { xs: 'column', xl: 'row' }
-              }}
-            >
-              <Stack
-                direction={{ xs: 'column', lg: 'row' }}
-                spacing={1.1}
-                alignItems={{ lg: 'center' }}
-                sx={{ flex: 1, minWidth: 0, width: '100%' }}
-              >
+              <Box data-testid="lease-filters" sx={{ mb: 2 }}>
+                <Box sx={getFilterToolbarGridSx([150, 155, 160])}>
                   <OutlinedInput
                     size="small"
+                    type="search"
                     placeholder="Search leases, properties, units, or tenants"
                     value={leaseSearch}
                     onChange={(e) => setLeaseSearch(e.target.value)}
-                    startAdornment={<InputAdornment position="start"><SearchOutlined style={{ fontSize: 14, opacity: 0.55 }} /></InputAdornment>}
-                    sx={{
-                      width: '100%',
-                      height: 36,
-                      flex: { lg: '0 1 340px' },
-                      minWidth: { lg: 240 },
-                      maxWidth: { lg: 340 },
-                      borderRadius: 1.75,
-                      bgcolor: 'background.paper',
-                      fontSize: '0.8rem'
-                    }}
+                    inputProps={{ 'aria-label': 'Search leases' }}
+                    startAdornment={<InputAdornment position="start"><SearchOutlined /></InputAdornment>}
+                    sx={{ ...filterControlSx, ...filterToolbarSearchSx }}
                   />
-                  <Stack direction="row" spacing={1} sx={{ minWidth: 0, overflowX: 'auto', pb: { xs: 0.25, lg: 0 } }}>
                     <Select
                       size="small"
                       value={filters.status?.[0] || 'current'}
                       onChange={(event) => setFilters({ status: [event.target.value] })}
-                      sx={{ minWidth: 150, height: 36, borderRadius: 1.75, bgcolor: 'background.paper' }}
+                      inputProps={{ 'aria-label': 'Lease status' }}
+                      sx={filterControlSx}
                     >
                       <MenuItem value="current">Current leases</MenuItem>
                       <MenuItem value="active">Active leases</MenuItem>
@@ -1483,7 +1423,8 @@ export default function LeasesPage({ onEditLease }) {
                         dispatch(setProperty(property || null));
                         dispatch(setUnit(null));
                       }}
-                      sx={{ minWidth: 155, maxWidth: 220, height: 36, borderRadius: 1.75, bgcolor: 'background.paper' }}
+                      inputProps={{ 'aria-label': 'Filter leases by property' }}
+                      sx={{ ...filterControlSx, maxWidth: { md: 220 } }}
                     >
                       <MenuItem value="all">All properties</MenuItem>
                       {(properties || []).map((property) => (
@@ -1498,7 +1439,8 @@ export default function LeasesPage({ onEditLease }) {
                         setSortField(field);
                         setSortOrder(order);
                       }}
-                      sx={{ minWidth: 160, height: 36, borderRadius: 1.75, bgcolor: 'background.paper' }}
+                      inputProps={{ 'aria-label': 'Sort leases' }}
+                      sx={filterControlSx}
                     >
                       <MenuItem value="status:asc">Sort: Attention</MenuItem>
                       <MenuItem value="property:asc">Sort: Property</MenuItem>
@@ -1506,27 +1448,29 @@ export default function LeasesPage({ onEditLease }) {
                       <MenuItem value="rentAmount:desc">Sort: Highest rent</MenuItem>
                       <MenuItem value="startDate:desc">Sort: Newest start</MenuItem>
                     </Select>
-                  </Stack>
-              </Stack>
-              <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ width: { xs: '100%', xl: 'auto' }, flexShrink: 0 }}>
-                {(leaseSearch || filters.status?.[0] !== 'current' || selectedProperty || sortField !== 'status' || sortOrder !== 'asc') && (
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      setLeaseSearch('');
-                      setFilters({ status: ['current'] });
-                      dispatch(setProperty(null));
-                      dispatch(setUnit(null));
-                      setSortField('status');
-                      setSortOrder('asc');
-                    }}
-                    sx={{ textTransform: 'none', flexShrink: 0 }}
-                  >
-                    Reset view
-                  </Button>
-                )}
-              </Stack>
-            </Box>
+                </Box>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 1.25 }}>
+                  <Typography variant="body2" color="text.secondary" aria-live="polite">
+                    {displayLeases.length} matching {displayLeases.length === 1 ? 'lease' : 'leases'}
+                  </Typography>
+                  {(leaseSearch || filters.status?.[0] !== 'current' || selectedProperty || sortField !== 'status' || sortOrder !== 'asc') && (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setLeaseSearch('');
+                        setFilters({ status: ['current'] });
+                        dispatch(setProperty(null));
+                        dispatch(setUnit(null));
+                        setSortField('status');
+                        setSortOrder('asc');
+                      }}
+                      sx={{ textTransform: 'none', flexShrink: 0 }}
+                    >
+                      Reset view
+                    </Button>
+                  )}
+                </Stack>
+              </Box>
             </AnimateIn>
 
             <AnimateIn direction="bottom" delay={500} distance={120}>
@@ -1919,34 +1863,17 @@ export default function LeasesPage({ onEditLease }) {
 
             {/* Toolbar */}
             <AnimateIn direction="bottom" delay={400} distance={120}>
-            <Box
-              sx={{
-                display: 'flex',
-                gap: 1.5,
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                mb: 2,
-                flexDirection: { xs: 'column', sm: 'row' }
-              }}
-            >
+            <Box data-testid="lease-agreement-filters" sx={{ mb: 2 }}>
               <OutlinedInput
                 size="small"
+                type="search"
+                fullWidth
                 placeholder="Search agreements, properties, tenants..."
                 value={agreementSearch}
                 onChange={(e) => setAgreementSearch(e.target.value)}
-                startAdornment={
-                  <InputAdornment position="start">
-                    <SearchOutlined style={{ fontSize: 14, opacity: 0.5 }} />
-                  </InputAdornment>
-                }
-                sx={{
-                  flex: 1,
-                  width: '100%',
-                  minWidth: 0,
-                  bgcolor: 'background.paper',
-                  height: 34,
-                  fontSize: '0.8rem'
-                }}
+                inputProps={{ 'aria-label': 'Search lease agreements' }}
+                startAdornment={<InputAdornment position="start"><SearchOutlined /></InputAdornment>}
+                sx={filterControlSx}
               />
             </Box>
             </AnimateIn>

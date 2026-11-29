@@ -1,4 +1,7 @@
 using System.Security.Cryptography;
+using System.Data;
+using System.Net;
+using brownstone_hub_api.Data;
 using brownstone_hub_api.Dtos.ApplicationInvite;
 using brownstone_hub_api.Dtos.Application;
 using brownstone_hub_api.Dtos.Notification;
@@ -10,10 +13,12 @@ using brownstone_hub_api.Repositories.Applications;
 using brownstone_hub_api.Services.EmailService;
 using brownstone_hub_api.Services.ApplicationPdfService;
 using brownstone_hub_api.Services.NotificationService;
+using brownstone_hub_api.Services.Leads;
 using Azure.Storage.Blobs;
 using brownstone_hub_api.Services.AzureBlobService;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 
 namespace brownstone_hub_api.Services.ApplicationInviteService
 {
@@ -30,7 +35,8 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
         INotificationService notificationService,
         IHttpContextAccessor httpContextAccessor,
         IWebHostEnvironment environment,
-        ILogger<ApplicationInviteService> logger) : IApplicationInviteService
+        ILogger<ApplicationInviteService> logger,
+        DataContext dataContext) : IApplicationInviteService
     {
         private readonly IApplicationInviteRepository _applicationInviteRepository = applicationInviteRepository;
         private readonly IPropertyRepository _propertyRepository = propertyRepository;
@@ -136,12 +142,9 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                     _logger.LogInformation("Creating pending application for existing user invite: PropertyId={PropertyId}, UnitId={UnitId}, Email={Email}, Status={Status}",
                         pendingApplication.PropertyId, pendingApplication.UnitId, pendingApplication.Email, pendingApplication.Status);
 
-                    var createdApplication = await _applicationRepository.AddApplication(pendingApplication, landlordId.Value, organizationId);
-
                     // Create invite record linked to the application (don't mark as used yet - they still need to submit)
-                    var inviteToken = GenerateSecureToken();
-                    var expiresAt = DateTime.Now.AddDays(14);
-                    var createdInvite = await _applicationInviteRepository.CreateInvite(invite, landlordId.Value, inviteToken, expiresAt, organizationId, createdApplication.Id);
+                    var createdInvite = await CreatePendingInviteAsync(invite, pendingApplication, landlordId.Value, organizationId.Value);
+                    var applicationId = createdInvite.ApplicationId!.Value;
 
                     // Send notification to user
                     try
@@ -157,17 +160,17 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                             Type = ENotificationType.Application,
                             Title = "New Rental Application Sent",
                             Message = $"Your landlord has sent you a new rental application for {propertyName}{unitInfo}. Please complete it in your tenant portal.",
-                            RelatedId = createdApplication.Id,
+                            RelatedId = applicationId,
                             SendEmail = true, // Send email notification
                             SendSMS = false
                         };
 
                         await _notificationService.CreateNotification(notificationDto);
-                        _logger.LogInformation("Notification sent to user {UserId} for application {ApplicationId}", existingUser.Id, createdApplication.Id);
+                        _logger.LogInformation("Notification sent to user {UserId} for application {ApplicationId}", existingUser.Id, applicationId);
                     }
                     catch (Exception notifEx)
                     {
-                        _logger.LogWarning(notifEx, "Failed to send notification to user {UserId}, but application was created. Application ID: {ApplicationId}", existingUser.Id, createdApplication.Id);
+                        _logger.LogWarning(notifEx, "Failed to send notification to user {UserId}, but application was created. Application ID: {ApplicationId}", existingUser.Id, applicationId);
                         // Don't fail - application is created
                     }
 
@@ -180,9 +183,6 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                 else
                 {
                     // User doesn't exist - create pending application and send email with invite link
-                    var inviteToken = GenerateSecureToken();
-                    var expiresAt = DateTime.Now.AddDays(14); // Invite expires in 14 days (longer than tenant invites since it's for application)
-
                     // Create application with Pending status so it shows in pending tab
                     var pendingApplication = new AddRentalApplicationDto
                     {
@@ -197,15 +197,13 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                     _logger.LogInformation("Creating pending application for invite: PropertyId={PropertyId}, UnitId={UnitId}, Email={Email}, Status={Status}",
                         pendingApplication.PropertyId, pendingApplication.UnitId, pendingApplication.Email, pendingApplication.Status);
 
-                    var createdApplication = await _applicationRepository.AddApplication(pendingApplication, landlordId.Value, organizationId);
-
                     // Create invite record linked to the application (don't mark as used yet - wait until they submit)
-                    var createdInvite = await _applicationInviteRepository.CreateInvite(invite, landlordId.Value, inviteToken, expiresAt, organizationId, createdApplication.Id);
+                    var createdInvite = await CreatePendingInviteAsync(invite, pendingApplication, landlordId.Value, organizationId.Value);
 
                     // Send invite email
                     try
                     {
-                        await SendInviteEmailAsync(createdInvite, inviteToken);
+                        await SendInviteEmailAsync(createdInvite);
                     }
                     catch (Exception ex)
                     {
@@ -221,6 +219,37 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                 _logger.LogError(ex, "Error creating application invite");
                 return ServiceResponse<LoadApplicationInviteDto>.CreateError("Error creating invite", ex.Message);
             }
+        }
+
+        public async Task<LoadApplicationInviteDto> CreatePendingInviteAsync(AddApplicationInviteDto invite,
+            AddRentalApplicationDto application, long createdBy, long organizationId, long? existingApplicationId = null)
+        {
+            await using var transaction = dataContext.Database.IsRelational() && dataContext.Database.CurrentTransaction is null
+                ? await dataContext.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+                : null;
+
+            if (!existingApplicationId.HasValue)
+            {
+                var normalizedEmail = invite.Email.Trim().ToLowerInvariant();
+                if (await dataContext.RentalApplications.AnyAsync(x => x.OrganizationId == organizationId &&
+                        x.PropertyId == invite.PropertyId && x.UnitId == invite.UnitId &&
+                        x.Email.ToLower() == normalizedEmail && x.Status == EApplicationStatus.Pending))
+                    throw new InvalidOperationException("An application invitation is already pending for this email and rental.");
+            }
+
+            application.Status = EApplicationStatus.Pending;
+            var created = existingApplicationId.HasValue
+                ? await _applicationRepository.UpdateApplication(new UpdateRentalApplicationDto
+                {
+                    Id = existingApplicationId.Value,
+                    Status = EApplicationStatus.Pending
+                })
+                : await _applicationRepository.AddApplication(application, createdBy, organizationId);
+
+            var result = await _applicationInviteRepository.CreateInvite(invite, createdBy, GenerateSecureToken(),
+                DateTime.Now.AddDays(14), organizationId, created.Id);
+            if (transaction is not null) await transaction.CommitAsync();
+            return result;
         }
 
         public async Task<ServiceResponse<ValidateApplicationInviteTokenDto>> ValidateInviteToken(string token)
@@ -402,7 +431,8 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                 // This allows multiple attempts if email delivery fails
                 try
                 {
-                    await SendInviteEmailAsync(invite, invite.InviteToken);
+                    if (!await SendInviteEmailAsync(invite))
+                        return ServiceResponse<bool>.CreateError("Failed to resend invite email");
                 }
                 catch (Exception ex)
                 {
@@ -455,7 +485,8 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
                 // Resend the email
                 try
                 {
-                    await SendInviteEmailAsync(invite, invite.InviteToken);
+                    if (!await SendInviteEmailAsync(invite))
+                        return ServiceResponse<bool>.CreateError("Failed to resend invite email");
                     _logger.LogInformation("Resent application invite email for application {ApplicationId}", applicationId);
                 }
                 catch (Exception ex)
@@ -487,7 +518,7 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
             }
         }
 
-        private async Task SendInviteEmailAsync(LoadApplicationInviteDto invite, string token)
+        public async Task<bool> SendInviteEmailAsync(LoadApplicationInviteDto invite)
         {
             // Get frontend base URL based on environment - use localhost in development, otherwise use configured URL
             string frontendBaseUrl;
@@ -499,7 +530,7 @@ namespace brownstone_hub_api.Services.ApplicationInviteService
             {
                 frontendBaseUrl = _configuration["FrontendBaseUrl"] ?? "https://landlord.brownstonehub.com";
             }
-            var inviteUrl = $"{frontendBaseUrl.TrimEnd('/')}/apply/{token}";
+            var inviteUrl = $"{frontendBaseUrl.TrimEnd('/')}/apply/{invite.InviteToken}";
 
             var applicantName = invite.ApplicantName ?? "Applicant";
             var propertyName = invite.Property?.Name ?? "Property";
@@ -681,8 +712,8 @@ Property Peace Team
         </div>
         <div class='content'>
             <h2>Complete Your Rental Application</h2>
-            <p class='greeting'>Hello {applicantName},</p>
-            <p>You have been invited to complete a rental application for <strong>{propertyName}{unitInfo}</strong>.</p>
+            <p class='greeting'>Hello {WebUtility.HtmlEncode(applicantName)},</p>
+            <p>You have been invited to complete a rental application for <strong>{WebUtility.HtmlEncode(propertyName + unitInfo)}</strong>.</p>
 
             <div class='button-container'>
                 <a href='{inviteUrl}' class='button'>Fill Out Application</a>
@@ -721,11 +752,13 @@ Property Peace Team
                 {
                     _logger.LogWarning("Failed to send application invite email to {Email}", invite.Email);
                 }
+                return emailSent;
             }
             catch (Exception ex)
             {
                 // Log error but don't fail invite creation
                 _logger.LogError(ex, "Error sending application invite email to {Email}: {Error}", invite.Email, ex.Message);
+                return false;
             }
         }
 
@@ -733,51 +766,43 @@ Property Peace Team
         {
             try
             {
-                // Validate token first
-                var validationResponse = await ValidateInviteToken(token);
-                if (!validationResponse.Success || validationResponse.Data == null || !validationResponse.Data.IsValid)
+                var applicationId = await dataContext.ApplicationInvites.AsNoTracking()
+                    .Where(x => x.InviteToken == token).Select(x => x.ApplicationId).SingleOrDefaultAsync();
+                await using var transaction = dataContext.Database.IsRelational()
+                    ? await dataContext.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+                    : null;
+                if (dataContext.Database.IsSqlServer())
                 {
-                    return ServiceResponse<LoadRentalApplicationDto>.CreateError(
-                        validationResponse.Data?.Message ?? "Invalid or expired invite token",
-                        null,
-                        null,
-                        400);
+                    // Use the same lock order as sending a lead invitation.
+                    if (applicationId.HasValue)
+                        await LeadApplicationLifecycle.LockForApplicationAsync(dataContext, applicationId.Value);
+                    await dataContext.Database.SqlQuery<long>(
+                        $"SELECT Id AS Value FROM [invite].[ApplicationInvites] WITH (UPDLOCK, HOLDLOCK) WHERE InviteToken = {token}")
+                        .SingleOrDefaultAsync();
                 }
 
-                var inviteData = validationResponse.Data;
-
-                // Verify email matches (if provided in invite)
-                if (!string.IsNullOrWhiteSpace(inviteData.Email) &&
-                    !string.IsNullOrWhiteSpace(application.Email) &&
-                    !inviteData.Email.Equals(application.Email, StringComparison.OrdinalIgnoreCase))
-                {
-                    return ServiceResponse<LoadRentalApplicationDto>.CreateError(
-                        "Email address must match the invite email",
-                        null,
-                        null,
-                        400);
-                }
-
-                // Set property and unit from invite
-                application.PropertyId = inviteData.PropertyId ?? application.PropertyId;
-                application.UnitId = inviteData.UnitId ?? application.UnitId;
-
-                // Set status to Submitted
-                application.Status = EApplicationStatus.Submitted;
-
-                // Get the invite to find landlord ID
                 var invite = await _applicationInviteRepository.GetInviteByToken(token);
-                if (invite == null)
-                {
-                    return ServiceResponse<LoadRentalApplicationDto>.CreateError("Invite not found", null, null, 404);
-                }
+                if (invite is null || invite.IsUsed || invite.ExpiresAt <= DateTime.Now)
+                    return ServiceResponse<LoadRentalApplicationDto>.CreateError("Invalid or expired invite token");
 
-                // Get landlord ID from invite's CreatedBy
+                if (!string.Equals(invite.Email.Trim(), application.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return ServiceResponse<LoadRentalApplicationDto>.CreateError(
+                        "Email address must match the invite email");
+
+                application.PropertyId = invite.PropertyId;
+                application.UnitId = invite.UnitId;
+                application.Email = invite.Email;
+                application.Status = EApplicationStatus.Submitted;
+                application.IsLandlordEntered = false;
                 var landlordId = invite.CreatedBy;
 
-                // Get organizationId from property
-                var property = await _propertyRepository.GetPropertyById(application.PropertyId);
-                var organizationId = property?.OrganizationId;
+                var property = await dataContext.Properties.AsNoTracking()
+                    .Where(x => x.Id == invite.PropertyId && !x.IsDeleted)
+                    .Select(x => new { x.OrganizationId })
+                    .SingleOrDefaultAsync();
+                if (property is null)
+                    return ServiceResponse<LoadRentalApplicationDto>.CreateError("This invitation's rental is no longer available.", statusCode: 409);
+                var organizationId = property.OrganizationId;
 
                 LoadRentalApplicationDto createdApplication;
 
@@ -785,10 +810,12 @@ Property Peace Team
                 if (invite.ApplicationId.HasValue)
                 {
                     var existingApplication = await _applicationRepository.GetApplicationById(invite.ApplicationId.Value);
-                    if (existingApplication == null)
-                    {
-                        return ServiceResponse<LoadRentalApplicationDto>.CreateError("Linked application not found", null, null, 404);
-                    }
+                    if (existingApplication is null || existingApplication.OrganizationId != organizationId ||
+                        existingApplication.PropertyId != invite.PropertyId || existingApplication.UnitId != invite.UnitId ||
+                        !string.Equals(existingApplication.Email, invite.Email, StringComparison.OrdinalIgnoreCase) ||
+                        existingApplication.SubmittedAt.HasValue ||
+                        existingApplication.Status is not (EApplicationStatus.Pending or EApplicationStatus.Draft))
+                        return ServiceResponse<LoadRentalApplicationDto>.CreateError("This invitation's application is no longer available.", statusCode: 409);
 
                     // Update the existing application with submitted data
                     var updateDto = new UpdateRentalApplicationDto
@@ -831,8 +858,10 @@ Property Peace Team
                     createdApplication = await _applicationRepository.AddApplication(application, landlordId, organizationId);
                 }
 
-                // Mark invite as used
-                await MarkInviteAsUsed(token, createdApplication.Id);
+                if (!await _applicationInviteRepository.MarkInviteAsUsed(token, createdApplication.Id))
+                    throw new InvalidOperationException("The invitation could not be marked as used.");
+                await LeadApplicationLifecycle.MarkSubmittedAsync(dataContext, createdApplication);
+                if (transaction is not null) await transaction.CommitAsync();
 
                 // Generate PDF automatically since status is Submitted
                 // This matches the behavior in ApplicationService.AddApplication
@@ -882,7 +911,7 @@ Property Peace Team
                     _logger.LogWarning(notifEx, "Failed to send application completion notification for application {ApplicationId} submitted via invite", createdApplication.Id);
                 }
 
-                _logger.LogInformation("Application {ApplicationId} submitted via invite token {Token}", createdApplication.Id, token);
+                _logger.LogInformation("Application {ApplicationId} submitted via invite", createdApplication.Id);
 
                 return new ServiceResponse<LoadRentalApplicationDto>
                 {

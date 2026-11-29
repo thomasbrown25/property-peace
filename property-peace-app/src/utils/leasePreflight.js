@@ -40,7 +40,7 @@ export const computeLeasePreflightChecks = (lease) => {
     {
       section: 'People on the Lease',
       checks: [
-        { label: 'Tenant(s) added', ok: lease.tenants?.length > 0 || lease.addTenantsLater === true }
+        { label: 'Tenant or applicant on lease', ok: lease.tenants?.length > 0 || Boolean(lease.applicationSigner?.applicationId) || lease.addTenantsLater === true }
       ]
     },
     {

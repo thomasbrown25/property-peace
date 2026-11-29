@@ -15,6 +15,9 @@ namespace brownstone_hub_api.Repositories.Leases
             CancellationToken cancellationToken);
         Task<SignatureSyncApplyResult?> ApplySignatureSyncAsync(long leaseId, long organizationId,
             SignatureSyncUpdate update, CancellationToken cancellationToken);
+        Task<bool> RecordSignedApplicationLeaseAsync(
+            long leaseId, long organizationId, long documentId, string sourceBlobName,
+            string signedBlobName, string signedBlobUrl, DateTime recordedAt, CancellationToken cancellationToken);
         Task<LoadLeaseDto> GetLease(long unitId, long? organizationId = null);
         Task<LoadLeaseDto> GetLeaseById(long leaseId, long organizationId);
         Task<LoadLeaseDto?> GetLeaseById(long leaseId, long organizationId, CancellationToken cancellationToken);

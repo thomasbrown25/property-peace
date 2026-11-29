@@ -62,7 +62,6 @@ public static class LeasingPipelineProjector
 
         LifecycleBlockerDto? blocker = stage switch
         {
-            LeasingLifecycleStage.Applied when !facts.ScreeningReady => new("screeningUnavailable", "Tenant screening is not currently ready."),
             LeasingLifecycleStage.LeaseDraft when !facts.ESignatureReady => new("eSignatureUnavailable", "Electronic signature is not currently ready."),
             LeasingLifecycleStage.LeaseDraft when facts.HasDeclinedOrExpiredSignature => new("signatureTerminal", "The prior signature request ended and the lease must be reviewed."),
             _ => null

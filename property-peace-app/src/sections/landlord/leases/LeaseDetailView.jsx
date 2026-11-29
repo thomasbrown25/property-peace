@@ -319,7 +319,7 @@ export default function LeaseDetailView({
   dashboardSummary, user, leaseDocuments, leaseAgreement, moveInReadiness, leaseChecklists, transitionChecklists, eSignatureReadiness,
   handleEndLeaseClick, handleReopenLeaseClick,
   onRecordPayment, onViewAgreement, onUploadDocument, onEditTerms,
-  onAddTenant, onOpenSignature,
+  onAddTenant, onOpenSignature, applicationSigner, awaitingElectronicSignatures, landlordHasSigned, onRecordSignedAgreement,
   onViewChecklists, onPaymentUpdated, propertiesRefetch,
 }) {
   const theme = useTheme();
@@ -696,6 +696,27 @@ export default function LeaseDetailView({
         </Box>
       </Box>
 
+      {applicationSigner && (
+        <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" spacing={1.5}
+          sx={{ ...detailCardSx, mb: 2, p: 2, borderRadius: 2 }}>
+          <Box>
+            <Typography fontWeight={750}>Applicant · {applicationSigner.name}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {awaitingElectronicSignatures ? 'Signature request in progress.' : 'The applicant will appear in Tenants after everyone signs.'}
+            </Typography>
+          </Box>
+          <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1}>
+            {eSignatureReadiness?.canInvoke && !landlordHasSigned && (
+              <Button onClick={onOpenSignature} size="small" variant="outlined">
+                {awaitingElectronicSignatures ? 'Resume signing' : 'Open signatures'}
+              </Button>
+            )}
+            {!awaitingElectronicSignatures && (
+              <Button onClick={onRecordSignedAgreement} size="small" variant="outlined">Record signed agreement</Button>
+            )}
+          </Stack>
+        </Stack>
+      )}
       {isDraftLease && (
         <Box sx={{ mb: 2, p: { xs: 2, md: 2.25 }, borderRadius: 2.5, bgcolor: '#fffbeb', border: '1px solid #fde68a', borderLeft: '4px solid #f59e0b' }}>
           <Stack direction={{ xs: 'column', md: 'row' }} alignItems={{ md: 'center' }} justifyContent="space-between" spacing={2}>

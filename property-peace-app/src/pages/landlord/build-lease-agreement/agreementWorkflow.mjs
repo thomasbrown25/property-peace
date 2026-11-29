@@ -37,6 +37,7 @@ export async function loadAgreementContext(leaseId, get) {
 export function agreementLeaseFacts(lease) {
   const read = (key) => readAgreement(lease, key);
   const names = (key) => (read(key) || []).map(agreementPerson).join(', ') || 'None';
+  const applicant = read('applicationSigner');
   const monthly = Number(read('leaseLength')) === -1;
   return [
     ['Property', read('propertyName') || `Property #${read('propertyId')}`],
@@ -49,6 +50,7 @@ export function agreementLeaseFacts(lease) {
     ['Security deposit', agreementMoney(read('depositAmount'))],
     ['Pet deposit', agreementMoney(read('petDepositAmount'))],
     ['Tenants', names('tenants')],
+    ...(applicant ? [['Applicant signer', readAgreement(applicant, 'name')]] : []),
     ['Cosigners', names('leaseCoSigners')], ['Additional signers', names('leaseAdditionalSigners')], ['Other occupants', names('leaseOccupants')],
     ['Other deposits', (read('leaseDeposits') || []).map((item) => `${readAgreement(item, 'name')}: ${agreementMoney(readAgreement(item, 'amount'))}`).join('; ') || 'None'],
     ['Fees', (read('fees') || []).map((fee) => `${readAgreement(fee, 'name')}: ${String(readAgreement(fee, 'feeType') || '').startsWith('Percent') ? `${readAgreement(fee, 'percentValue') ?? readAgreement(fee, 'amount')}%` : agreementMoney(readAgreement(fee, 'amount'))}`).join('; ') || 'None']

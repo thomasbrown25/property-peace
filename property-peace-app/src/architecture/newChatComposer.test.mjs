@@ -58,6 +58,14 @@ test('new Chat opens a recipient dropdown with the specified prompt and scrollab
   assert.match(page, /Type your first message below\./);
 });
 
+test('the dashboard Send message shortcut opens the existing composer and consumes the request', () => {
+  const actions = fs.readFileSync(path.join(root, 'sections/landlord/dashboard/OwnerQuickActions.jsx'), 'utf8');
+  assert.match(actions, /label: 'Send message'[^\n]*to: '\/landlord\/chat\?compose=new'/);
+  assert.match(page, /searchParams\.get\('compose'\) === 'new'/);
+  assert.match(page, /if \(composeRequested\) \{\s*openNewMessage\(\);[\s\S]*?nextParams\.delete\('compose'\);[\s\S]*?replace: true/);
+  assert.match(page, /aria-label="New message"[\s\S]*?onClick=\{openNewMessage\}/);
+});
+
 test('tenant selection checks unarchived direct conversations and new sends never revive archived threads', () => {
   assert.match(page, /includeArchived=false/);
   assert.match(page, /!conv\.isArchived && !conv\.isGroupChat/);

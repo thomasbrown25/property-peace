@@ -165,6 +165,10 @@ test('builds only a scoped, approved application lease context from real safe fi
   assert.equal(buildApprovedApplicationLeaseContext({ ...application, status: 'Submitted' }, [property]), null);
   assert.equal(buildApprovedApplicationLeaseContext({ ...application, id: '42' }, [property]), null);
   assert.equal(buildApprovedApplicationLeaseContext({ ...application, unitId: 99 }, [property]), null);
+  assert.equal(buildApprovedApplicationLeaseContext({ ...application, convertedToLeaseId: 7 }, [property]), null);
+  assert.equal(buildApprovedApplicationLeaseContext({ ...application, unitId: null }, [property]).applicationContext.unitId, 11);
+  const multiUnit = { ...property, units: [...property.units, { id: 12 }] };
+  assert.equal(buildApprovedApplicationLeaseContext({ ...application, unitId: null }, [multiUnit]).applicationContext.unitId, null);
   assert.equal(buildApprovedApplicationLeaseContext(application, [{ ...property, id: 99 }]), null);
   assert.deepEqual(
     buildApprovedApplicationLeaseContext(application, [{ id: 10, monthlyRent: 1400 }])?.applicationContext,

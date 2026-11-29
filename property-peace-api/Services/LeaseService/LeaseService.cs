@@ -25,7 +25,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace brownstone_hub_api.Services.LeaseService
 {
-    public class LeaseService(
+    public partial class LeaseService(
         ILeaseRepository leaseRepository,
         IPropertyRepository propertyRepository,
         IHttpContextAccessor httpContextAccessor,
@@ -200,10 +200,14 @@ namespace brownstone_hub_api.Services.LeaseService
                 }
 
                 LoadLeaseDto newLease;
+                var awaitsApplicantSignature = lease.ApplicationId.HasValue;
 
                 // If lease ID is provided, check if that specific lease exists and update it
                 if (lease.Id > 0 && organizationId.HasValue)
                 {
+                    if (lease.ApplicationId.HasValue)
+                        return ServiceResponse<LoadLeaseDto>.CreateError(
+                            "An application can only be linked when creating a lease.", statusCode: 400);
                     var existingLeaseById = await _leaseRepository.GetLeaseById(lease.Id, organizationId.Value);
                     if (existingLeaseById != null)
                     {
@@ -213,7 +217,9 @@ namespace brownstone_hub_api.Services.LeaseService
                             return ServiceResponse<LoadLeaseDto>.CreateError("Invalid Unit", "The lease does not belong to the specified unit.");
                         }
                         PreserveRenewedMonthToMonthEndDate(lease, existingLeaseById);
+                        awaitsApplicantSignature = existingLeaseById.ApplicationSigner != null;
                         newLease = await _leaseRepository.UpdateLease(lease);
+                        newLease.ApplicationSigner = existingLeaseById.ApplicationSigner;
                     }
                     else
                     {
@@ -232,7 +238,7 @@ namespace brownstone_hub_api.Services.LeaseService
 
                 // Keep occupancy aligned when a draft is saved or later finalized through
                 // the update path, not only when the lease row is first inserted.
-                var leaseHasStarted = lease.IsDrafted != true &&
+                var leaseHasStarted = !awaitsApplicantSignature && lease.IsDrafted != true &&
                     lease.StartDate.HasValue &&
                     lease.StartDate.Value.Date <= DateTime.Today;
                 if (leaseHasStarted && (!lease.EndDate.HasValue || lease.EndDate.Value.Date >= DateTime.Today) && !unit.IsOccupied)
@@ -243,7 +249,7 @@ namespace brownstone_hub_api.Services.LeaseService
                 }
 
                 // Generate past payments if requested (only if start date is in the past and dates are provided)
-                if (lease.MarkPastPaymentsAsPaid && newLease != null && lease.StartDate.HasValue && lease.EndDate.HasValue)
+                if (!awaitsApplicantSignature && lease.MarkPastPaymentsAsPaid && newLease != null && lease.StartDate.HasValue && lease.EndDate.HasValue)
                 {
                     var startDate = lease.StartDate.Value.Date;
                     var today = DateTime.Today;
@@ -308,6 +314,10 @@ namespace brownstone_hub_api.Services.LeaseService
                 var lease = await _leaseRepository.GetLeaseById(leaseId, organizationId.Value);
                 if (lease == null)
                     return ServiceResponse<LoadLeaseDto>.CreateError("Lease not found", $"No lease found with ID {leaseId}", statusCode: 404);
+
+                if (lease.ApplicationSigner != null &&
+                    !await HasOrganizationPermissionAsync(organizationId.Value, tenantPermission: false))
+                    lease.ApplicationSigner = null;
 
                 return ServiceResponse<LoadLeaseDto>.CreateSuccess(lease);
             }
@@ -625,7 +635,7 @@ namespace brownstone_hub_api.Services.LeaseService
                     return ServiceResponse<SignLandlordOnlyResultDto>.CreateError("Lease not found", statusCode: 404);
 
                 var lease = await _leaseRepository.GetLeaseById(leaseId, organizationId.Value, cancellationToken);
-                if (lease == null || !lease.IsActive)
+                if (lease == null || !lease.IsActive && !(lease.ApplicationSigner != null && lease.LeaseAgreement?.IsDrafted == true))
                     return ServiceResponse<SignLandlordOnlyResultDto>.CreateError("Lease not found", statusCode: 404);
 
                 if (!await HasOrganizationPermissionAsync(organizationId.Value, tenantPermission: false, cancellationToken))
@@ -636,6 +646,10 @@ namespace brownstone_hub_api.Services.LeaseService
                 if (!landlordBinding.Success)
                     return ServiceResponse<SignLandlordOnlyResultDto>.CreateError(
                         "Forbidden", "Lease management permission is required.", "", 403);
+
+                if (lease.LeaseAgreement?.SignatureStatus == ESignatureStatus.Completed)
+                    return ServiceResponse<SignLandlordOnlyResultDto>.CreateError(
+                        "The lease agreement is already signed.", statusCode: 409);
 
                 // Check if landlord already signed
                 if (lease.LeaseAgreement?.LandlordSignedAt != null)
@@ -707,13 +721,43 @@ namespace brownstone_hub_api.Services.LeaseService
                     );
                 }
 
-                // Create a request with only landlord (no tenants)
-                var landlordOnlyRequest = new SendLeaseForSignatureDto
+                // For an application-linked lease, the landlord signs in the app first.
+                // DocuSign then emails the remaining signers from the same envelope.
+                var tenantSigners = new List<TenantSignerDto>();
+                if (lease.ApplicationSigner != null)
                 {
-                    LeaseId = request.LeaseId,
+                    foreach (var tenant in lease.Tenants.OrderBy(tenant => tenant.Id))
+                    {
+                        var email = tenant.Email?.Trim();
+                        var name = $"{tenant.Firstname} {tenant.Lastname}".Trim();
+                        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(name))
+                            return ServiceResponse<SignLandlordOnlyResultDto>.CreateError(
+                                "Each person signing needs a name and email.", statusCode: 400);
+                        tenantSigners.Add(new TenantSignerDto
+                        {
+                            TenantId = tenant.Id, Email = email, Name = name, SigningOrder = tenantSigners.Count + 2
+                        });
+                    }
+                    if (!TryAddApplicantSigner(lease.ApplicationSigner, request.LandlordEmail, tenantSigners))
+                        return ServiceResponse<SignLandlordOnlyResultDto>.CreateError(
+                            "The landlord and applicant need separate signer email addresses.", statusCode: 400);
+
+                    if (lease.LeaseAgreement?.IsDrafted == true)
+                    {
+                        if (!lease.RentAmount.HasValue || !lease.LeaseLength.HasValue ||
+                            string.IsNullOrWhiteSpace(lease.RentFrequency) || !lease.RentDueDay.HasValue)
+                            return ServiceResponse<SignLandlordOnlyResultDto>.CreateError(
+                                "Enter complete lease terms before sending the agreement for signature.", statusCode: 409);
+                        await _leaseRepository.CompleteDraft(leaseId, organizationId.Value);
+                    }
+                }
+
+                var signatureRequest = new SendLeaseForSignatureDto
+                {
+                    LeaseId = leaseId,
                     LandlordEmail = request.LandlordEmail,
                     LandlordName = request.LandlordName,
-                    TenantSigners = new List<TenantSignerDto>(), // Empty - landlord only
+                    TenantSigners = tenantSigners,
                     EmailSubject = request.EmailSubject ?? "Please sign this lease agreement",
                     EmailMessage = request.EmailMessage ?? "Please review and sign the attached lease agreement.",
                     ExpirationDays = request.ExpirationDays,
@@ -721,8 +765,7 @@ namespace brownstone_hub_api.Services.LeaseService
                     UseEmbeddedSigning = true // Enable embedded signing for in-app signing
                 };
 
-                // Send to DocuSign (landlord only)
-                var signatureResponse = await _eSignatureService.SendForSignature(landlordOnlyRequest, documentBytes, documentName, cancellationToken);
+                var signatureResponse = await _eSignatureService.SendForSignature(signatureRequest, documentBytes, documentName, cancellationToken);
 
                 if (!signatureResponse.Success)
                 {
@@ -842,6 +885,13 @@ namespace brownstone_hub_api.Services.LeaseService
                     return ServiceResponse<Services.ESignatureService.SignatureEnvelopeDto>.CreateError(
                         "Forbidden", "Lease management permission is required.", "", 403);
 
+                if (lease.LeaseAgreement?.SignatureStatus == ESignatureStatus.Completed)
+                    return ServiceResponse<Services.ESignatureService.SignatureEnvelopeDto>.CreateError(
+                        "The lease agreement is already signed.", statusCode: 409);
+                if (lease.ApplicationSigner != null && lease.LeaseAgreement?.DocuSignEnvelopeId != null)
+                    return ServiceResponse<Services.ESignatureService.SignatureEnvelopeDto>.CreateError(
+                        "The linked applicant is already included in this lease's signature request.", statusCode: 409);
+
                 var orderedTenants = (lease.Tenants ?? [])
                     .OrderBy(tenant => tenant.Id)
                     .ToList();
@@ -886,6 +936,11 @@ namespace brownstone_hub_api.Services.LeaseService
                     });
                 }
 
+                if (lease.ApplicationSigner is { } applicant &&
+                    !TryAddApplicantSigner(applicant, request.LandlordEmail, normalizedSigners))
+                    return ServiceResponse<Services.ESignatureService.SignatureEnvelopeDto>.CreateError(
+                        "The landlord and applicant need separate signer email addresses.", statusCode: 400);
+
                 request.LeaseId = leaseId;
                 request.TenantSigners = normalizedSigners;
 
@@ -893,7 +948,11 @@ namespace brownstone_hub_api.Services.LeaseService
                 byte[]? documentBytes = null;
                 string documentName = "Lease Agreement.pdf";
 
-                if (lease.Tenants != null && lease.Tenants.Any() && _tenantDocumentService != null)
+                if (lease.ApplicationSigner != null)
+                {
+                    (documentBytes, documentName) = await GetLeaseDocumentAsync(leaseId, cancellationToken);
+                }
+                else if (lease.Tenants != null && lease.Tenants.Any() && _tenantDocumentService != null)
                 {
                     var firstTenant = lease.Tenants.First();
                     cancellationToken.ThrowIfCancellationRequested();
@@ -1242,7 +1301,7 @@ namespace brownstone_hub_api.Services.LeaseService
                 // A cardinality fallback is valid only when the authoritative lease has no tenants,
                 // which is the server-confirmed landlord-only send flow.
                 var landlordSignedAt = ResolveLandlordSignedAt(status, landlordEmail,
-                    lease.Tenants is null || lease.Tenants.Count == 0);
+                    lease.ApplicationSigner == null && (lease.Tenants is null || lease.Tenants.Count == 0));
 
                 // All provider I/O and blob I/O completes before the repository opens its transaction.
                 if (!ESignatureEnvelopeId.IsCanonical(status.EnvelopeId) ||
@@ -1270,7 +1329,8 @@ namespace brownstone_hub_api.Services.LeaseService
                 string? providerBlobName = null;
                 string? providerBlobUrl = null;
                 var providerDocumentUploaded = false;
-                var providerDocumentRequired = (providerSignatureStatus == ESignatureStatus.Completed || landlordSignedAt.HasValue) &&
+                var providerDocumentRequired = (providerSignatureStatus == ESignatureStatus.Completed ||
+                    lease.ApplicationSigner == null && landlordSignedAt.HasValue) &&
                     string.IsNullOrWhiteSpace(lease.LeaseAgreement.SignedDocumentBlobName);
                 if (providerDocumentRequired)
                 {

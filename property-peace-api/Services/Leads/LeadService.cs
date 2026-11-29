@@ -3,10 +3,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using brownstone_hub_api.Data;
+using brownstone_hub_api.Dtos.Application;
+using brownstone_hub_api.Dtos.ApplicationInvite;
 using brownstone_hub_api.Dtos.Leads;
 using brownstone_hub_api.Enums;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.ActivationFunnel;
+using brownstone_hub_api.Services.ApplicationInviteService;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Memory;
@@ -77,7 +80,7 @@ public interface ILeadService
     Task<IReadOnlyList<LeadTaskDto>> GetTasksAsync(long organizationId, long actorUserId, long leadId, CancellationToken ct);
     Task<LeadTaskDto> CompleteTaskAsync(long organizationId, long actorUserId, long leadId, long taskId,
         string concurrencyToken, CancellationToken ct);
-    Task<ApplicationLinkDto> ConvertToApplicationAsync(long organizationId, long actorUserId, long leadId, CancellationToken ct);
+    Task<ApplicationLinkDto> InviteToApplyAsync(long organizationId, long actorUserId, long leadId, CancellationToken ct);
     Task<PreScreenConfigurationDto> SetPreScreenConfigurationAsync(long organizationId, long actorUserId,
         long listingId, PreScreenConfigurationDto value, CancellationToken ct);
     Task<ShowingAvailabilityDto> AddAvailabilityAsync(long organizationId, long actorUserId, long listingId,
@@ -102,6 +105,7 @@ public sealed class LeadService : ILeadService
     private readonly TimeProvider clock;
     private readonly ILeadTokenDelivery delivery;
     private readonly IActivationOccurrenceRecorder? occurrenceRecorder;
+    private readonly IApplicationInviteService? applicationInvites;
 
     private enum BookingAuthority
     {
@@ -110,13 +114,14 @@ public sealed class LeadService : ILeadService
     }
 
     public LeadService(DataContext db, ILeadAbuseGuard abuseGuard, TimeProvider clock, ILeadTokenDelivery delivery,
-        IActivationOccurrenceRecorder? occurrenceRecorder = null)
+        IActivationOccurrenceRecorder? occurrenceRecorder = null, IApplicationInviteService? applicationInvites = null)
     {
         this.db = db;
         this.abuseGuard = abuseGuard;
         this.clock = clock;
         this.delivery = delivery;
         this.occurrenceRecorder = occurrenceRecorder;
+        this.applicationInvites = applicationInvites;
     }
 
     public async Task<PublicInquiryResult> SubmitInquiryAsync(long listingId, PublicInquiryRequest request,
@@ -364,7 +369,8 @@ public sealed class LeadService : ILeadService
                 CreatedAtUtc = now
             };
             db.Showings.Add(showing);
-            lead.Status = LeadStatus.ShowingScheduled;
+            if (lead.Status != LeadStatus.InvitedToApply && EffectiveStatus(lead, await GetLinkedApplicationAsync(lead, ct)) != LeadStatus.Applied)
+                lead.Status = LeadStatus.ShowingScheduled;
             lead.ShowingReachedAtUtc ??= now;
             lead.UpdatedAtUtc = now;
             await db.SaveChangesAsync(ct);
@@ -452,23 +458,36 @@ public sealed class LeadService : ILeadService
         await AuthorizeAsync(organizationId, actorUserId, ct);
         ValidateUtcFilter(filter);
         var all = db.Leads.AsNoTracking().Where(x => x.OrganizationId == organizationId);
+        var submitted = db.RentalApplications.AsNoTracking().Where(x =>
+            x.OrganizationId == organizationId && x.SubmittedAt != null);
+        var stages = all.Select(lead => new
+        {
+            Lead = lead,
+            Status = submitted.Any(application => application.Id == lead.RentalApplicationId &&
+                application.PropertyId == lead.PropertyId && application.UnitId == lead.UnitId) ? LeadStatus.Applied
+                : lead.Status == LeadStatus.Applied ? LeadStatus.Qualified : lead.Status
+        });
         var total = await all.CountAsync(ct);
         var contacted = await all.CountAsync(x => x.ContactedAtUtc != null || x.QualifiedAtUtc != null ||
-            x.ShowingReachedAtUtc != null || x.AppliedAtUtc != null, ct);
-        var qualified = await all.CountAsync(x => x.QualifiedAtUtc != null || x.ShowingReachedAtUtc != null ||
-            x.AppliedAtUtc != null, ct);
+            x.ShowingReachedAtUtc != null, ct);
+        var qualified = await all.CountAsync(x => x.QualifiedAtUtc != null || x.ShowingReachedAtUtc != null, ct);
         var showings = await all.CountAsync(x => x.ShowingReachedAtUtc != null, ct);
-        var applications = await all.CountAsync(x => x.AppliedAtUtc != null || x.RentalApplicationId != null, ct);
-        var currentContacted = await all.CountAsync(x => x.Status == LeadStatus.Contacted, ct);
-        var currentQualified = await all.CountAsync(x => x.Status == LeadStatus.Qualified, ct);
-        var currentShowing = await all.CountAsync(x => x.Status == LeadStatus.ShowingScheduled, ct);
-        var currentApplied = await all.CountAsync(x => x.Status == LeadStatus.Applied, ct);
-        var query = ApplyFilter(all, filter);
-        var entities = await query.OrderByDescending(x => x.CreatedAtUtc).Take(200).ToListAsync(ct);
-        var items = entities.Select(PipelineDto).ToList();
+        var applications = await stages.CountAsync(x => x.Status == LeadStatus.Applied, ct);
+        var currentContacted = await stages.CountAsync(x => x.Status == LeadStatus.Contacted, ct);
+        var currentQualified = await stages.CountAsync(x => x.Status == LeadStatus.Qualified, ct);
+        var currentShowing = await stages.CountAsync(x => x.Status == LeadStatus.ShowingScheduled, ct);
+        var query = stages;
+        if (filter.Status.HasValue) query = query.Where(x => x.Status == filter.Status.Value);
+        if (filter.OwnerUserId.HasValue) query = query.Where(x => x.Lead.OwnerUserId == filter.OwnerUserId);
+        if (filter.ListingId.HasValue) query = query.Where(x => x.Lead.ListingId == filter.ListingId);
+        if (filter.FollowUpFromUtc.HasValue) query = query.Where(x => x.Lead.NextFollowUpAtUtc >= filter.FollowUpFromUtc);
+        if (filter.FollowUpToUtc.HasValue) query = query.Where(x => x.Lead.NextFollowUpAtUtc <= filter.FollowUpToUtc);
+        if (filter.FollowUpMissing == true) query = query.Where(x => x.Lead.NextFollowUpAtUtc == null);
+        var entities = await query.OrderByDescending(x => x.Lead.CreatedAtUtc).Take(200).ToListAsync(ct);
+        var items = entities.Select(x => PipelineDto(x.Lead, x.Status)).ToList();
         return new(items, new(total, contacted, qualified, showings, applications,
             total == 0 ? 0 : Math.Round((decimal)applications / total, 4), currentContacted, currentQualified,
-            currentShowing, currentApplied));
+            currentShowing, applications));
     }
 
     public async Task<LeadDetail> GetLeadAsync(long organizationId, long actorUserId, long leadId, CancellationToken ct)
@@ -478,7 +497,7 @@ public sealed class LeadService : ILeadService
             x.OrganizationId == organizationId, ct) ?? throw new LeadNotFoundException();
         var response = await db.PreScreenResponses.AsNoTracking().SingleOrDefaultAsync(x =>
             x.OrganizationId == organizationId && x.LeadId == leadId, ct);
-        return DetailDto(lead, response);
+        return await DetailDtoAsync(lead, response, ct);
     }
 
     public async Task<LeadDetail> UpdateLeadAsync(long organizationId, long actorUserId, long leadId,
@@ -489,8 +508,9 @@ public sealed class LeadService : ILeadService
         RequireUtc(request.NextFollowUpAtUtc, "Follow-up");
         var lead = await db.Leads.SingleOrDefaultAsync(x => x.Id == leadId && x.OrganizationId == organizationId, ct)
             ?? throw new LeadNotFoundException();
-        if (!AllowedTransition(lead.Status, request.Status))
-            throw new LeadConflictException($"Transition from {lead.Status} to {request.Status} is not allowed.");
+        var effectiveStatus = EffectiveStatus(lead, await GetLinkedApplicationAsync(lead, ct));
+        if (!AllowedTransition(effectiveStatus, request.Status))
+            throw new LeadConflictException($"Transition from {effectiveStatus} to {request.Status} is not allowed.");
         if (request.OwnerUserId.HasValue) await RequireOrgUserAsync(organizationId, request.OwnerUserId.Value, ct);
         if (request.AssignedTeamMemberId.HasValue) await RequireOrgUserAsync(organizationId, request.AssignedTeamMemberId.Value, ct);
         ApplyConcurrency(lead, request.ConcurrencyToken);
@@ -503,7 +523,7 @@ public sealed class LeadService : ILeadService
         await SaveConcurrencyAsync(ct);
         var response = await db.PreScreenResponses.AsNoTracking().SingleOrDefaultAsync(x =>
             x.OrganizationId == organizationId && x.LeadId == leadId, ct);
-        return DetailDto(lead, response);
+        return await DetailDtoAsync(lead, response, ct);
     }
 
     public async Task AddNoteAsync(long organizationId, long actorUserId, long leadId, string body, CancellationToken ct)
@@ -568,66 +588,107 @@ public sealed class LeadService : ILeadService
         return TaskDto(task);
     }
 
-    public async Task<ApplicationLinkDto> ConvertToApplicationAsync(long organizationId, long actorUserId,
+    public async Task<ApplicationLinkDto> InviteToApplyAsync(long organizationId, long actorUserId,
         long leadId, CancellationToken ct)
     {
         await AuthorizeAsync(organizationId, actorUserId, ct);
-        await using var transaction = await BeginSerializableTransactionAsync(ct);
-        try
+        var inviteService = applicationInvites ?? throw new InvalidOperationException("Application invitations are not registered.");
+        LoadApplicationInviteDto invitation;
+
+        await using (var transaction = await BeginSerializableTransactionAsync(ct))
         {
-            var lead = await db.Leads.SingleOrDefaultAsync(x => x.Id == leadId && x.OrganizationId == organizationId, ct)
+            var leads = db.Database.IsSqlServer()
+                ? db.Leads.FromSqlInterpolated($"SELECT * FROM [leasing].[Leads] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {leadId} AND [OrganizationId] = {organizationId}")
+                : db.Leads.Where(x => x.Id == leadId && x.OrganizationId == organizationId);
+            var lead = await leads.SingleOrDefaultAsync(ct)
                 ?? throw new LeadNotFoundException();
-            if (lead.RentalApplicationId.HasValue)
+            if (lead.ContactVerifiedAtUtc is null || lead.Status == LeadStatus.Lost)
+                throw new LeadConflictException("An open lead with verified contact is required before inviting to apply.");
+            if (lead.NormalizedEmail.Length > 255)
+                throw new LeadValidationException("The contact email exceeds the application email length limit.");
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            var application = await GetLinkedApplicationAsync(lead, ct);
+            if (application is null && lead.RentalApplicationId.HasValue)
+                throw new LeadConflictException("The linked application no longer matches this lead.");
+            if (application is not null && !string.Equals(application.Email, lead.NormalizedEmail, StringComparison.OrdinalIgnoreCase))
+                throw new LeadConflictException("The linked application's email no longer matches this lead.");
+
+            application ??= await db.RentalApplications.AsNoTracking()
+                .Where(x => x.OrganizationId == organizationId && x.PropertyId == lead.PropertyId &&
+                    x.UnitId == lead.UnitId && x.Email.ToLower() == lead.NormalizedEmail &&
+                    (x.Status == EApplicationStatus.Pending ||
+                        (x.SubmittedAt >= lead.CreatedAtUtc && x.Status != EApplicationStatus.Rejected &&
+                            x.Status != EApplicationStatus.Withdrawn && x.Status != EApplicationStatus.LeaseSigned)) &&
+                    !db.Leads.Any(other => other.RentalApplicationId == x.Id))
+                .OrderByDescending(x => x.SubmittedAt.HasValue)
+                .ThenByDescending(x => x.Id)
+                .FirstOrDefaultAsync(ct);
+
+            if (application is not null && (application.SubmittedAt.HasValue ||
+                (application.Status == EApplicationStatus.Pending && await HasActiveInvitationAsync(application.Id, organizationId, ct))))
             {
+                lead.RentalApplicationId = application.Id;
+                var nextStatus = application.SubmittedAt.HasValue ? LeadStatus.Applied : LeadStatus.InvitedToApply;
+                if (lead.Status != nextStatus || lead.AppliedAtUtc != application.SubmittedAt)
+                {
+                    lead.Status = nextStatus;
+                    lead.AppliedAtUtc = application.SubmittedAt;
+                    lead.UpdatedAtUtc = now;
+                }
+                await db.SaveChangesAsync(ct);
                 await CommitAsync(transaction, ct);
-                return new(lead.RentalApplicationId.Value, lead.Id, "draft");
+                return new(application.Id, lead.Id, JsonNamingPolicy.CamelCase.ConvertName(application.Status.ToString()));
             }
-            if (lead.ContactVerifiedAtUtc is null)
-                throw new LeadConflictException("Verified contact is required before conversion.");
-            if (lead.Status is not (LeadStatus.Qualified or LeadStatus.ShowingScheduled))
-                throw new LeadConflictException("Lead status is not eligible for conversion.");
-            var listing = await db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == lead.ListingId &&
-                x.OrganizationId == organizationId && x.PropertyId == lead.PropertyId && x.UnitId == lead.UnitId, ct)
-                ?? throw new LeadConflictException("Lead listing scope is inconsistent.");
+            if (application is not null && application.Status is not (EApplicationStatus.Draft or EApplicationStatus.Pending))
+                throw new LeadConflictException("The linked application cannot be invited again.");
+
+            if (!await db.Listings.AnyAsync(x => x.Id == lead.ListingId && x.OrganizationId == organizationId &&
+                x.PropertyId == lead.PropertyId && x.UnitId == lead.UnitId && x.Status == EListingStatus.Active &&
+                x.Property.OrganizationId == organizationId && !x.Property.IsDeleted, ct))
+                throw new LeadConflictException("This inquiry no longer points to an active listing.");
+
             var preScreen = await db.PreScreenResponses.AsNoTracking().SingleOrDefaultAsync(x =>
                 x.OrganizationId == organizationId && x.LeadId == leadId, ct);
             var names = lead.Name.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-            var application = new RentalApplication
+            var invite = new AddApplicationInviteDto
             {
-                OrganizationId = organizationId,
-                PropertyId = listing.PropertyId,
-                UnitId = listing.UnitId,
-                LandlordId = actorUserId,
+                PropertyId = lead.PropertyId,
+                UnitId = lead.UnitId,
+                Email = lead.NormalizedEmail,
+                ApplicantName = lead.Name
+            };
+            var pending = new AddRentalApplicationDto
+            {
+                PropertyId = invite.PropertyId,
+                UnitId = invite.UnitId,
                 FirstName = Bound(names.ElementAtOrDefault(0) ?? "Applicant", 100),
                 LastName = Bound(names.ElementAtOrDefault(1) ?? "", 100),
-                Email = Bound(lead.NormalizedEmail, 255),
+                Email = invite.Email,
                 PhoneNumber = BoundOrNull(lead.NormalizedPhone, 20),
                 NumberOfOccupants = preScreen?.Occupants,
                 HasPets = preScreen?.HasPets ?? false,
-                DesiredMoveInDate = preScreen?.MoveInDate?.ToDateTime(TimeOnly.MinValue),
-                IsLandlordEntered = false,
-                CreatedBy = actorUserId,
-                CreatedAt = clock.GetUtcNow().UtcDateTime
+                DesiredMoveInDate = preScreen?.MoveInDate?.ToDateTime(TimeOnly.MinValue)
             };
-            db.RentalApplications.Add(application);
-            await db.SaveChangesAsync(ct);
-            lead.RentalApplicationId = application.Id;
-            lead.Status = LeadStatus.Applied;
-            lead.AppliedAtUtc ??= clock.GetUtcNow().UtcDateTime;
-            lead.UpdatedAtUtc = clock.GetUtcNow().UtcDateTime;
+            try
+            {
+                invitation = await inviteService.CreatePendingInviteAsync(invite, pending, application?.LandlordId ?? actorUserId,
+                    organizationId, application?.Id);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("Long-term application unavailable", StringComparison.Ordinal))
+            {
+                throw new LeadConflictException("This listing no longer accepts long-term applications.");
+            }
+            lead.RentalApplicationId = invitation.ApplicationId!.Value;
+            lead.Status = LeadStatus.InvitedToApply;
+            lead.AppliedAtUtc = null;
+            lead.UpdatedAtUtc = now;
             await db.SaveChangesAsync(ct);
             await CommitAsync(transaction, ct);
-            return new(application.Id, lead.Id, "draft");
         }
-        catch (DbUpdateException)
-        {
-            await RollbackAsync(transaction);
-            db.ChangeTracker.Clear();
-            var linked = await db.Leads.AsNoTracking().SingleOrDefaultAsync(x => x.Id == leadId &&
-                x.OrganizationId == organizationId && x.RentalApplicationId != null, ct);
-            if (linked?.RentalApplicationId is long id) return new(id, leadId, "draft");
-            throw new LeadConflictException("Concurrent conversion conflict.");
-        }
+
+        var delivered = await inviteService.SendInviteEmailAsync(invitation);
+        return new(invitation.ApplicationId!.Value, leadId, "pending", delivered);
     }
 
     public async Task<PreScreenConfigurationDto> SetPreScreenConfigurationAsync(long organizationId,
@@ -932,22 +993,11 @@ public sealed class LeadService : ILeadService
     {
         (LeadStatus.New, LeadStatus.Contacted or LeadStatus.Qualified or LeadStatus.Lost) => true,
         (LeadStatus.Contacted, LeadStatus.Qualified or LeadStatus.Lost) => true,
-        (LeadStatus.Qualified, LeadStatus.ShowingScheduled or LeadStatus.Applied or LeadStatus.Lost) => true,
-        (LeadStatus.ShowingScheduled, LeadStatus.Qualified or LeadStatus.Applied or LeadStatus.Lost) => true,
+        (LeadStatus.Qualified, LeadStatus.ShowingScheduled or LeadStatus.Lost) => true,
+        (LeadStatus.ShowingScheduled, LeadStatus.Qualified or LeadStatus.Lost) => true,
         (LeadStatus.Lost, LeadStatus.New) => true,
         _ => false
     };
-
-    private static IQueryable<Lead> ApplyFilter(IQueryable<Lead> query, LeadPipelineFilter filter)
-    {
-        if (filter.Status.HasValue) query = query.Where(x => x.Status == filter.Status);
-        if (filter.OwnerUserId.HasValue) query = query.Where(x => x.OwnerUserId == filter.OwnerUserId);
-        if (filter.ListingId.HasValue) query = query.Where(x => x.ListingId == filter.ListingId);
-        if (filter.FollowUpFromUtc.HasValue) query = query.Where(x => x.NextFollowUpAtUtc >= filter.FollowUpFromUtc);
-        if (filter.FollowUpToUtc.HasValue) query = query.Where(x => x.NextFollowUpAtUtc <= filter.FollowUpToUtc);
-        if (filter.FollowUpMissing == true) query = query.Where(x => x.NextFollowUpAtUtc == null);
-        return query;
-    }
 
     private static void ValidateUtcFilter(LeadPipelineFilter filter)
     {
@@ -1027,10 +1077,9 @@ public sealed class LeadService : ILeadService
 
     private static void MarkReached(Lead lead, LeadStatus status, DateTime now)
     {
-        if (status >= LeadStatus.Contacted && status != LeadStatus.Lost) lead.ContactedAtUtc ??= now;
-        if (status >= LeadStatus.Qualified && status != LeadStatus.Lost) lead.QualifiedAtUtc ??= now;
+        if (status is LeadStatus.Contacted or LeadStatus.Qualified or LeadStatus.ShowingScheduled) lead.ContactedAtUtc ??= now;
+        if (status is LeadStatus.Qualified or LeadStatus.ShowingScheduled) lead.QualifiedAtUtc ??= now;
         if (status == LeadStatus.ShowingScheduled) lead.ShowingReachedAtUtc ??= now;
-        if (status == LeadStatus.Applied) lead.AppliedAtUtc ??= now;
     }
     private static BookShowingResult BookDto(Showing x) => new(x.Id, x.StartsAtUtc, x.EndsAtUtc);
     private static ShowingDto ShowingDto(Showing x) => new(x.Id, x.LeadId, x.ListingId, x.AvailabilityId,
@@ -1039,13 +1088,37 @@ public sealed class LeadService : ILeadService
         x.EndsAtUtc, x.TimeZoneId, x.IsDisabled, ETag(x.RowVersion));
     private static LeadTaskDto TaskDto(LeadTask x) => new(x.Id, x.AssigneeUserId, x.Title, x.DueAtUtc,
         x.Status, x.CreatedAtUtc, x.CompletedAtUtc, ETag(x.RowVersion));
-    private static LeadPipelineItem PipelineDto(Lead x) => new(x.Id, x.ListingId, x.Name, x.Email, x.Phone,
-        x.Status, x.OwnerUserId, x.AssignedTeamMemberId, x.NextFollowUpAtUtc, x.CreatedAtUtc, ETag(x.RowVersion));
-    private static LeadDetail DetailDto(Lead x, PreScreenResponse? response = null) => new(x.Id, x.ListingId, x.PropertyId, x.UnitId, x.Name,
-        x.Email, x.Phone, x.ContactVerifiedAtUtc.HasValue, x.Status, x.OwnerUserId, x.AssignedTeamMemberId,
-        x.NextFollowUpAtUtc, x.RentalApplicationId, x.CreatedAtUtc, x.UpdatedAtUtc, ETag(x.RowVersion),
-        response is null ? null : new(response.MoveInDate, response.Occupants, response.HasPets, response.Smoking,
-            response.IncomeRange, response.RequestedShowingAtUtc));
+    private static LeadPipelineItem PipelineDto(Lead x, LeadStatus status) => new(x.Id, x.ListingId, x.Name, x.Email, x.Phone,
+        status, x.OwnerUserId, x.AssignedTeamMemberId, x.NextFollowUpAtUtc, x.CreatedAtUtc, ETag(x.RowVersion));
+
+    private async Task<RentalApplication?> GetLinkedApplicationAsync(Lead lead, CancellationToken ct) =>
+        lead.RentalApplicationId.HasValue
+            ? await db.RentalApplications.AsNoTracking().SingleOrDefaultAsync(x => x.Id == lead.RentalApplicationId &&
+                x.OrganizationId == lead.OrganizationId && x.PropertyId == lead.PropertyId && x.UnitId == lead.UnitId, ct)
+            : null;
+
+    private Task<bool> HasActiveInvitationAsync(long applicationId, long organizationId, CancellationToken ct) =>
+        db.ApplicationInvites.AnyAsync(x => x.ApplicationId == applicationId && x.OrganizationId == organizationId &&
+            !x.IsUsed && x.ExpiresAt > DateTime.Now, ct);
+
+    private static LeadStatus EffectiveStatus(Lead lead, RentalApplication? application) =>
+        application?.SubmittedAt is not null ? LeadStatus.Applied
+            : lead.Status == LeadStatus.Applied ? LeadStatus.Qualified : lead.Status;
+
+    private async Task<LeadDetail> DetailDtoAsync(Lead lead, PreScreenResponse? response, CancellationToken ct)
+    {
+        var application = await GetLinkedApplicationAsync(lead, ct);
+        var canInvite = lead.ContactVerifiedAtUtc.HasValue && lead.Status != LeadStatus.Lost && lead.NormalizedEmail.Length <= 255 &&
+            (!lead.RentalApplicationId.HasValue || (application is not null && application.SubmittedAt is null &&
+                string.Equals(application.Email, lead.NormalizedEmail, StringComparison.OrdinalIgnoreCase) &&
+                (application.Status == EApplicationStatus.Draft || application.Status == EApplicationStatus.Pending &&
+                    !await HasActiveInvitationAsync(application.Id, lead.OrganizationId, ct))));
+        return new(lead.Id, lead.ListingId, lead.PropertyId, lead.UnitId, lead.Name, lead.Email, lead.Phone,
+            lead.ContactVerifiedAtUtc.HasValue, EffectiveStatus(lead, application), lead.OwnerUserId, lead.AssignedTeamMemberId,
+            lead.NextFollowUpAtUtc, lead.RentalApplicationId, lead.CreatedAtUtc, lead.UpdatedAtUtc, ETag(lead.RowVersion),
+            response is null ? null : new(response.MoveInDate, response.Occupants, response.HasPets, response.Smoking,
+                response.IncomeRange, response.RequestedShowingAtUtc), canInvite);
+    }
     private static PreScreenConfigurationDto ConfigDto(PreScreenConfiguration x) => new(x.AskMoveInDate,
         x.AskOccupants, x.AskPets, x.AskSmoking, x.AskIncomeRange, x.AskRequestedShowingTime, ETag(x.RowVersion));
     private static void ApplyConfig(PreScreenConfiguration x, PreScreenConfigurationDto value)

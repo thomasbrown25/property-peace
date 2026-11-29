@@ -119,7 +119,7 @@ namespace brownstone_hub_api.Repositories.Applications
         {
             try
             {
-                var application = await _context.RentalApplications
+                var application = await _context.RentalApplications.AsNoTracking()
                     .Include(a => a.Property)
                     .Include(a => a.Unit)
                     .Include(a => a.Landlord)
@@ -261,6 +261,21 @@ namespace brownstone_hub_api.Repositories.Applications
                     throw new KeyNotFoundException($"Application with ID {application.Id} not found.");
                 }
 
+            if (application.Status is { } requestedStatus && requestedStatus != entity.Status &&
+                (requestedStatus == EApplicationStatus.LeaseSigned || entity.Status == EApplicationStatus.LeaseSigned ||
+                 entity.ConvertedToLeaseId.HasValue && entity.Status == EApplicationStatus.Approved))
+            {
+                throw new ApplicationLeaseStatusException("Update the linked lease to change this application's leasing status.");
+            }
+
+            if (entity.ConvertedToLeaseId.HasValue &&
+                (ChangesApplicantIdentity(application.Email, entity.Email) ||
+                 ChangesApplicantIdentity(application.FirstName, entity.FirstName) ||
+                 ChangesApplicantIdentity(application.LastName, entity.LastName)))
+            {
+                throw new ApplicationLeaseStatusException("The applicant name and email cannot change while a lease is linked.");
+            }
+
             // Update status-specific fields
             if (application.Status.HasValue)
             {
@@ -311,8 +326,6 @@ namespace brownstone_hub_api.Repositories.Applications
             if (application.AdditionalNotes != null) entity.AdditionalNotes = application.AdditionalNotes;
             if (application.RejectionReason != null) entity.RejectionReason = application.RejectionReason;
             if (application.ReviewNotes != null) entity.ReviewNotes = application.ReviewNotes;
-            if (application.ConvertedToTenantId.HasValue) entity.ConvertedToTenantId = application.ConvertedToTenantId;
-            if (application.ConvertedToLeaseId.HasValue) entity.ConvertedToLeaseId = application.ConvertedToLeaseId;
             
 
             entity.UpdatedAt = DateTime.Now;
@@ -336,6 +349,9 @@ namespace brownstone_hub_api.Repositories.Applications
             }
         }
 
+        private static bool ChangesApplicantIdentity(string? proposed, string existing) =>
+            !string.IsNullOrEmpty(proposed) && !string.Equals(proposed, existing, StringComparison.Ordinal);
+
         public async Task<bool> DeleteApplication(long id)
         {
             try
@@ -345,6 +361,12 @@ namespace brownstone_hub_api.Repositories.Applications
                 {
                     return false;
                 }
+
+                if (entity.ConvertedToLeaseId.HasValue)
+                    throw new ApplicationLeaseStatusException("This application is linked to a lease and cannot be deleted.");
+                if (await _context.Leads.AnyAsync(lead => lead.RentalApplicationId == id &&
+                        lead.OrganizationId == entity.OrganizationId))
+                    throw new ApplicationLeaseStatusException("This application is linked to a lead and cannot be deleted.");
 
                 _context.RentalApplications.Remove(entity);
                 await _context.SaveChangesAsync();

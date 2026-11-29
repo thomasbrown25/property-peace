@@ -60,7 +60,6 @@ import { useSubscription, useSubscriptionStatus } from 'hooks/useSubscription';
 import { openSnackbar } from 'api/snackbar';
 import axiosServices from 'utils/axios';
 import { alpha, useTheme, Button, useMediaQuery } from '@mui/material';
-import { selectTasks } from 'store/task/task.selector';
 import { buildTodayReminders } from 'utils/taskWorkspace';
 import { readRecentlyViewedPropertyIds, resolveRecentlyViewedProperties } from 'utils/recentlyViewedProperties';
 
@@ -113,9 +112,9 @@ export default function DashboardOverview({ embedded = false }) {
   const { isLoading: tenantsLoading } = useFetchAllTenants();
   const tenants = useSelector(selectTenants);
   const { refetch: refetchAllPayments } = useFetchAllPayments();
-  useFetchTasks();
+  const { tasks, loading: tasksLoading } = useFetchTasks();
   const allPayments = useSelector(selectAllPayments);
-  const tasks = useSelector(selectTasks);
+  const tasksError = useSelector((state) => state.task?.error);
   const { subscription, loading: subLoading } = useSubscription();
   const { status: subscriptionStatus } = useSubscriptionStatus();
   const theme = useTheme();
@@ -417,6 +416,9 @@ export default function DashboardOverview({ embedded = false }) {
                 rentLoading={rentLoading}
                 rentError={Boolean(rentCollectionState.error)}
                 rentReady={summary != null}
+                maintenanceRequests={dashboardSummaryData?.maintenanceRequests?.maintenanceRequests}
+                attentionLoading={dashboardLoading || tasksLoading}
+                attentionError={Boolean(dashboardError || tasksError)}
               />
             </Grid>
 

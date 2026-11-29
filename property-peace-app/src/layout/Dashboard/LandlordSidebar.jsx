@@ -6,6 +6,7 @@ import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
 import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import AppIcon from 'components/AppIcon';
 import BrandedIcon from 'components/BrandedIcon';
+import FloatingWren from 'components/FloatingWren';
 import {
   alpha,
   Box,
@@ -184,6 +185,7 @@ export default function WrenWorkspaceSidebar({ desktopOpen, desktopWidth, mobile
       conversationsLoading={conversationsLoading}
       conversationsError={Boolean(conversationsError)}
       onArchiveConversation={archive}
+      showWrenHeading={embedded}
       status={
         propertiesStatus === 'failed'
           ? 'Failed to load properties'
@@ -404,6 +406,7 @@ function PropertyNavigation({
   conversationsLoading,
   conversationsError,
   onArchiveConversation,
+  showWrenHeading,
   status
 }) {
   const { surface, muted: propertySubtitleColor, divider, hover, selected, selectedHover, error } = useSidebarColors();
@@ -506,6 +509,14 @@ function PropertyNavigation({
       aria-label="Property navigation"
       sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, ...surface }}
     >
+      {showWrenHeading && (
+        <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 1, px: 2, pt: 1.25 }}>
+          <FloatingWren placement="sidebar" />
+          <Typography component="h2" variant="subtitle1" fontWeight={700} color="inherit">
+            Wren AI
+          </Typography>
+        </Box>
+      )}
       <ListItemButton
         component={Link}
         to={newChatPath}
@@ -1004,5 +1015,6 @@ PropertyNavigation.propTypes = {
   conversationsLoading: PropTypes.bool.isRequired,
   conversationsError: PropTypes.bool.isRequired,
   onArchiveConversation: PropTypes.func.isRequired,
+  showWrenHeading: PropTypes.bool,
   status: PropTypes.string
 };
