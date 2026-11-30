@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types';
 import { Link, useLocation } from 'react-router-dom';
 import {
+  AuditOutlined,
   CalendarOutlined,
   CreditCardOutlined,
   DashboardOutlined,
@@ -57,6 +58,7 @@ const mainItems = [
   { label: 'Payments', to: '/landlord/finances?tab=payments', icon: CreditCardOutlined, match: /^\/landlord\/(?:finances|accounting|expenses|payments)(?:\/|$)/ },
   { label: 'Maintenance', to: '/landlord/maintenances', icon: ToolOutlined, match: /^\/landlord\/(?:maintenances|maintenance)(?:\/|$)/ },
   { label: 'Wren AI', to: '/landlord/ai-center', icon: RobotOutlined, match: /^\/landlord\/ai-center(?:\/|$)/ },
+  { label: 'Checklists', to: '/landlord/checklists', icon: AuditOutlined, match: /^\/landlord\/checklists?(?:\/|$)/ },
   { label: 'Tenants', to: '/landlord/tenants', icon: UserOutlined, match: /^\/landlord\/(?:tenants|renter-profile)(?:\/|$)/ },
   { label: 'Leases', to: '/landlord/leases', icon: ProfileOutlined, match: /^\/landlord\/(?:leases|lease)(?:\/|$)/ },
   { label: 'Documents', to: '/landlord/documents', icon: FileTextOutlined, match: /^\/landlord\/(?:documents|files)(?:\/|$)/ },

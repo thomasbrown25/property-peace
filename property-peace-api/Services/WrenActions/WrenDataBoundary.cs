@@ -62,6 +62,7 @@ public static class WrenDataBoundary
         {
             ["portfolio"] = "/landlord/properties",
             ["rent-payments"] = "/landlord/payments",
+            ["rent-collection"] = "/landlord/leases?view=overdue",
             ["maintenance"] = "/landlord/maintenances",
             ["leases-applications"] = "/landlord/applications",
             ["urgent-messages"] = "/landlord/urgent-messages",
@@ -238,6 +239,7 @@ public static class WrenDataBoundary
             response.PendingConfirmation.ActionLabel = Safe(response.PendingConfirmation.ActionLabel, MaxLabelLength);
             response.PendingConfirmation.Status = Safe(response.PendingConfirmation.Status, MaxLabelLength);
             response.PendingConfirmation.Prompt = Safe(response.PendingConfirmation.Prompt, MaxStatusLength);
+            response.PendingConfirmation.ResultRoute = null;
         }
 
         return new WrenRedactionResult(response.Content, total, ProfileName(WrenRedactionProfile.GeneratedOutput), truncated);

@@ -1,3 +1,4 @@
+import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { useDispatch, useSelector } from 'react-redux';
@@ -95,6 +96,7 @@ const errorText = (error) => {
 export default function UpcomingTab({ propertyId, mutationVersion, onMutation, registrationKey, registerExport }) {
   const dispatch = useDispatch();
   const theme = useTheme();
+  const tableStyles = getFinanceTableStyles(theme);
   const { user } = useAuth();
   const { currentOrganization } = useOrganization();
   const landlordId = user?.id || user?.Id;
@@ -408,7 +410,7 @@ export default function UpcomingTab({ propertyId, mutationVersion, onMutation, r
 
       <Box
         data-testid="finance-upcoming-table"
-        sx={{ bgcolor: 'background.paper', border: `1px solid ${alpha(theme.palette.divider, 0.16)}`, borderRadius: 3, overflow: 'hidden', minHeight: 300 }}
+        sx={{ ...tableStyles.container, minHeight: 300 }}
       >
       {hasCleanupPending && (
         <Box sx={{ p: 2, pb: 0 }}>
@@ -467,25 +469,13 @@ export default function UpcomingTab({ propertyId, mutationVersion, onMutation, r
       ) : filteredEntries.length > 0 ? (
         <>
           <Box
-            sx={{
-              px: 2,
-              py: 1,
-              display: { xs: 'none', md: 'grid' },
-              gridTemplateColumns: 'minmax(230px, 1.45fr) minmax(180px, 1fr) minmax(145px, .8fr) minmax(105px, .58fr) minmax(130px, .7fr)',
-              gap: 2,
-              bgcolor: alpha(theme.palette.primary.main, 0.025),
-              borderBottom: `1px solid ${alpha(theme.palette.divider, 0.12)}`
-            }}
+            sx={{ ...tableStyles.header, gridTemplateColumns: financeGridColumns.upcoming }}
           >
             {['Schedule', 'Property', 'Timing', 'Amount', 'Actions'].map((label, index) => (
               <Typography
                 key={label}
                 sx={{
-                  fontSize: '0.68rem',
-                  fontWeight: 750,
-                  letterSpacing: 0.55,
-                  textTransform: 'uppercase',
-                  color: 'text.secondary',
+                  ...tableStyles.heading,
                   textAlign: index === 3 ? 'right' : 'left'
                 }}
               >

@@ -14,6 +14,9 @@ public sealed class WrenActionPolicyTests
         { WrenActionTypes.ReadMaintenance, WrenActionCategory.ReadOnly, false, true },
         { WrenActionTypes.ReadLeasesApplications, WrenActionCategory.ReadOnly, false, true },
         { WrenActionTypes.ReadUrgentMessages, WrenActionCategory.ReadOnly, false, true },
+        { WrenActionTypes.CreateMaintenanceRequest, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.UpdateMaintenanceStatus, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.AssignMaintenanceVendor, WrenActionCategory.ReversibleMutation, true, true },
         { WrenActionTypes.DraftMaintenanceTroubleshooting, WrenActionCategory.Draft, false, true },
         { WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, WrenActionCategory.ReversibleMutation, true, false },
         { WrenActionTypes.DraftLeadFollowUp, WrenActionCategory.Draft, false, true },
@@ -67,6 +70,9 @@ public sealed class WrenActionPolicyTests
     [InlineData(WrenActionTypes.ReadMaintenance, OrganizationRole.Viewer, null)]
     [InlineData(WrenActionTypes.ReadLeasesApplications, OrganizationRole.Viewer, null)]
     [InlineData(WrenActionTypes.ReadUrgentMessages, OrganizationRole.Viewer, null)]
+    [InlineData(WrenActionTypes.CreateMaintenanceRequest, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.UpdateMaintenanceStatus, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.AssignMaintenanceVendor, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.DraftMaintenanceTroubleshooting, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.DraftLeadFollowUp, OrganizationRole.Manager, OrganizationPermission.ManageTenants)]

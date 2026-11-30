@@ -105,18 +105,35 @@ namespace brownstone_hub_api.Services.AICopilotService
                 .Where(x => x.ConversationId == conversationId &&
                     x.OrganizationId == organizationId && x.UserId == userId)
                 .ToDictionaryAsync(x => x.Id, cancellationToken);
-            foreach (var pending in conversation.Messages.Where(x => x.PendingConfirmation != null)
-                .Select(x => x.PendingConfirmation!))
-            {
-                if (confirmations.TryGetValue(pending.Id, out var current))
-                    pending.Status = current.Status;
-            }
-
+            var draftDisplays = await ReadMaintenanceDraftDisplaysAsync(organizationId, userId, conversation.PropertyId,
+                confirmations.Values, cancellationToken);
+            var confirmationRoutes = await ReadMaintenanceConfirmationRoutesAsync(confirmations.Values, organizationId, userId,
+                cancellationToken);
             conversation.Title = WrenDataBoundary.Redact(conversation.Title,
                 WrenRedactionProfile.GeneratedOutput, sensitiveValues, WrenDataBoundary.MaxLabelLength).Text;
             foreach (var message in conversation.Messages)
-                SanitizeStoredMessage(message, sensitiveValues,
-                    maintenanceEvidence.GetValueOrDefault(message.Id) != null ? maintenanceDisplayValues : null);
+            {
+                IEnumerable<string?>? allowedDisplayValues = maintenanceEvidence.GetValueOrDefault(message.Id) != null
+                    ? maintenanceDisplayValues : null;
+                if (message.PendingConfirmation is { } draft && draftDisplays.TryGetValue(draft.Id, out var display))
+                {
+                    foreach (var item in message.Items)
+                    {
+                        if (item.Title == "Property") item.Detail = display.Property;
+                        if (item.Title == "Unit") item.Detail = display.Unit;
+                    }
+                    allowedDisplayValues = (allowedDisplayValues ?? []).Concat([display.Property, display.Unit]);
+                }
+                SanitizeStoredMessage(message, sensitiveValues, allowedDisplayValues);
+                if (message.PendingConfirmation is not { } pending) continue;
+                if (!confirmations.TryGetValue(pending.Id, out var current))
+                {
+                    message.PendingConfirmation = null;
+                    continue;
+                }
+                pending.Status = current.Status;
+                pending.ResultRoute = confirmationRoutes.GetValueOrDefault(current.Id);
+            }
 
             return ServiceResponse<WrenConversationDto>.CreateSuccess(conversation);
         }
@@ -189,8 +206,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             if (confirmation.Status != "pending")
             {
                 await PersistConfirmationReplayAuditAsync(confirmation, organizationId, userId, cancellationToken);
-                return ServiceResponse<WrenConfirmationResultDto>.CreateSuccess(ToConfirmationResult(confirmation,
-                    confirmation.ResolutionMessage ?? "This request has already been resolved.", sensitiveValues));
+                return ServiceResponse<WrenConfirmationResultDto>.CreateSuccess(await BuildConfirmationResultAsync(confirmation,
+                    confirmation.ResolutionMessage ?? "This request has already been resolved.", sensitiveValues, cancellationToken));
             }
 
             var authorization = await AuthorizeWrenActionAsync(
@@ -228,10 +245,14 @@ namespace brownstone_hub_api.Services.AICopilotService
                 outcome = "declined";
                 message = "The action was declined and was not run.";
             }
+            else if (MaintenanceConfirmationOperation(confirmation.ActionType) is { } operation &&
+                authorization.Action.ConfirmationRequired && _maintenanceCommands != null && _maintenanceApi != null)
+            {
+                return await ConfirmMaintenanceActionAsync(confirmation, operation, sensitiveValues, cancellationToken);
+            }
             else
             {
-                // Mutation executors remain disabled. An enabled read/draft action reaching a stored
-                // confirmation is an invalid state and must not become an execution path.
+                // Only explicitly bound actions may execute from a persisted confirmation.
                 confirmation.Status = "failed";
                 outcome = "no_executor";
                 message = WrenActionErrorCodes.Unavailable;
@@ -265,8 +286,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                     .SingleAsync(x => x.Id == confirmationId && x.OrganizationId == organizationId && x.UserId == userId, cancellationToken);
                 if (current.Status == "pending") throw;
                 await PersistConfirmationReplayAuditAsync(current, organizationId, userId, cancellationToken);
-                return ServiceResponse<WrenConfirmationResultDto>.CreateSuccess(ToConfirmationResult(current,
-                    current.ResolutionMessage ?? "This request was resolved by another request.", sensitiveValues));
+                return ServiceResponse<WrenConfirmationResultDto>.CreateSuccess(await BuildConfirmationResultAsync(current,
+                    current.ResolutionMessage ?? "This request was resolved by another request.", sensitiveValues, cancellationToken));
             }
 
             return ServiceResponse<WrenConfirmationResultDto>.CreateSuccess(ToConfirmationResult(confirmation, message,

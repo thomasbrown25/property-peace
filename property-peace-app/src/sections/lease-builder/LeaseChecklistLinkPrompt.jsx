@@ -4,14 +4,14 @@ import useSWR from 'swr';
 import { openSnackbar } from 'api/snackbar';
 import { linkTransitionChecklistLease, listLinkableTransitionChecklists } from 'api/leaseTransitionChecklists';
 import { useOrganization } from 'contexts/OrganizationContext';
-import { formatHandoffProgress, handoffTitle } from 'utils/leaseTransitionChecklists.mjs';
+import { formatHandoffProgress, getHandoffItems, handoffTitle } from 'utils/leaseTransitionChecklists.mjs';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 function checklistLabel(checklist) {
   const date = new Date(checklist.createdAt);
   const started = checklist.createdAt && Number.isFinite(date.valueOf()) ? dateFormat.format(date) : `Checklist ${checklist.id}`;
-  const { done, total } = formatHandoffProgress(checklist.items ?? []);
+  const { done, total } = formatHandoffProgress(getHandoffItems(checklist));
   const report = checklist.conditionReportId ? ' · Condition report attached' : '';
   return `${started} · ${done} of ${total} tasks done${report}`;
 }

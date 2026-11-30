@@ -172,6 +172,13 @@ const DEFAULT_SUBSCRIPTION_STATUS = {
   trialDaysRemaining: null
 };
 
+export function isSubscriptionPaused(status) {
+  const subscription = status?.subscription;
+  if (subscription?.status === 'Paused') return true;
+  if (!subscription?.pausedAtPeriodEnd) return false;
+  return !status.hasActiveSubscription || Boolean(subscription.currentPeriodEnd && new Date(subscription.currentPeriodEnd) <= new Date());
+}
+
 export function useSubscriptionStatus() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);

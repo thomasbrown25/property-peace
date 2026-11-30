@@ -23,6 +23,10 @@ namespace brownstone_hub_api.Controllers
         public async Task<IActionResult> LinkToLease(long id, [FromBody] LinkLeaseTransitionChecklistDto dto) => ToResult(await service.LinkToLease(id, dto));
         [HttpPut("{id:long}/items/{key}")]
         public async Task<IActionResult> UpdateItem(long id, string key, [FromBody] UpdateLeaseTransitionChecklistItemDto dto) => ToResult(await service.UpdateItem(id, key, dto));
+        [HttpPut("{id:long}/handoff-schedule")]
+        public async Task<IActionResult> SaveHandoffSchedule(long id, [FromBody] SaveHandoffScheduleDto dto) => ToResult(await service.SaveHandoffSchedule(id, dto));
+        [HttpPost("{id:long}/handoff-schedule/email")]
+        public async Task<IActionResult> EmailHandoffSchedule(long id, [FromBody] SendHandoffScheduleEmailDto dto) => ToResult(await service.EmailHandoffSchedule(id, dto));
         [HttpPut("{id:long}/condition-report")]
         public async Task<IActionResult> LinkConditionReport(long id, [FromBody] LinkConditionReportDto dto) => ToResult(await service.LinkConditionReport(id, dto));
         [HttpDelete("{id:long}/condition-report")]

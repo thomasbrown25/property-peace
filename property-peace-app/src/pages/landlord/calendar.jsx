@@ -18,6 +18,7 @@ import {
 } from 'date-fns';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
+import useSWR from 'swr';
 import { selectDashboardSummary } from 'store/dashboard/dashboard.selector';
 import { selectAllPayments } from 'store/payment/payment.selector';
 import { selectTasks } from 'store/task/task.selector';
@@ -26,10 +27,13 @@ import useFetchTasks from 'hooks/useFetchTasks';
 import useFetchProperties from 'hooks/useFetchProperties';
 import useFetchAllPayments from 'hooks/useFetchAllPayments';
 import { checklistAPI } from 'api';
+import { listTransitionChecklists } from 'api/leaseTransitionChecklists';
 import { getRecurringExpenses } from 'api/recurringExpense';
+import { useOrganization } from 'contexts/OrganizationContext';
 import useAuth from 'hooks/useAuth';
 import TaskEditorDrawer from 'sections/landlord/tasks/TaskEditorDrawer';
 import { buildRecurringExpenseTaskEvents } from 'utils/taskWorkspace';
+import { formatZonedDateTime } from 'utils/leads';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -156,7 +160,7 @@ function expandRecurring(task, viewStart, viewEnd) {
   return instances;
 }
 
-function buildEvents(properties, allPayments, dashboardSummary, tasks, inspections, recurringExpenses, viewStart, viewEnd) {
+function buildEvents(properties, allPayments, dashboardSummary, tasks, inspections, handoffs, recurringExpenses, viewStart, viewEnd) {
   const events = [];
   const today = startOfDay(new Date());
 
@@ -258,6 +262,28 @@ function buildEvents(properties, allPayments, dashboardSummary, tasks, inspectio
       status: date < today ? 'Completed' : 'Upcoming',
       typeParam: typeLabel === 'Move-out' ? 'move-out' : 'move-in',
       inspection
+    });
+  });
+
+  (handoffs || []).forEach(handoff => {
+    const { handoffSchedule, id, leaseId, phase, propertyId, propertyName, unitId, unitName } = handoff;
+    if (phase !== 'moveIn' || !handoffSchedule?.pickupAt) return;
+    const date = parseISO(handoffSchedule.pickupAt);
+    if (Number.isNaN(date.getTime()) || date < viewStart || date > viewEnd) return;
+    events.push({
+      id: `handoff-${id}`,
+      title: `Key pickup · ${propertyName || 'Property'}`,
+      date,
+      category: 'Lease',
+      source: 'handoff',
+      handoffId: id,
+      propertyId,
+      unitId,
+      unitName,
+      leaseId,
+      pickupLocation: handoffSchedule.location,
+      pickupTimeZone: handoffSchedule.timeZone,
+      status: handoff.items?.some(item => item.key === 'access-devices' && item.status === 'done') ? 'Completed' : 'Scheduled'
     });
   });
 
@@ -590,11 +616,13 @@ function EventDetailsDrawer({ event, onClose, onEditTask, onDeleteTask, onNaviga
     : `/landlord/checklists/property/${checklistPropertyId}`;
   const categoryLabel = event?.category === 'RentPayment'
     ? 'Rent & payment'
+    : event?.source === 'handoff' ? 'Move-in handoff'
     : event?.category === 'Inspection' ? 'Condition report' : event?.category;
   const destination = event?.category === 'RentPayment'
     ? (event.leaseId ? `/landlord/leases/${event.leaseId}/payment-history` : '/landlord/finances?tab=payments')
     : event?.source === 'recurring-expense' ? '/landlord/finances?tab=expenses'
     : event?.category === 'Maintenance' && event.maintenanceId ? `/landlord/maintenance/${event.maintenanceId}`
+    : event?.source === 'handoff' ? `/landlord/checklists/handoff/${event.handoffId}`
     : event?.category === 'Lease' && event.leaseId ? `/landlord/leases/${event.leaseId}`
     : event?.source === 'inspection' && checklistPropertyId
       ? (checklistId ? `${checklistBase}/checklist/${checklistId}` : checklistBase)
@@ -639,8 +667,9 @@ function EventDetailsDrawer({ event, onClose, onEditTask, onDeleteTask, onNaviga
               {event.title}
             </Typography>
             <Typography sx={{ mt: 0.75, color: 'text.secondary', fontWeight: 500 }}>
-              {format(event.date, 'EEEE, MMMM d, yyyy · h:mm a')}
+              {event.pickupTimeZone ? formatZonedDateTime(event.date.toISOString(), event.pickupTimeZone) : format(event.date, 'EEEE, MMMM d, yyyy · h:mm a')}
             </Typography>
+            {event.pickupLocation && <Typography color="text.secondary" sx={{ mt: 0.75 }}>{event.pickupLocation}</Typography>}
           </Box>
 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -671,7 +700,7 @@ function EventDetailsDrawer({ event, onClose, onEditTask, onDeleteTask, onNaviga
             onClick={() => onNavigate(destination)}
             sx={{ alignSelf: 'flex-start', px: 2.5, fontWeight: 800 }}
           >
-            {event.source === 'recurring-expense' ? 'View expenses' : event.category === 'RentPayment' ? 'View payments' : event.category === 'Maintenance' ? 'View request' : event.source === 'inspection' ? 'Open checklist' : 'View lease'}
+            {event.source === 'recurring-expense' ? 'View expenses' : event.category === 'RentPayment' ? 'View payments' : event.category === 'Maintenance' ? 'View request' : ['inspection', 'handoff'].includes(event.source) ? 'Open checklist' : 'View lease'}
           </Button> : null}
         </Stack>
       </Stack>}
@@ -683,6 +712,7 @@ function EventDetailsDrawer({ event, onClose, onEditTask, onDeleteTask, onNaviga
 
 export default function CalendarPage() {
   const { user } = useAuth();
+  const { currentOrganization } = useOrganization();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const dispatch = useDispatch();
@@ -709,6 +739,13 @@ export default function CalendarPage() {
   const allPayments      = useSelector(selectAllPayments);
   const dashboardSummary = useSelector(selectDashboardSummary);
   const tasks            = useSelector(selectTasks);
+  const userId = user?.id ?? user?.Id;
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
+  const { data: handoffs } = useSWR(
+    userId && organizationId ? ['calendar-handoffs', userId, organizationId] : null,
+    () => listTransitionChecklists(),
+    { shouldRetryOnError: false }
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -779,8 +816,8 @@ export default function CalendarPage() {
 
   // All events
   const allEvents = useMemo(() =>
-    buildEvents(properties, allPayments, dashboardSummary, tasks, inspections, recurringExpenses, viewStart, viewEnd),
-    [properties, allPayments, dashboardSummary, tasks, inspections, recurringExpenses, viewStart, viewEnd]
+    buildEvents(properties, allPayments, dashboardSummary, tasks, inspections, handoffs, recurringExpenses, viewStart, viewEnd),
+    [properties, allPayments, dashboardSummary, tasks, inspections, handoffs, recurringExpenses, viewStart, viewEnd]
   );
 
   // Filtered

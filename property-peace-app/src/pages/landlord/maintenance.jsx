@@ -6,6 +6,7 @@ import useAuth from 'hooks/useAuth';
 import useFetchProperties from 'hooks/useFetchProperties';
 import { useDrawer } from 'contexts/DrawerContext';
 import { useOrganization } from 'contexts/OrganizationContext';
+import { WREN_MAINTENANCE_CONFIRMED_EVENT } from 'contexts/WrenConversationContext';
 import axiosServices from 'utils/axios';
 import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import ConversationTimelinePanel from 'components/conversation/ConversationTimelinePanel';
@@ -31,8 +32,10 @@ export default function MaintenancePage() {
   const [dataWarnings, setDataWarnings] = useState([]); const [assignees, setAssignees] = useState([]);
   const [assignmentDrawerOpen, setAssignmentDrawerOpen] = useState(false); const [scheduleDrawerOpen, setScheduleDrawerOpen] = useState(false);
   const loadSequence = useRef(0);
+  const pendingWrenRefresh = useRef(null);
 
   const load = useCallback(async () => {
+    pendingWrenRefresh.current = null;
     const sequence = ++loadSequence.current;
     setLoading(true); setError('');
     try {
@@ -50,6 +53,26 @@ export default function MaintenancePage() {
     load();
     return () => { loadSequence.current += 1; };
   }, [load]);
+  useEffect(() => {
+    const organizationId = currentOrganization?.id;
+    if (organizationId == null) return;
+    const isCurrentRequest = (detail) => detail?.organizationId === String(organizationId)
+      && detail.maintenanceRequestId === String(maintenanceId);
+    const refresh = () => {
+      if (!isCurrentRequest(pendingWrenRefresh.current) || loading || busy || assignmentDrawerOpen || scheduleDrawerOpen) return;
+      void load();
+    };
+    const onWrenConfirmation = ({ detail }) => {
+      if (!isCurrentRequest(detail)) return;
+      pendingWrenRefresh.current = detail;
+      refresh();
+    };
+
+    refresh();
+    window.addEventListener(WREN_MAINTENANCE_CONFIRMED_EVENT, onWrenConfirmation);
+    return () => window.removeEventListener(WREN_MAINTENANCE_CONFIRMED_EVENT, onWrenConfirmation);
+  }, [assignmentDrawerOpen, busy, currentOrganization?.id, load, loading, maintenanceId, scheduleDrawerOpen]);
+
   useEffect(() => {
     if (role !== 'manager' || !currentOrganization?.id || !userId) return;
     let active = true;

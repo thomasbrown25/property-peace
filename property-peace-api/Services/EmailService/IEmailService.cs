@@ -3,6 +3,8 @@ namespace brownstone_hub_api.Services.EmailService
     public sealed record EmailSubmissionResult(bool Accepted, string Provider, string? ProviderMessageId,
         string? ErrorCode = null, string? ErrorDetail = null, bool Retryable = true)
     {
+        public const string UnknownOutcomeErrorCode = "submission_outcome_unknown";
+
         public static implicit operator EmailSubmissionResult(bool accepted) =>
             new(accepted, "unknown", null, accepted ? null : "submission_failed");
     }

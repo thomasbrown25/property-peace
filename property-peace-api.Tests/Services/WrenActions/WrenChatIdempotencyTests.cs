@@ -12,6 +12,7 @@ using brownstone_hub_api.Repositories.Tenants;
 using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Services.ActionSuppressionService;
 using brownstone_hub_api.Services.AICopilotService;
+using brownstone_hub_api.Services.RentCollectionService;
 using brownstone_hub_api.Services.OpenAIService;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -283,6 +284,6 @@ public sealed class WrenChatIdempotencyTests
             properties.Object, Mock.Of<ITenantRepository>(), Mock.Of<ILeaseRepository>(),
             Mock.Of<IPaymentRepository>(), Mock.Of<IMaintenanceRequestRepository>(), Mock.Of<IApplicationRepository>(),
             Mock.Of<IChecklistRepository>(), Mock.Of<IConversationRepository>(), Mock.Of<IActionSuppressionService>(),
-            Mock.Of<IUserRepository>(), db, model, NullLogger<AICopilotService>.Instance);
+            Mock.Of<IUserRepository>(), db, model, NullLogger<AICopilotService>.Instance, Mock.Of<IRentCollectionService>(MockBehavior.Strict));
     }
 }

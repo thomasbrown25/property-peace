@@ -16,6 +16,10 @@ export const listLinkableTransitionChecklists = (leaseId, phase) => readResult(
 export const linkTransitionChecklistLease = (id, leaseId) => readResult(axiosServices.put(`${transitionPath}/${id}/lease`, { leaseId }));
 export const getTransitionChecklist = (id) => readResult(axiosServices.get(`${transitionPath}/${id}`));
 export const startTransitionChecklist = (input) => readResult(axiosServices.post(transitionPath, input));
+export const saveHandoffSchedule = (id, input) => readResult(axiosServices.put(`${transitionPath}/${id}/handoff-schedule`, input));
+export const emailHandoffSchedule = (id, scheduleRevision) => readResult(
+  axiosServices.post(`${transitionPath}/${id}/handoff-schedule/email`, { scheduleRevision })
+);
 export const saveTransitionItem = (id, key, status, notApplicableReason) => readResult(
   axiosServices.put(`${transitionPath}/${id}/items/${encodeURIComponent(key)}`, { status, notApplicableReason })
 );

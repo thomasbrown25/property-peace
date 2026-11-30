@@ -44,6 +44,34 @@ test('chat and streaming requests include the caller-owned clientRequestId', asy
   ]);
 });
 
+test('Wren sends the current maintenance request as optional context for text and voice turns', async () => {
+  const requests = [];
+  const api = new AIFollowUpAPI({
+    post: async (url, body) => requests.push({ url, body }),
+    streamNdjson: async (url, body, options) => requests.push({ url, body, options })
+  });
+  const contextMaintenanceRequestId = '9007199254740993';
+  const message = 'Which property is this for?';
+
+  await api.chat(message, 42, 'maintenance-text', { contextMaintenanceRequestId });
+  await api.streamChat(message, 42, 'maintenance-voice', { contextMaintenanceRequestId, organizationId: 3, voiceMode: true });
+  await api.streamChat(message, 42, 'after-navigation', { contextMaintenanceRequestId: null, contextPropertyId: '8', organizationId: 3 });
+
+  assert.deepEqual(requests, [
+    { url: '/api/ai-copilot/chat', body: { message, conversationId: 42, clientRequestId: 'maintenance-text', contextMaintenanceRequestId } },
+    {
+      url: '/api/ai-copilot/chat/stream',
+      body: { message, conversationId: 42, clientRequestId: 'maintenance-voice', contextMaintenanceRequestId, voiceMode: true },
+      options: { organizationId: 3 }
+    },
+    {
+      url: '/api/ai-copilot/chat/stream',
+      body: { message, conversationId: 42, clientRequestId: 'after-navigation', contextPropertyId: '8' },
+      options: { organizationId: 3 }
+    }
+  ]);
+});
+
 test('AI Center request attempt API is available to browser code', () => {
   assert.equal(typeof createWrenChatRequestAttempt, 'function');
 });

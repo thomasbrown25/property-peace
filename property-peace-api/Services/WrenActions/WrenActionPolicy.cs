@@ -49,6 +49,12 @@ public static class WrenActionPolicy
             [WrenActionTypes.ReadLeasesApplications] = Enabled(WrenActionTypes.ReadLeasesApplications, WrenActionCategory.ReadOnly, OrganizationRole.Viewer),
             [WrenActionTypes.ReadUrgentMessages] = Enabled(WrenActionTypes.ReadUrgentMessages, WrenActionCategory.ReadOnly, OrganizationRole.Viewer),
             [WrenActionTypes.ReadTenantContacts] = Enabled(WrenActionTypes.ReadTenantContacts, WrenActionCategory.ReadOnly, OrganizationRole.Viewer),
+            [WrenActionTypes.CreateMaintenanceRequest] = Enabled(WrenActionTypes.CreateMaintenanceRequest, WrenActionCategory.ReversibleMutation,
+                OrganizationRole.Manager, OrganizationPermission.ManageMaintenance, confirmationRequired: true),
+            [WrenActionTypes.UpdateMaintenanceStatus] = Enabled(WrenActionTypes.UpdateMaintenanceStatus, WrenActionCategory.ReversibleMutation,
+                OrganizationRole.Manager, OrganizationPermission.ManageMaintenance, confirmationRequired: true),
+            [WrenActionTypes.AssignMaintenanceVendor] = Enabled(WrenActionTypes.AssignMaintenanceVendor, WrenActionCategory.ReversibleMutation,
+                OrganizationRole.Manager, OrganizationPermission.ManageMaintenance, confirmationRequired: true),
             [WrenActionTypes.DraftMaintenanceTroubleshooting] = Enabled(WrenActionTypes.DraftMaintenanceTroubleshooting, WrenActionCategory.Draft, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance),
             [WrenActionTypes.RecordMaintenanceTroubleshootingOutcome] = Blocked(WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, WrenActionCategory.ReversibleMutation, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance),
             [WrenActionTypes.DraftLeadFollowUp] = Enabled(WrenActionTypes.DraftLeadFollowUp, WrenActionCategory.Draft, OrganizationRole.Manager, OrganizationPermission.ManageTenants),
@@ -86,8 +92,8 @@ public static class WrenActionPolicy
 
     private static WrenActionDecision Enabled(
         string actionType, WrenActionCategory category, OrganizationRole role,
-        OrganizationPermission? permission = null) =>
-        new(actionType, category, true, false, true, new OrganizationAuthorityRequirement(role, permission));
+        OrganizationPermission? permission = null, bool confirmationRequired = false) =>
+        new(actionType, category, true, confirmationRequired, true, new OrganizationAuthorityRequirement(role, permission));
 
     private static WrenActionDecision Blocked(
         string actionType, WrenActionCategory category, OrganizationRole role,

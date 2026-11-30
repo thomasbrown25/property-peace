@@ -97,11 +97,14 @@ public sealed partial class MaintenanceRequestApiService(
         var actor = await actors.GetCurrentAsync(cancellationToken);
         if (actor is null) return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.Unauthorized, "Authentication is required.");
         if (!actor.IsTenant && !actor.IsLandlord) return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.NotFound, "Maintenance request not found.");
-        if (dto.PropertyId <= 0 || dto.UnitId <= 0 || string.IsNullOrWhiteSpace(dto.Description) ||
+        if (dto.PropertyId <= 0 || dto.UnitId is <= 0 || (actor.IsTenant && dto.UnitId is null) || string.IsNullOrWhiteSpace(dto.Description) ||
             dto.Description.Trim().Length > 4000 || dto.Location?.Trim().Length > 500 || dto.PreferredWindows?.Count > 10)
-            return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.BadRequest, "Property, unit, and description are required.");
+            return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.BadRequest,
+                actor.IsTenant ? "Property, unit, and description are required." : "A valid property and description are required.");
         if (dto.Signals is null || dto.Signals.Any(signal => !Enum.IsDefined(signal)) || dto.PreferredWindows is null || dto.PreferredWindows.Any(window => window.EndsAtUtc <= window.StartsAtUtc))
             return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.BadRequest, "Structured intake is invalid.");
+        if (!actor.IsTenant && dto.Priority is { } requestedPriority && !Enum.IsDefined(requestedPriority))
+            return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.BadRequest, "Maintenance priority is invalid.");
 
         long? tenantId = null;
         long? leaseId = null;
@@ -127,19 +130,22 @@ public sealed partial class MaintenanceRequestApiService(
         }
         else
         {
-            // Authorize against the property linked to this exact unit, not client-supplied organization or lease data.
-            var managerScope = await db.Units
-                .Where(unit => unit.Id == dto.UnitId && unit.PropertyId == dto.PropertyId &&
-                    (unit.Property.LandlordId == actor.UserId ||
-                     unit.Property.OrganizationId != null && db.OrganizationMembers.Any(member =>
-                         member.OrganizationId == unit.Property.OrganizationId && member.UserId == actor.UserId &&
+            var managerScope = await db.Properties
+                .Where(property => property.Id == dto.PropertyId && !property.IsDeleted &&
+                    (property.LandlordId == actor.UserId ||
+                     property.OrganizationId != null && db.OrganizationMembers.Any(member =>
+                         member.OrganizationId == property.OrganizationId && member.UserId == actor.UserId &&
                          member.IsActive && member.CanManageMaintenance)))
-                .Select(unit => new { UnitName = unit.Name, unit.Property.OrganizationId })
+                .Select(property => new
+                {
+                    property.OrganizationId,
+                    UnitName = property.Units.Where(unit => unit.Id == dto.UnitId).Select(unit => unit.Name).FirstOrDefault()
+                })
                 .SingleOrDefaultAsync(cancellationToken);
-            if (managerScope is null)
+            if (managerScope is null || (dto.UnitId.HasValue && managerScope.UnitName is null))
                 return MaintenanceApiResult<MaintenanceRequestDetailDto>.Error(MaintenanceApiResultCode.NotFound, "Maintenance request scope not found.");
             organizationId = managerScope.OrganizationId;
-            unitName = managerScope.UnitName;
+            unitName = managerScope.UnitName ?? string.Empty;
         }
 
         var normalizedDescription = dto.Description.Trim();
@@ -155,6 +161,9 @@ public sealed partial class MaintenanceRequestApiService(
             ? (normalizedDescription.Length <= 60 ? normalizedDescription : normalizedDescription[..57].TrimEnd() + "...")
             : dto.Title.Trim();
         if (title.Length > 100) title = title[..100];
+        var priority = triage.Urgency == MaintenanceUrgency.Routine
+            ? (actor.IsTenant ? EMaintenancePriority.Medium : dto.Priority ?? EMaintenancePriority.Medium)
+            : EMaintenancePriority.High;
 
         var request = new MaintenanceRequest
         {
@@ -169,7 +178,7 @@ public sealed partial class MaintenanceRequestApiService(
             Description = normalizedDescription,
             LocationDetails = normalizedLocation,
             Status = EMaintenanceStatus.Reported,
-            Priority = triage.Urgency == MaintenanceUrgency.Routine ? EMaintenancePriority.Medium : EMaintenancePriority.High,
+            Priority = priority,
             Urgency = triage.Urgency,
             StructuredIntakeJson = JsonSerializer.Serialize(new
             {

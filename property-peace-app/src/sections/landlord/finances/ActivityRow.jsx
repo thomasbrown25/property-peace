@@ -2,6 +2,7 @@ import PropTypes from 'prop-types';
 import { alpha, Box, Chip, Stack, TableCell, TableRow, Typography, useTheme } from '@mui/material';
 
 import { formatMoneyCenterDate } from 'utils/moneyCenter';
+import { getFinanceTableStyles } from './financeTableStyles';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const entryType = (entry) => entry.direction === 'cameIn' ? 'Income' : 'Expense';
@@ -24,6 +25,7 @@ const keyboardAction = (action) => ({
 
 export default function ActivityRow({ entry, mobile, onSelect }) {
   const theme = useTheme();
+  const rowStyle = getFinanceTableStyles(theme).row;
   const type = entryType(entry);
   const activityBalance = entry.runningBalance == null ? 'Unavailable' : money.format(Number(entry.runningBalance) || 0);
   const tone = entry.direction === 'cameIn' ? 'success' : 'error';
@@ -37,7 +39,7 @@ export default function ActivityRow({ entry, mobile, onSelect }) {
         {...keyboardAction(openDetails)}
         aria-label={`Open ${type.toLowerCase()} activity details for ${entry.description}`}
         sx={{
-          width: '100%', p: 1.5, border: `1px solid ${alpha(theme.palette.divider, 0.18)}`, borderRadius: 2,
+          ...rowStyle, width: '100%', border: 0, borderBottom: rowStyle.borderBottom,
           bgcolor: 'background.paper', color: 'text.primary', textAlign: 'left', font: 'inherit', cursor: 'pointer',
           '&:focus-visible': { outline: `3px solid ${alpha(theme.palette.primary.main, 0.3)}`, outlineOffset: 2 }
         }}
@@ -49,7 +51,7 @@ export default function ActivityRow({ entry, mobile, onSelect }) {
           </Box>
           <Typography fontWeight={750} color={`${tone}.main`} whiteSpace="nowrap">{signedMoney(entry.signedAmount)}</Typography>
         </Stack>
-        <Stack direction="row" justifyContent="space-between" alignItems="flex-end" spacing={1.5} sx={{ mt: 1.25 }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="flex-end" spacing={1.5} sx={{ mt: 0.75 }}>
           <Box>
             <Chip size="small" label={type} color={tone} variant="outlined" />
             <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.7 }}>
@@ -67,12 +69,16 @@ export default function ActivityRow({ entry, mobile, onSelect }) {
 
   return (
     <TableRow
-      hover
       role="button"
       tabIndex={0}
       {...keyboardAction(openDetails)}
       aria-label={`Open ${type.toLowerCase()} activity details for ${entry.description}`}
-      sx={{ cursor: 'pointer', '&:focus-visible': { outline: `3px solid ${alpha(theme.palette.primary.main, 0.3)}`, outlineOffset: -3 } }}
+      sx={{
+        ...rowStyle,
+        cursor: 'pointer',
+        '& > .MuiTableCell-body': { py: 0.75, borderBottom: rowStyle.borderBottom },
+        '&:focus-visible': { outline: `3px solid ${alpha(theme.palette.primary.main, 0.3)}`, outlineOffset: -3 }
+      }}
     >
       <TableCell>
         <Typography fontWeight={700}>{entry.description}</Typography>

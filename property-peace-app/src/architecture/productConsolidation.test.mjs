@@ -161,11 +161,14 @@ test('retired standalone finance modules are absent and no production source ref
 
 test('Wren starter prompts and composer fail closed when the runtime is unavailable', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
+  const session = await source('contexts/WrenConversationContext.jsx');
 
   assert.doesNotMatch(aiCenter, /settings\?tab=aiSummary|Wren settings/);
   assert.doesNotMatch(aiCenter, /Property Peace data reviewed/);
-  assert.match(aiCenter, /const chatSendBlocked = !aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| thinking \|\| conversationLoading/);
-  assert.match(aiCenter, /if \(!prompt \|\| chatSendBlocked\) return/);
+  assert.match(session, /const chatUnavailable = !aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| conversationLoading \|\| chatArchived/);
+  assert.match(session, /const chatSendBlocked = chatUnavailable \|\| thinking/);
+  assert.match(session, /if \(!prompt \|\| chatUnavailable \|\| streamAbortRef\.current\) return/);
+  assert.match(session, /useWrenVoice\(\{\s+enabled: !chatUnavailable && !summaryLoading/);
   assert.match(aiCenter, /disabled=\{chatSendBlocked\}\s+onClick=\{\(\) => handleSend\(starter\.prompt\)\}/);
   assert.match(aiCenter, /disabled=\{!aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| summaryLoading \|\| conversationLoading/);
   assert.match(aiCenter, /disabled=\{chatSendBlocked \|\| !input\.trim\(\)\}/);
@@ -185,6 +188,8 @@ test('Wren sidebar quick questions send the same prompts as the welcome screen',
 test('Wren property scope is attached to the composer and opens a searchable menu above it', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
   const sidebar = await source('layout/Dashboard/LandlordSidebar.jsx');
+  const launcher = await source('layout/Dashboard/WrenLauncher.jsx');
+  const session = await source('contexts/WrenConversationContext.jsx');
 
   assert.doesNotMatch(aiCenter, /Wren AI workspace|Workspace details/);
   assert.match(aiCenter, /aria-label=\{`Property scope: \$\{selectedScopeLabel\}`\}/);
@@ -193,24 +198,50 @@ test('Wren property scope is attached to the composer and opens a searchable men
   assert.match(aiCenter, /anchorOrigin=\{\{ vertical: 'top', horizontal: 'left' \}\}/);
   assert.match(aiCenter, /transformOrigin=\{\{ vertical: 'bottom', horizontal: 'left' \}\}/);
   assert.match(sidebar, /const newChatPath = '\/landlord\/ai-center\?new=1'/);
+  assert.match(launcher, /aria-label="New Wren chat"[^\n]*onClick=\{\(\) => startNewConversation\(\)\}/);
+  assert.match(session, /initialSelectionPendingRef\.current = aiScopeEligible && !routeSelectionKey && !pagePropertyId/);
+  assert.match(session, /const contextPropertyId = activePropertyId == null && pageProperty \? pagePropertyId : null/);
+  assert.match(session, /propertyId: conversationId == null \? activePropertyId : null,\s+contextPropertyId,/);
+});
+
+test('Wren follows the current landlord maintenance detail and refreshes the affected workspace after confirmation', async () => {
+  const [session, maintenanceDetail, maintenanceList] = await Promise.all([
+    source('contexts/WrenConversationContext.jsx'),
+    source('pages/landlord/maintenance.jsx'),
+    source('pages/landlord/maintenances.jsx')
+  ]);
+  assert.match(session, /matchPath\('\/landlord\/maintenance\/:maintenanceId', location\.pathname\)\?\.params\.maintenanceId/);
+  assert.match(session, /initialSelectionPendingRef\.current = aiScopeEligible && !routeSelectionKey && !pagePropertyId && !pageMaintenanceRequestId/);
+  assert.match(session, /scopeKey: JSON\.stringify\(\[aiScope\.scopeKey, activePropertyId, contextPropertyId, pageMaintenanceRequestId\]\)/);
+  assert.match(session, /contextMaintenanceRequestId: pageMaintenanceRequestId/);
+  assert.match(session, /if \(!isCurrentScope\(\)\) return;[\s\S]*?if \(confirm && resultStatus\?\.toLowerCase\(\) === 'completed' && resultRoute\) \{\s*window\.dispatchEvent/);
+  assert.match(maintenanceDetail, /detail\?\.organizationId === String\(organizationId\)\s*&& detail\.maintenanceRequestId === String\(maintenanceId\)/);
+  assert.match(maintenanceDetail, /assignmentDrawerOpen \|\| scheduleDrawerOpen\) return;\s*void load\(\)/);
+  assert.match(maintenanceList, /detail\?\.organizationId === String\(organizationId\)\) void refetch\(\)/);
 });
 
 test('Wren floats in the launcher, welcome screen, and assistant replies and streams in one assistant row', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
   const launcher = await source('layout/Dashboard/WrenLauncher.jsx');
   const mascot = await source('components/FloatingWren.jsx');
+  const session = await source('contexts/WrenConversationContext.jsx');
 
   assert.match(aiCenter, /<FloatingWren placement="welcome"/);
   assert.match(aiCenter, /<FloatingWren placement="reply"/);
-  assert.match(launcher, /to="\/landlord\/ai-center\?new=1"\s+aria-label="Wren AI"[\s\S]*?<FloatingWren placement="launcher"/);
-  assert.match(launcher, /position: 'fixed',\s+right: .*safe-area-inset-right.*\s+bottom: .*safe-area-inset-bottom/);
+  assert.match(launcher, /aria-label="Wren AI"[\s\S]*?<FloatingWren placement="launcher"/);
+  assert.match(launcher, /const homePosition = \{\s*left: .*safe-area-inset-right.*\s+top: .*safe-area-inset-bottom/);
+  assert.match(launcher, /position: 'fixed',\s*\.\.\.\(launcherPosition \?\? homePosition\)/);
+  assert.match(launcher, /onPointerDown=\{startDrag\}[\s\S]*?onPointerMove=\{moveDrag\}/);
+  assert.match(launcher, /to="\/landlord\/ai-center" aria-label="Open full Wren chat"/);
+  assert.match(aiCenter, /<WrenChatBody compact \//);
+  assert.match(aiCenter, /<WrenChatBody \//);
   assert.match(mascot, /import wrenMascot from 'assets\/images\/logos\/wren-floating-forest\.webp'/);
   assert.match(mascot, /src=\{wrenMascot\}/);
   await access(path.join(srcRoot, 'assets/images/logos/wren-floating-forest.webp'));
   assert.match(mascot, /prefers-reduced-motion: reduce/);
   assert.match(aiCenter, /How can I help today\?/);
   assert.match(mascot, /theme\.palette\.mode === 'dark'/);
-  assert.match(aiCenter, /streaming: true/);
+  assert.match(session, /streaming: true/);
   assert.match(aiCenter, /<AssistantMessage[\s\S]*?message=\{message\}/);
   assert.match(aiCenter, /message\.streaming && !message\.content[\s\S]*?\{message\.loadingReply\}/);
   assert.doesNotMatch(aiCenter, /\{thinking && \(\s*<Stack direction="row" spacing=\{1\.5\}/);

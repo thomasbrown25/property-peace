@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, alpha, Box, Button, FormControl, Grid, InputLabel, MenuItem, Select, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
+import { Alert, alpha, Box, Button, FormControl, FormLabel, Grid, MenuItem, Select, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
 import { Link as RouterLink, useLocation, useSearchParams } from 'react-router-dom';
 
 import AppIcon from 'components/AppIcon';
@@ -232,20 +232,27 @@ export default function FinancesPage() {
               <PropertySelect
                 width="100%"
                 label="Property"
+                labelAbove
                 localSelectedProperty={selectedProperty || ALL_PROPERTIES_SCOPE}
                 requestedPropertyId={propertyId}
                 onPropertyChange={setPropertyScope}
               />
-              <FormControl size="small">
-                <InputLabel id="finances-period-label">Period</InputLabel>
-                <Select labelId="finances-period-label" label="Period" value={period} onChange={(event) => setPeriod(event.target.value)}>
+              <FormControl size="small" sx={{ gap: 0.75 }}>
+                <FormLabel id="finances-period-label">Period</FormLabel>
+                <Select labelId="finances-period-label" value={period} onChange={(event) => setPeriod(event.target.value)}>
                   {PERIOD_OPTIONS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
                 </Select>
               </FormControl>
               {period === 'custom' && (
                 <>
-                  <TextField size="small" type="date" label="From" InputLabelProps={{ shrink: true }} value={customFrom} onChange={(event) => updateSearch({ period: 'custom', from: event.target.value })} />
-                  <TextField size="small" type="date" label="Through" InputLabelProps={{ shrink: true }} value={customTo} onChange={(event) => updateSearch({ period: 'custom', to: event.target.value })} />
+                  <Stack spacing={0.75}>
+                    <FormLabel htmlFor="finances-date-from">From</FormLabel>
+                    <TextField id="finances-date-from" size="small" type="date" value={customFrom} onChange={(event) => updateSearch({ period: 'custom', from: event.target.value })} />
+                  </Stack>
+                  <Stack spacing={0.75}>
+                    <FormLabel htmlFor="finances-date-through">Through</FormLabel>
+                    <TextField id="finances-date-through" size="small" type="date" value={customTo} onChange={(event) => updateSearch({ period: 'custom', to: event.target.value })} />
+                  </Stack>
                 </>
               )}
             </Box>
@@ -287,28 +294,18 @@ export default function FinancesPage() {
                 sx={{ minHeight: 300 }}
               >
                 {activeTab === 'review' && (
-                  <Box
-                    sx={{
-                      bgcolor: 'background.paper',
-                      border: `1px solid ${alpha(theme.palette.divider, 0.16)}`,
-                      borderRadius: 3,
-                      overflow: 'hidden',
-                      minHeight: 300
-                    }}
-                  >
-                    <NeedsReviewTab
-                      items={moneyData.reviewItems}
-                      partial={Boolean(moneyData.itemsResponse?.isTruncated)}
-                      loadedCount={moneyData.itemsResponse?.loadedCount || 0}
-                      totalCount={moneyData.itemsResponse?.totalCount || 0}
-                      loading={moneyData.loading || moneyScopeChanged}
-                      error={moneyData.itemsError}
-                      onRetry={moneyData.retry}
-                      onSelectItem={openFinanceDetail}
-                      registrationKey={exportRegistrationKey}
-                      registerExport={registerExport}
-                    />
-                  </Box>
+                  <NeedsReviewTab
+                    items={moneyData.reviewItems}
+                    partial={Boolean(moneyData.itemsResponse?.isTruncated)}
+                    loadedCount={moneyData.itemsResponse?.loadedCount || 0}
+                    totalCount={moneyData.itemsResponse?.totalCount || 0}
+                    loading={moneyData.loading || moneyScopeChanged}
+                    error={moneyData.itemsError}
+                    onRetry={moneyData.retry}
+                    onSelectItem={openFinanceDetail}
+                    registrationKey={exportRegistrationKey}
+                    registerExport={registerExport}
+                  />
                 )}
                 {activeTab === 'activity' && (
                     <ActivityTab

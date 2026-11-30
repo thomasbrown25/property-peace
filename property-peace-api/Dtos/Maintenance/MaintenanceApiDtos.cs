@@ -6,10 +6,11 @@ namespace brownstone_hub_api.Dtos.Maintenance;
 public sealed class CreateMaintenanceRequestDto
 {
     public long PropertyId { get; init; }
-    public long UnitId { get; init; }
+    public long? UnitId { get; init; }
     public string? Title { get; init; }
     public string? Description { get; init; }
     public string? Location { get; init; }
+    public EMaintenancePriority? Priority { get; init; }
     public IReadOnlyCollection<MaintenanceSignal> Signals { get; init; } = [];
     public bool HasPhotos { get; init; }
     public IReadOnlyCollection<CreateMaintenancePreferredWindowDto> PreferredWindows { get; init; } = [];

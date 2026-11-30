@@ -39,6 +39,7 @@ test('desktop and mobile use the same app navigation hierarchy', () => {
   const sidebar = source('../layout/Dashboard/LandlordNavigationSidebar.jsx');
   assert.match(sidebar, /variant=\{desktop \? 'permanent' : 'temporary'\}\s+open=\{desktop \|\| mobileOpen\}\s+onClose=\{onMobileClose\}/);
   assert.match(sidebar, /PaperProps=\{\{ id: 'landlord-navigation' \}\}/);
+  assert.match(sidebar, /const mainItems = \[[\s\S]*?label: 'Checklists', to: '\/landlord\/checklists'[\s\S]*?\];/);
   assert.match(sidebar, /component=\{Link\}[\s\S]*?aria-current=\{active \? 'page' : undefined\}/);
 });
 

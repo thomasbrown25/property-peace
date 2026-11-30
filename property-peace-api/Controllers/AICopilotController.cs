@@ -89,6 +89,12 @@ namespace brownstone_hub_api.Controllers
                 return;
             }
 
+            if (request.VoiceMode)
+            {
+                await WriteEventAsync(new { type = "completed", response = result.Data, voiceReply = result.Data.VoiceReply });
+                return;
+            }
+
             var content = result.Data.Content ?? string.Empty;
             for (var offset = 0; offset < content.Length; offset += 48)
             {
@@ -98,6 +104,17 @@ namespace brownstone_hub_api.Controllers
             }
 
             await WriteEventAsync(new { type = "completed", response = result.Data });
+        }
+
+        [HttpPost("voice/session")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> StartVoiceSession(
+            [FromServices] WrenSpeechSessionService speech, CancellationToken cancellationToken)
+        {
+            var context = await GetWrenContextAsync();
+            if (!context.OrganizationId.HasValue) return StatusCode(403, new { Message = "Organization context is required" });
+            if (!context.UserId.HasValue) return Unauthorized(new { Message = "Authenticated user context is required" });
+            return WrenResult(await speech.StartAsync(cancellationToken));
         }
 
         [HttpGet("conversations")]

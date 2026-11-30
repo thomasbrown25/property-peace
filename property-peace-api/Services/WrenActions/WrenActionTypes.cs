@@ -13,6 +13,9 @@ public static class WrenActionTypes
     public const string ReadUrgentMessages = "read.urgent_messages";
     public const string ReadTenantContacts = "read.tenant_contacts";
 
+    public const string CreateMaintenanceRequest = "maintenance.request.create";
+    public const string UpdateMaintenanceStatus = "maintenance.request.status.update";
+    public const string AssignMaintenanceVendor = "maintenance.request.vendor.assign";
     public const string DraftMaintenanceTroubleshooting = "maintenance.troubleshooting.draft";
     public const string RecordMaintenanceTroubleshootingOutcome = "maintenance.troubleshooting.outcome.record";
     public const string DraftLeadFollowUp = "lead.follow_up.draft";
@@ -35,6 +38,9 @@ public static class WrenActionTypes
         ReadLeasesApplications,
         ReadUrgentMessages,
         ReadTenantContacts,
+        CreateMaintenanceRequest,
+        UpdateMaintenanceStatus,
+        AssignMaintenanceVendor,
         DraftMaintenanceTroubleshooting,
         RecordMaintenanceTroubleshootingOutcome,
         DraftLeadFollowUp,

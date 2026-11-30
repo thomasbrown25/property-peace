@@ -7,12 +7,12 @@ import { getConversationId } from 'utils/propertySidebarConversations';
 
 const emptyConversations = [];
 
-export default function useWrenConversations() {
+export default function useWrenConversations({ enabled = true } = {}) {
   const { user } = useAuth();
   const { currentOrganization, loading: organizationLoading } = useOrganization();
   const userId = user?.id ?? user?.Id ?? user?.email ?? user?.Email;
   const organizationId = getCurrentOrganizationId(currentOrganization);
-  const eligible = isAICenterScopeEligible({ userId, currentOrganization, organizationLoading });
+  const eligible = enabled && isAICenterScopeEligible({ userId, currentOrganization, organizationLoading });
   const key = eligible ? ['wren-conversations', String(userId), String(organizationId)] : null;
   const options = { headers: { 'X-Organization-Id': String(organizationId) } };
   const { mutate: mutateCache } = useSWRConfig();

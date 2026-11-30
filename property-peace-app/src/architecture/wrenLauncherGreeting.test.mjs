@@ -28,3 +28,17 @@ test('the Wren launcher greeting respects reduced-motion preferences', () => {
   assert.match(mascot, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(mascot, /animation: 'none !important'/);
 });
+
+test('opening and minimizing Wren share an accessible size and position transition', () => {
+  const duration = Number(launcher.match(/const dockMotionDuration = (\d+)/)?.[1]);
+  assert.ok(duration >= 550 && duration <= 700);
+  assert.match(launcher, /const minimize = \(\) => \{\s*setPosition\(null\);\s*savePosition\(null\);\s*setDockMotion\('closing'\);\s*closeDock\(\)/);
+  assert.match(launcher, /if \(panelOpen\) minimize\(\);\s*else \{\s*setDockMotion\('opening'\);\s*openDock\(\)/);
+  assert.match(launcher, /aria-label="Minimize Wren"[^\n]+onClick=\{minimize\}/);
+  assert.match(launcher, /event\.key === 'Escape' && !event\.defaultPrevented\) minimize\(\)/);
+  assert.match(launcher, /\.\.\.\(launcherPosition \?\? homePosition\)/);
+  assert.match(launcher, /'@media \(prefers-reduced-motion: no-preference\)': \{ transition: `left \$\{dockMotionTiming\}, top \$\{dockMotionTiming\}`/);
+  assert.match(launcher, /'& \[data-wren-stage\]': \{ transition: `width \$\{dockMotionTiming\}, height \$\{dockMotionTiming\}`/);
+  assert.match(launcher, /Math\.hypot\(dx, dy\) < 5\) return;\s*if \(dockMotion\) setDockMotion\(null\)/);
+  assert.match(mascot, /data-wren-stage/);
+});
