@@ -76,9 +76,10 @@ test('landlord and tenant Settings sit flush against the dashboard navigation', 
 
 test('the dashboard has no shared footer and reserves launcher clearance only where needed', () => {
   assert.doesNotMatch(layout, /<Footer\b/);
-  assert.match(layout, /const showWrenLauncher = isLandlordPortal && !isChatWorkspace;/);
-  assert.match(content, /pb: showWrenLauncher \? 'calc\(100px \+ env\(safe-area-inset-bottom, 0px\)\)' : undefined/);
-  assert.match(layout, /\{showWrenLauncher && <WrenLauncher \/>\}/);
+  assert.match(layout, /const showWrenLauncher = isLandlordPortal && !isWrenAiPage;/);
+  assert.match(content, /pb: showWrenLauncher && !isMessagesPage \? \{\s*xs: 'calc\(124px \+ env\(safe-area-inset-bottom, 0px\)\)',\s*sm: 'calc\(160px \+ env\(safe-area-inset-bottom, 0px\)\)'\s*\} : undefined/);
+  assert.match(layout, /\{isLandlordPortal && <WrenLauncher visible=\{showWrenLauncher\} aboveComposer=\{isMessagesPage\} \/>\}/);
+  assert.match(layout, /<WrenConversationProvider>\{dashboard\}<\/WrenConversationProvider>/);
 });
 
 test('landlord chat workspaces fill the viewport and scroll the transcript independently of the composer', () => {

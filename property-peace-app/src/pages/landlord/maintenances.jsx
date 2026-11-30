@@ -20,11 +20,17 @@ import {
   useTheme
 } from '@mui/material';
 import AppIcon from 'components/AppIcon';
+import openRequestsArt from 'assets/images/app-icons/maintenance-open.webp';
+import triageArt from 'assets/images/app-icons/maintenance-triage.webp';
+import unassignedArt from 'assets/images/app-icons/maintenance-unassigned.webp';
+import highPriorityArt from 'assets/images/app-icons/maintenance-priority.webp';
 import LandlordMaintenanceDrawer from 'components/drawers/LandlordMaintenanceDrawer';
 import ActionsDrawer from 'components/drawers/shared/ActionsDrawer';
 import { creationActionSx, managementPageHeaderActionSx, managementPageHeaderTitleSx } from 'components/headers/managementPageHeaderStyles';
 import { useDashboardLoading } from 'contexts/DashboardLoadingContext';
 import { useDrawer } from 'contexts/DrawerContext';
+import { useOrganization } from 'contexts/OrganizationContext';
+import { WREN_MAINTENANCE_CONFIRMED_EVENT } from 'contexts/WrenConversationContext';
 import useAuth from 'hooks/useAuth';
 import useFetchMaintenances from 'hooks/useFetchMaintenances';
 import useFetchProperties from 'hooks/useFetchProperties';
@@ -134,7 +140,7 @@ function RequestPill({ children, color }) {
   );
 }
 
-function MetricCard({ label, value, icon, tone, active, onClick }) {
+function MetricCard({ label, value, artwork, active, onClick }) {
   return (
     <Box
       component="button"
@@ -150,10 +156,7 @@ function MetricCard({ label, value, icon, tone, active, onClick }) {
         '&:focus-visible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 }
       })}
     >
-      <Box component="span" sx={(theme) => ({
-        display: 'grid', placeItems: 'center', flexShrink: 0, width: { xs: 30, sm: 38 }, height: { xs: 30, sm: 38 }, borderRadius: 1.25,
-        bgcolor: alpha(theme.palette[tone].main, 0.12), color: `${tone}.main`
-      })}><AppIcon name={icon} size={18} /></Box>
+      <Box component="img" src={artwork} alt="" sx={{ display: 'block', flexShrink: 0, width: { xs: 36, sm: 46 }, height: 'auto' }} />
       <Box component="span" minWidth={0}>
         <Typography component="span" variant="body2" sx={{ display: 'block', fontWeight: 650, color: 'text.secondary', lineHeight: 1.3 }}>{label}</Typography>
         <Typography component="span" sx={{ display: 'block', mt: 0.25, fontSize: '1.4rem', lineHeight: 1.15, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
@@ -190,7 +193,9 @@ function MaintenanceRow({ request, property, rowSx, currentUserId }) {
       gap: { xs: 1.2, md: 2 }, alignItems: { xs: 'start', md: 'center' }
     }}>
       <Stack direction="row" spacing={1.2} alignItems="center" sx={{ gridArea: 'request', minWidth: 0 }}>
-        <Avatar variant="rounded" sx={{ display: { xs: 'none', sm: 'flex' }, width: 38, height: 38, bgcolor: 'surface.nested', color: 'primary.main' }}><AppIcon name="maintenance" size={20} /></Avatar>
+        <Box aria-hidden="true" sx={{ display: { xs: 'none', sm: 'grid' }, placeItems: 'center', width: 38, height: 38, flexShrink: 0, color: 'primary.main' }}>
+          <AppIcon name="maintenance" size={20} />
+        </Box>
         <Box minWidth={0}>
           <Link component={RouterLink} to={requestPath} color="text.primary" underline="hover" sx={{
             fontWeight: 750, lineHeight: 1.4, overflowWrap: 'anywhere',
@@ -230,6 +235,7 @@ export default function Maintenances() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const drawer = useDrawer();
+  const { currentOrganization } = useOrganization();
   const { user } = useAuth();
   const currentUserId = maintenanceUserId(user);
   const [searchParams] = useSearchParams();
@@ -260,6 +266,16 @@ export default function Maintenances() {
     setLoading(true);
     Promise.all([propertiesRefetch(), refetch()]).finally(() => setLoading(false));
   }, [propertiesRefetch, refetch]);
+
+  useEffect(() => {
+    const organizationId = currentOrganization?.id;
+    if (organizationId == null) return;
+    const onWrenConfirmation = ({ detail }) => {
+      if (detail?.organizationId === String(organizationId)) void refetch();
+    };
+    window.addEventListener(WREN_MAINTENANCE_CONFIRMED_EVENT, onWrenConfirmation);
+    return () => window.removeEventListener(WREN_MAINTENANCE_CONFIRMED_EVENT, onWrenConfirmation);
+  }, [currentOrganization?.id, refetch]);
 
   useEffect(() => {
     const propertyId = Number(searchParams.get('propertyId'));
@@ -379,10 +395,10 @@ export default function Maintenances() {
 
       <Grid container spacing={1.25} sx={{ mb: 3 }}>
         {[
-          { key: 'open', label: 'Open requests', icon: 'maintenance', tone: 'primary' },
-          { key: 'triage', label: 'Needs triage', icon: 'activity', tone: 'warning' },
-          { key: 'unassigned', label: 'Unassigned', icon: 'team', tone: 'info' },
-          { key: 'high', label: 'High priority', icon: 'warning', tone: 'error' }
+          { key: 'open', label: 'Open requests', artwork: openRequestsArt },
+          { key: 'triage', label: 'Needs triage', artwork: triageArt },
+          { key: 'unassigned', label: 'Unassigned', artwork: unassignedArt },
+          { key: 'high', label: 'High priority', artwork: highPriorityArt }
         ].map(({ key, ...cardProps }) => (
           <Grid key={key} size={{ xs: 6, sm: 3 }}>
             <MetricCard {...cardProps} value={kpis[key]} active={metric === key && scope === 'active'} onClick={() => { setScope('active'); setMetric(key); }} />

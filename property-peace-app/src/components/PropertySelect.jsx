@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import { Box } from '@mui/system';
-import { Typography } from '@mui/material';
+import { FormLabel, Typography } from '@mui/material';
 import Autocomplete from 'components/@extended/AutoComplete';
 import { useDispatch, useSelector } from 'react-redux';
 import { setLease } from 'store/lease/lease.action';
@@ -34,11 +34,13 @@ const PropertySelect = ({
   onPropertyChange,
   localSelectedProperty = null,
   label = 'Select Property',
+  labelAbove = false,
   placeholder,
   disabledPropertyIds,
   requestedPropertyId,
   disabledPropertyReason = 'Unavailable'
 }) => {
+  const inputId = useId();
   const dispatch = useDispatch();
   const reduxSelectedProperty = useSelector(selectProperty);
 
@@ -149,13 +151,15 @@ const PropertySelect = ({
       flexDirection="column"
       justifyContent="space-between"
       alignItems="start"
-      gap={2}
+      gap={labelAbove ? 0.75 : 2}
       sx={{ position: 'relative' }}
     >
+      {labelAbove && <FormLabel htmlFor={inputId}>{label}</FormLabel>}
       <Autocomplete
+        id={inputId}
         options={options}
         width={width}
-        label={label}
+        label={labelAbove ? undefined : label}
         placeholder={placeholder}
         value={selectedOption}
         onChange={(_, value) => onSelect(value ?? ALL_OPTION)}

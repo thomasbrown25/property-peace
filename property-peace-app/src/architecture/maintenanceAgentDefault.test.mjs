@@ -11,11 +11,17 @@ test('tenant maintenance starts with assistant and uses form only on assistant f
   assert.match(maintenance, /setAgentFailed\(false\); setAgentDrawerOpen\(true\)/);
 });
 
-test('landlord starts assistant without an organization setting', () => {
+test('landlord opens the themed manual form and uses the canonical create command', () => {
   const landlord = read('components/drawers/LandlordMaintenanceDrawer.jsx');
-  assert.match(landlord, /useState\(true\)/);
-  assert.match(landlord, /onUnavailable=\{handleAgentUnavailable\}/);
-  assert.doesNotMatch(landlord, /landlord-maintenance-agent\/settings/);
+  const form = read('components/drawers/MaintenanceAddDrawer.jsx');
+  assert.match(landlord, /<MaintenanceAddDrawer\s+initialValues=\{drawer\.maintenanceAddInitialValues\}/);
+  assert.doesNotMatch(landlord, /MaintenanceAgentDrawer/);
+  assert.match(form, /<ThemeAdaptiveDrawer/);
+  assert.match(form, /maintenanceWorkflowAPI\.create\(/);
+  assert.doesNotMatch(form, /analyzeMaintenanceRequest/);
+  for (const field of ['property', 'unit', 'priority']) {
+    assert.match(form, new RegExp(`<FormLabel id="maintenance-${field}-label"[\\s\\S]*?<TextField\\s+id="maintenance-${field}"[\\s\\S]*?selectProps\\('maintenance-${field}-label'\\)`));
+  }
 });
 
 test('ambiguous web chat failures do not blindly retry the submit', () => {

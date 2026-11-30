@@ -14,7 +14,7 @@ import {
  * Summary state is isolated by the active user and authoritative current organization.
  * @returns {Object} - { data, loading, error, refetch }
  */
-export default function useOrganizationSummary() {
+export default function useOrganizationSummary({ enabled = true } = {}) {
   const auth = useAuth();
   const { currentOrganization, loading: organizationLoading } = useOrganization();
   const [state, setState] = useState({ scopeKey: null, data: null, loading: true, error: null });
@@ -34,7 +34,7 @@ export default function useOrganizationSummary() {
   const hasLandlordRole = normalizedRoles.includes('landlord');
   const hasAdminRole = normalizedRoles.includes('admin');
   const isTenantOnly = hasTenantRole && !hasLandlordRole && !hasAdminRole;
-  const canFetch = canFetchOrganizationSummary({ scopeKey, organizationLoading, isTenantOnly });
+  const canFetch = enabled && canFetchOrganizationSummary({ scopeKey, organizationLoading, isTenantOnly });
 
   const fetchSummary = useCallback(() => {
     if (!canFetch) {

@@ -1,3 +1,4 @@
+import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CSVLink } from 'react-csv';
@@ -15,7 +16,7 @@ import {
   DialogTitle,
   Pagination,
   FormControl,
-  InputLabel,
+  FormLabel,
   MenuItem,
   Select,
   Stack,
@@ -102,6 +103,7 @@ export default function PaymentsTab({
   onRetry
 }) {
   const theme = useTheme();
+  const tableStyles = getFinanceTableStyles(theme);
   const drawer = useDrawer();
   const csvLinkRef = useRef(null);
   const scopeKey = `${propertyId ?? 'all'}:${unitId ?? 'all'}:${sharedFrom || ''}:${sharedTo || ''}`;
@@ -250,9 +252,9 @@ export default function PaymentsTab({
           View balances and partial payment activity by lease. The payment ledger below remains separately searchable and exportable.
         </Typography>
         {leaseOptions.length ? <>
-          <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 280 }, mb: 2 }}>
-            <InputLabel id="charge-lease-label">Lease for charges</InputLabel>
-            <Select labelId="charge-lease-label" label="Lease for charges" value={selectedChargeLeaseId ?? ''}
+          <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 280 }, mb: 2, gap: 0.75 }}>
+            <FormLabel id="charge-lease-label">Lease for charges</FormLabel>
+            <Select labelId="charge-lease-label" value={selectedChargeLeaseId ?? ''}
               onChange={(event) => setChargeLeaseId(event.target.value)}>
               {leaseOptions.map((lease) => <MenuItem key={lease.id} value={lease.id}>{lease.label}</MenuItem>)}
             </Select>
@@ -293,7 +295,7 @@ export default function PaymentsTab({
 
       <Box
         data-testid="finance-payment-table"
-        sx={{ bgcolor: 'background.paper', border: `1px solid ${alpha(theme.palette.divider, 0.16)}`, borderRadius: 3, overflow: 'hidden', minHeight: 300 }}
+        sx={{ ...tableStyles.container, minHeight: 300 }}
       >
       {loading ? (
         <Box role="status" aria-live="polite" aria-label="Loading payment records" sx={{ minHeight: 280, display: 'grid', placeItems: 'center' }}>
@@ -325,9 +327,9 @@ export default function PaymentsTab({
         </Box>
       ) : (
         <>
-          <Box sx={{ px: 2, py: 1, display: { xs: 'none', md: 'grid' }, gridTemplateColumns: 'minmax(240px, 1.45fr) minmax(190px, 1.05fr) minmax(150px, .82fr) minmax(105px, .58fr) 44px', gap: 2, bgcolor: alpha(theme.palette.success.main, 0.025), borderBottom: `1px solid ${alpha(theme.palette.divider, 0.12)}` }}>
+          <Box sx={{ ...tableStyles.header, gridTemplateColumns: financeGridColumns.payments }}>
             {['Payment', 'Property & type', 'Date & status', 'Amount', ''].map((label, index) => (
-              <Typography key={`${label}-${index}`} sx={{ fontSize: '0.68rem', fontWeight: 750, letterSpacing: 0.55, textTransform: 'uppercase', color: 'text.secondary', textAlign: index === 3 ? 'right' : 'left' }}>{label}</Typography>
+              <Typography key={`${label}-${index}`} sx={{ ...tableStyles.heading, textAlign: index === 3 ? 'right' : 'left' }}>{label}</Typography>
             ))}
           </Box>
           {visiblePayments.map((payment) => (

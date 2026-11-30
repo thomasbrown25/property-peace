@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const { parse } = require('@babel/parser');
 const source = readFileSync(new URL('./PropertyRecordsTabs.jsx', import.meta.url), 'utf8');
 const ast = parse(source, { sourceType: 'module', plugins: ['jsx'] });
-const expected = ['overview', 'leases', 'tenants', 'payments', 'maintenances', 'listings', 'applications', 'expenses', 'documents', 'settings'];
+const expected = ['overview', 'leases', 'tenants', 'payments', 'maintenances', 'checklists', 'listings', 'applications', 'expenses', 'documents', 'settings'];
 
 function walk(node, visit) {
   if (!node || typeof node !== 'object') return;
@@ -28,7 +28,7 @@ test('property tab validation retains URL ids while primary navigation is compac
     }
   });
   assert.deepEqual(accepted, expected);
-  assert.deepEqual(rendered, ['overview', 'tenants', 'leases', 'payments', 'maintenances', 'more']);
+  assert.deepEqual(rendered, ['overview', 'tenants', 'leases', 'payments', 'maintenances', 'checklists', 'more']);
 });
 
 test('More exposes every secondary URL tab, marks deep links selected and uses accessible keyboard navigation', () => {

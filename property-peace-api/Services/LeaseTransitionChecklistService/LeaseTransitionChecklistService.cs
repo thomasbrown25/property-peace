@@ -5,20 +5,23 @@ using brownstone_hub_api.Enums;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Repositories.Checklists;
 using brownstone_hub_api.Repositories.Users;
+using brownstone_hub_api.Services.EmailService;
 using Microsoft.EntityFrameworkCore;
 
 namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
 {
-    public class LeaseTransitionChecklistService(
+    public partial class LeaseTransitionChecklistService(
         DataContext context,
         IUserRepository users,
         IOrganizationChecklistItemRepository organizationItems,
-        IHttpContextAccessor httpContextAccessor) : ILeaseTransitionChecklistService
+        IHttpContextAccessor httpContextAccessor,
+        IEmailService email) : ILeaseTransitionChecklistService
     {
         private readonly DataContext _context = context;
         private readonly IUserRepository _users = users;
         private readonly IOrganizationChecklistItemRepository _organizationItems = organizationItems;
         private readonly IHttpContextAccessor _httpContext = httpContextAccessor;
+        private readonly IEmailService _email = email;
 
         public async Task<ServiceResponse<List<LoadLeaseTransitionChecklistDto>>> List(long? propertyId, long? unitId, long? leaseId)
         {
@@ -37,7 +40,80 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
         public async Task<ServiceResponse<LoadLeaseTransitionChecklistDto>> Get(long id)
         {
             var entity = await FindOwned(id);
-            return entity is null ? NotFound<LoadLeaseTransitionChecklistDto>() : new ServiceResponse<LoadLeaseTransitionChecklistDto> { Success = true, Data = Map(entity) };
+            return entity is null ? NotFound<LoadLeaseTransitionChecklistDto>() : Success(await MapDetail(entity));
+        }
+
+        public async Task<ServiceResponse<List<LoadLeaseTransitionChecklistDto>>> ListLinkable(long leaseId, ELeaseTransitionPhase phase)
+        {
+            var scope = await GetScope();
+            if (scope is null) return Unauthorized<List<LoadLeaseTransitionChecklistDto>>();
+            if (leaseId <= 0 || !Enum.IsDefined(phase)) return BadRequest<List<LoadLeaseTransitionChecklistDto>>("The selected lease or handoff phase is invalid.");
+
+            var lease = await FindOwnedLease(leaseId, scope.Value);
+            if (lease is null) return NotFound<List<LoadLeaseTransitionChecklistDto>>();
+            if (await _context.LeaseTransitionChecklists.AnyAsync(x => x.OrganizationId == scope.Value.OrganizationId && x.LeaseId == leaseId && x.Phase == phase))
+                return Success(new List<LoadLeaseTransitionChecklistDto>());
+
+            var propertyUnitIds = await _context.Units.AsNoTracking().Where(x => x.PropertyId == lease.Unit.PropertyId).Select(x => x.Id).Take(2).ToListAsync();
+            var allowsPropertyLevelChecklist = propertyUnitIds.Count == 1 && propertyUnitIds[0] == lease.UnitId;
+            var candidates = await _context.LeaseTransitionChecklists.Include(x => x.Items).Include(x => x.Property).Include(x => x.Unit).Include(x => x.ConditionReport).ThenInclude(x => x!.Items)
+                .Where(x => x.OrganizationId == scope.Value.OrganizationId && x.LandlordId == scope.Value.UserId && x.PropertyId == lease.Unit.PropertyId && x.Phase == phase && !x.LeaseId.HasValue &&
+                    (x.UnitId == lease.UnitId || (allowsPropertyLevelChecklist && !x.UnitId.HasValue)) &&
+                    (!x.ConditionReportId.HasValue || !x.ConditionReport!.LeaseId.HasValue || x.ConditionReport.LeaseId == leaseId))
+                .OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt)
+                .ToListAsync();
+            return Success(candidates.Select(Map).ToList());
+        }
+
+        public async Task<ServiceResponse<LoadLeaseTransitionChecklistDto>> LinkToLease(long id, LinkLeaseTransitionChecklistDto dto)
+        {
+            var scope = await GetScope();
+            if (scope is null) return Unauthorized<LoadLeaseTransitionChecklistDto>();
+            if (dto.LeaseId <= 0) return BadRequest<LoadLeaseTransitionChecklistDto>("A lease is required.");
+
+            var entity = await FindOwned(id);
+            if (entity is null) return NotFound<LoadLeaseTransitionChecklistDto>();
+            if (entity.LeaseId == dto.LeaseId) return Success(await MapDetail(entity));
+            if (entity.LeaseId.HasValue) return BadRequest<LoadLeaseTransitionChecklistDto>("This checklist is already linked to a different lease.");
+
+            var lease = await FindOwnedLease(dto.LeaseId, scope.Value);
+            if (lease is null) return NotFound<LoadLeaseTransitionChecklistDto>();
+            var propertyUnitIds = await _context.Units.AsNoTracking().Where(x => x.PropertyId == entity.PropertyId).Select(x => x.Id).Take(2).ToListAsync();
+            var allowsPropertyLevelChecklist = propertyUnitIds.Count == 1 && propertyUnitIds[0] == lease.UnitId;
+            if (!IsCompatibleWithLease(entity, lease, allowsPropertyLevelChecklist)) return BadRequest<LoadLeaseTransitionChecklistDto>("The selected lease does not belong to this checklist's rental.");
+            if (entity.ConditionReport?.LeaseId is long reportLeaseId && reportLeaseId != lease.Id)
+                return BadRequest<LoadLeaseTransitionChecklistDto>("The linked condition report belongs to a different lease.");
+            if (await _context.LeaseTransitionChecklists.AnyAsync(x => x.Id != entity.Id && x.OrganizationId == scope.Value.OrganizationId && x.LeaseId == lease.Id && x.Phase == entity.Phase))
+                return Conflict<LoadLeaseTransitionChecklistDto>("A handoff checklist already exists for this lease.");
+
+            entity.LeaseId = lease.Id;
+            if (!entity.UnitId.HasValue)
+            {
+                entity.UnitId = lease.UnitId;
+                entity.Unit = lease.Unit;
+            }
+            entity.UpdatedAt = DateTime.UtcNow;
+            try
+            {
+                await _context.SaveChangesAsync();
+                return Success(await MapDetail(entity));
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _context.ChangeTracker.Clear();
+                var current = await FindOwned(id);
+                if (current?.LeaseId == dto.LeaseId) return Success(await MapDetail(current));
+                return Conflict<LoadLeaseTransitionChecklistDto>("The checklist changed while it was being linked. Refresh and try again.");
+            }
+            catch (DbUpdateException)
+            {
+                _context.ChangeTracker.Clear();
+                var current = await FindOwned(id);
+                if (current?.LeaseId == dto.LeaseId) return Success(await MapDetail(current));
+                if (await _context.LeaseTransitionChecklists.AnyAsync(x => x.Id != id && x.OrganizationId == scope.Value.OrganizationId && x.LeaseId == dto.LeaseId && x.Phase == entity.Phase))
+                    return Conflict<LoadLeaseTransitionChecklistDto>("A handoff checklist already exists for this lease.");
+                throw;
+            }
         }
 
         public async Task<ServiceResponse<LoadLeaseTransitionChecklistDto>> Create(CreateLeaseTransitionChecklistDto dto)
@@ -106,6 +182,8 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             if (entity is null) return NotFound<LoadLeaseTransitionChecklistDto>();
             var item = entity.Items.SingleOrDefault(x => x.Key == key);
             if (item is null) return NotFound<LoadLeaseTransitionChecklistDto>();
+            if (entity.Phase == ELeaseTransitionPhase.MoveIn && key == "confirm-handoff")
+                return BadRequest<LoadLeaseTransitionChecklistDto>("Save the pickup schedule to confirm the handoff.");
             if (!Enum.IsDefined(dto.Status)) return BadRequest<LoadLeaseTransitionChecklistDto>("The item status is invalid.");
             if (item.Key == "condition-report" || (!item.AllowNotApplicable && dto.Status == ELeaseTransitionItemStatus.NotApplicable)) return BadRequest<LoadLeaseTransitionChecklistDto>("This item cannot be marked not applicable.");
             item.Status = dto.Status;
@@ -115,7 +193,7 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             try
             {
                 await _context.SaveChangesAsync();
-                return Success(Map(entity));
+                return Success(await MapDetail(entity));
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -149,20 +227,20 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             try
             {
                 await _context.SaveChangesAsync();
-                return Success(Map(entity));
+                return Success(await MapDetail(entity));
             }
             catch (DbUpdateConcurrencyException)
             {
                 _context.ChangeTracker.Clear();
                 var current = await FindOwned(id);
-                if (current?.ConditionReportId is long linkedId && (!dto.ConditionReportId.HasValue || linkedId == dto.ConditionReportId.Value)) return Success(Map(current));
+                if (current?.ConditionReportId is long linkedId && (!dto.ConditionReportId.HasValue || linkedId == dto.ConditionReportId.Value)) return Success(await MapDetail(current));
                 return Conflict<LoadLeaseTransitionChecklistDto>("The checklist changed while the condition report was being linked. Refresh and try again.");
             }
             catch (DbUpdateException)
             {
                 _context.ChangeTracker.Clear();
                 var current = await FindOwned(id);
-                if (current?.ConditionReportId is long linkedId && (!dto.ConditionReportId.HasValue || linkedId == dto.ConditionReportId.Value)) return Success(Map(current));
+                if (current?.ConditionReportId is long linkedId && (!dto.ConditionReportId.HasValue || linkedId == dto.ConditionReportId.Value)) return Success(await MapDetail(current));
                 return Conflict<LoadLeaseTransitionChecklistDto>("The condition report was linked by another handoff. Refresh and try again.");
             }
         }
@@ -175,7 +253,7 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             try
             {
                 await _context.SaveChangesAsync();
-                return Success(Map(entity));
+                return Success(await MapDetail(entity));
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -190,6 +268,16 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             return await _context.LeaseTransitionChecklists.Include(x => x.Items).Include(x => x.Property).Include(x => x.Unit).Include(x => x.ConditionReport).ThenInclude(x => x!.Items)
                 .SingleOrDefaultAsync(x => x.Id == id && x.OrganizationId == scope.Value.OrganizationId && x.LandlordId == scope.Value.UserId &&
                     x.Property.OrganizationId == scope.Value.OrganizationId && x.Property.LandlordId == scope.Value.UserId && !x.Property.IsDeleted);
+        }
+        private async Task<Lease?> FindOwnedLease(long leaseId, (long UserId, long OrganizationId) scope) =>
+            await _context.Leases.Include(x => x.Unit).ThenInclude(x => x.Property)
+                .SingleOrDefaultAsync(x => x.Id == leaseId && x.OrganizationId == scope.OrganizationId && !x.IsDeleted &&
+                    x.Unit.Property.OrganizationId == scope.OrganizationId && x.Unit.Property.LandlordId == scope.UserId && !x.Unit.Property.IsDeleted);
+        private static bool IsCompatibleWithLease(LeaseTransitionChecklist checklist, Lease lease, bool allowsPropertyLevelChecklist)
+        {
+            if (checklist.PropertyId != lease.Unit.PropertyId) return false;
+            if (checklist.UnitId.HasValue) return checklist.UnitId.Value == lease.UnitId;
+            return allowsPropertyLevelChecklist;
         }
         private async Task<bool> IsEligibleReportUnit(Checklist report, LeaseTransitionChecklist handoff)
         {
@@ -222,10 +310,64 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
         }
         private static List<LeaseTransitionChecklistItem> DefaultItems(ELeaseTransitionPhase phase)
         {
-            var labels = phase == ELeaseTransitionPhase.MoveIn ? new[] { ("confirm-handoff", "Confirm the move-in date, handoff time, and tenant contacts.", false), ("lease-records", "Save the signed lease and applicable addenda or disclosures.", false), ("funds", "Record move-in funds received and save receipts, if applicable.", true), ("unit-ready", "Check cleaning, repairs, locks, and safety devices.", false), ("condition-report", "Complete condition report", false), ("utilities", "Confirm utilities and record meter readings, if applicable.", true), ("access-devices", "Record keys, remotes, passes, and access devices handed over.", false), ("share-records", "Share move-in records and maintenance contact details.", false) } : new[] { ("confirm-possession", "Confirm the move-out date and possession handoff.", false), ("access-devices", "Record returned keys, remotes, passes, and access devices.", false), ("condition-report", "Complete condition report", false), ("repair-photos", "Photograph and document repair or cleaning needs before work starts.", false), ("utilities", "Record final utility readings or transfers, if applicable.", true), ("forwarding-address", "Record forwarding address or agreed contact method, if applicable.", true), ("deposit-follow-up", "Review deposit requirements and record follow-up.", false), ("turnover", "Log repairs or cleaning for the next turnover.", false) };
+            var labels = phase == ELeaseTransitionPhase.MoveIn
+                ? new[]
+                {
+                    ("confirm-handoff", "Confirm handoff", false),
+                    ("unit-ready", "Confirm unit is ready", false),
+                    ("condition-report", "Complete condition report", false),
+                    ("access-devices", "Hand over keys and access", false),
+                    ("share-records", "Share move-in info", false)
+                }
+                : new[]
+                {
+                    ("confirm-possession", "Confirm the move-out date and possession handoff.", false),
+                    ("access-devices", "Record returned keys, remotes, passes, and access devices.", false),
+                    ("condition-report", "Complete condition report", false),
+                    ("repair-photos", "Photograph and document repair or cleaning needs before work starts.", false),
+                    ("utilities", "Record final utility readings or transfers, if applicable.", true),
+                    ("forwarding-address", "Record forwarding address or agreed contact method, if applicable.", true),
+                    ("deposit-follow-up", "Review deposit requirements and record follow-up.", false),
+                    ("turnover", "Log repairs or cleaning for the next turnover.", false)
+                };
             return labels.Select((x, index) => new LeaseTransitionChecklistItem { Key = x.Item1, Label = x.Item2, AllowNotApplicable = x.Item3, SortOrder = index }).ToList();
         }
-        private static LoadLeaseTransitionChecklistDto Map(LeaseTransitionChecklist entity) => new() { Id = entity.Id, PropertyId = entity.PropertyId, PropertyName = entity.Property?.Name, UnitId = entity.UnitId, UnitName = entity.Unit?.Name, LeaseId = entity.LeaseId, Phase = entity.Phase, RequestId = entity.RequestId, ConditionReportId = entity.ConditionReportId ?? entity.ConditionReport?.Id, ConditionReport = entity.ConditionReport is null ? null : MapReport(entity.ConditionReport), Items = entity.Items.OrderBy(x => x.SortOrder).Select(x => new LoadLeaseTransitionChecklistItemDto { Key = x.Key, Label = x.Label, SortOrder = x.SortOrder, AllowNotApplicable = x.AllowNotApplicable, Status = (entity.ConditionReportId.HasValue || entity.ConditionReport is not null) && x.Key == "condition-report" ? (entity.ConditionReport?.IsCompleted == true ? ELeaseTransitionItemStatus.Done : ELeaseTransitionItemStatus.Pending) : x.Status, NotApplicableReason = x.NotApplicableReason, CompletedAt = x.CompletedAt }).ToList(), CreatedAt = entity.CreatedAt, UpdatedAt = entity.UpdatedAt };
+        private static LoadLeaseTransitionChecklistDto Map(LeaseTransitionChecklist entity)
+        {
+            var property = entity.Property;
+            var streetAndCity = property is null ? null : string.Join(", ", new[] { property.StreetAddress, property.City }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            var stateAndZip = property is null ? null : string.Join(" ", new[] { property.State, property.ZipCode }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            return new()
+            {
+                Id = entity.Id,
+                PropertyId = entity.PropertyId,
+                PropertyName = property?.Name,
+                PropertyAddress = string.Join(", ", new[] { streetAndCity, stateAndZip }.Where(x => !string.IsNullOrWhiteSpace(x))),
+                PropertyTimeZone = property?.TimeZoneId,
+                UnitId = entity.UnitId,
+                UnitName = entity.Unit?.Name,
+                LeaseId = entity.LeaseId,
+                Phase = entity.Phase,
+                RequestId = entity.RequestId,
+                ConditionReportId = entity.ConditionReportId ?? entity.ConditionReport?.Id,
+                ConditionReport = entity.ConditionReport is null ? null : MapReport(entity.ConditionReport),
+                HandoffSchedule = MapHandoffSchedule(entity),
+                Items = entity.Items.OrderBy(x => x.SortOrder).Select(x => new LoadLeaseTransitionChecklistItemDto
+                {
+                    Key = x.Key,
+                    Label = x.Label,
+                    SortOrder = x.SortOrder,
+                    AllowNotApplicable = x.AllowNotApplicable,
+                    Status = (entity.ConditionReportId.HasValue || entity.ConditionReport is not null) && x.Key == "condition-report"
+                        ? (entity.ConditionReport?.IsCompleted == true ? ELeaseTransitionItemStatus.Done : ELeaseTransitionItemStatus.Pending)
+                        : x.Status,
+                    NotApplicableReason = x.NotApplicableReason,
+                    CompletedAt = x.CompletedAt
+                }).ToList(),
+                CreatedAt = entity.CreatedAt,
+                UpdatedAt = entity.UpdatedAt
+            };
+        }
         private static LoadChecklistDto MapReport(Checklist report) => new() { Id = report.Id, ChecklistType = report.ChecklistType, ChecklistTypeName = report.ChecklistType == ETenantDocumentType.ConditionReport ? "Condition Report" : report.ChecklistType.ToString(), Title = report.Title, InspectionDate = report.InspectionDate, IsCompleted = report.IsCompleted, CompletedAt = report.CompletedAt, PropertyId = report.PropertyId, UnitId = report.UnitId, LeaseId = report.LeaseId, LandlordId = report.LandlordId, Items = report.Items.Select(x => new LoadChecklistItemDto { Id = x.Id, Name = x.Name, Description = x.Description, Category = x.Category, Condition = x.Condition, Notes = x.Notes, HasDamage = x.HasDamage, DamageDescription = x.DamageDescription, IsChecked = x.IsChecked, CheckedAt = x.CheckedAt, SortOrder = x.SortOrder }).ToList() };
         private static ServiceResponse<T> Success<T>(T data, string? message = null) => new() { Success = true, Data = data, Message = message ?? string.Empty };
         private static ServiceResponse<T> Unauthorized<T>() => ServiceResponse<T>.CreateError("Organization not found", statusCode: 401);

@@ -305,6 +305,8 @@ services.AddHttpClient("OpenAiAdsConversions", client =>
     client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     client.DefaultRequestHeaders.UserAgent.ParseAdd("PropertyPeace-Ads/1.0");
 });
+services.AddHttpClient<WrenSpeechSessionService>(client => client.Timeout = TimeSpan.FromSeconds(8))
+    .RedactLoggedHeaders(["Ocp-Apim-Subscription-Key"]);
 services.AddHttpClient("StateLawSources").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
 {
     AllowAutoRedirect = false,
@@ -477,6 +479,7 @@ services.Configure<IpRateLimitOptions>(options =>
             Period = "1m",
             Limit = 20
         },
+        new RateLimitRule { Endpoint = "POST:/api/ai-copilot/voice/session", Period = "1m", Limit = 20 },
         // General API rate limiting
         new RateLimitRule
         {

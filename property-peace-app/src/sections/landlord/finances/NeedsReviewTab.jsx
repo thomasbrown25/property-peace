@@ -1,11 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { CSVLink } from 'react-csv';
-import { Alert, alpha, Box, Button, Chip, Skeleton, Stack, Typography, useTheme } from '@mui/material';
+import { Alert, Box, Button, Chip, Skeleton, Stack, Typography, useTheme } from '@mui/material';
 
 import AppIcon from 'components/AppIcon';
 import { buildReviewCsvRows } from 'utils/finances';
 import { formatMoneyCenterDate } from 'utils/moneyCenter';
+import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
@@ -15,6 +16,7 @@ export default function NeedsReviewTab({ items = [],
   totalCount = 0,
   loading, error, onRetry, onSelectItem, registrationKey, registerExport }) {
   const theme = useTheme();
+  const tableStyles = getFinanceTableStyles(theme);
   const csvLinkRef = useRef(null);
   const csvRows = useMemo(() => buildReviewCsvRows(items), [items]);
   const exportVisibleRows = useCallback(() => csvLinkRef.current?.link?.click(), []);
@@ -36,7 +38,7 @@ export default function NeedsReviewTab({ items = [],
   useLayoutEffect(() => registerExport('review', registrationKey, exportState), [exportState, registerExport, registrationKey]);
 
   return (
-    <Box sx={{ p: { xs: 1.5, md: 2 } }}>
+    <Box>
       <CSVLink
         ref={csvLinkRef}
         data={csvRows}
@@ -64,7 +66,7 @@ export default function NeedsReviewTab({ items = [],
       )}
       {loading ? (
         <Stack role="status" aria-live="polite" spacing={1.2} aria-label="Loading review records">
-          {[1, 2, 3].map((row) => <Skeleton key={row} variant="rounded" height={82} />)}
+          {[1, 2, 3].map((row) => <Skeleton key={row} variant="rounded" height={48} />)}
         </Stack>
       ) : error ? (
         <Alert
@@ -76,7 +78,7 @@ export default function NeedsReviewTab({ items = [],
           {error} This is not confirmation that your books are caught up.
         </Alert>
       ) : items.length === 0 ? (
-        <Box role="status" aria-live="polite" sx={{ py: { xs: 5, md: 7 }, px: 2, textAlign: 'center' }}>
+        <Box role="status" aria-live="polite" sx={{ ...tableStyles.container, py: { xs: 5, md: 7 }, px: 2, textAlign: 'center' }}>
           <Box sx={{ color: 'success.main' }}><AppIcon name="checkCircle" size={44} /></Box>
           <Typography variant="h6" sx={{ mt: 1.25 }}>
             {partial ? 'No review records in the loaded subset.' : 'Your books are caught up.'}
@@ -88,7 +90,12 @@ export default function NeedsReviewTab({ items = [],
           </Typography>
         </Box>
       ) : (
-        <Stack spacing={1.1}>
+        <Box sx={tableStyles.container}>
+          <Box sx={{ ...tableStyles.header, gridTemplateColumns: financeGridColumns.review }}>
+            {['Record', 'Review reasons', 'Property', 'Amount'].map((column) => (
+              <Typography key={column} sx={{ ...tableStyles.heading, textAlign: column === 'Amount' ? 'right' : 'left' }}>{column}</Typography>
+            ))}
+          </Box>
           {items.map((item) => (
             <Box
               key={`${item.sourceType || 'source'}:${item.sourceId}`}
@@ -97,12 +104,11 @@ export default function NeedsReviewTab({ items = [],
               onClick={() => onSelectItem(item)}
               aria-label={`Open review details for ${item.description || item.category || 'source record'}`}
               sx={{
-                width: '100%', p: 1.5, display: 'grid',
-                gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(220px, 1.25fr) minmax(180px, 1fr) minmax(140px, .8fr) auto' },
-                alignItems: { md: 'center' }, gap: 1.25, border: `1px solid ${alpha(theme.palette.divider, 0.18)}`,
-                borderRadius: 2, bgcolor: 'background.paper', color: 'text.primary', textAlign: 'left', font: 'inherit', cursor: 'pointer',
-                '&:hover': { borderColor: alpha(theme.palette.warning.main, 0.5), bgcolor: alpha(theme.palette.warning.main, 0.025) },
-                '&:focus-visible': { outline: `3px solid ${alpha(theme.palette.primary.main, 0.3)}`, outlineOffset: 2 }
+                border: 0, ...tableStyles.row, width: '100%', display: 'grid',
+                gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: financeGridColumns.review },
+                alignItems: { md: 'center' }, gap: { xs: 0.75, md: 2 },
+                bgcolor: 'background.paper', color: 'text.primary', textAlign: 'left', font: 'inherit', cursor: 'pointer',
+                '&:focus-visible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 }
               }}
             >
               <Box minWidth={0}>
@@ -121,7 +127,7 @@ export default function NeedsReviewTab({ items = [],
               <Typography fontWeight={750} sx={{ textAlign: { md: 'right' } }}>{money.format(Number(item.amount) || 0)}</Typography>
             </Box>
           ))}
-        </Stack>
+        </Box>
       )}
     </Box>
   );

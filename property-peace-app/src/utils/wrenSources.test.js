@@ -9,6 +9,7 @@ test('safe Wren workflow routes canonicalize trusted payment sources and reject 
     canonicalPaymentsRoute,
     '/landlord/maintenances',
     '/landlord/leases',
+    '/landlord/leases?view=overdue',
     '/landlord/listings?tab=applications',
     '/landlord/urgent-messages'
   ];

@@ -8,17 +8,33 @@ namespace brownstone_hub_api.Dtos.LeaseTransitionChecklist
         public long Id { get; set; }
         public long PropertyId { get; set; }
         public string? PropertyName { get; set; }
+        public string? PropertyAddress { get; set; }
+        public string? PropertyTimeZone { get; set; }
         public long? UnitId { get; set; }
         public string? UnitName { get; set; }
         public long? LeaseId { get; set; }
+        public DateTime? LeaseStartDate { get; set; }
         public ELeaseTransitionPhase Phase { get; set; }
         public string RequestId { get; set; } = string.Empty;
         public long? ConditionReportId { get; set; }
         public LoadChecklistDto? ConditionReport { get; set; }
+        public LoadHandoffScheduleDto? HandoffSchedule { get; set; }
+        public List<HandoffRecipientDto> HandoffRecipients { get; set; } = [];
         public List<LoadLeaseTransitionChecklistItemDto> Items { get; set; } = [];
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
     }
+
+    public sealed record HandoffRecipientDto(string Name, string Email);
+
+    public sealed record LoadHandoffScheduleDto(
+        string PickupLocalDateTime,
+        string TimeZone,
+        DateTimeOffset PickupAt,
+        string Location,
+        string? Instructions,
+        string EmailStatus,
+        string? Revision);
 
     public class LoadLeaseTransitionChecklistItemDto
     {

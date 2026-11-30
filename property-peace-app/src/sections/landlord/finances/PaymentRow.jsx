@@ -18,6 +18,8 @@ import {
   readPayment
 } from 'utils/paymentsTab';
 
+import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles';
+
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 
 export default function PaymentRow({ payment, onEdit, onDelete }) {
@@ -42,18 +44,15 @@ export default function PaymentRow({ payment, onEdit, onDelete }) {
   return (
     <Box
       sx={{
-        px: { xs: 1.5, md: 2 },
-        py: { xs: 1.55, md: 1.35 },
+        ...getFinanceTableStyles(theme).row,
         display: { xs: 'block', md: 'grid' },
-        gridTemplateColumns: 'minmax(240px, 1.45fr) minmax(190px, 1.05fr) minmax(150px, .82fr) minmax(105px, .58fr) 44px',
+        gridTemplateColumns: financeGridColumns.payments,
         gap: { xs: 1.2, md: 2 },
-        alignItems: 'center',
-        borderBottom: `1px solid ${alpha(theme.palette.divider, 0.13)}`,
-        '&:hover': { bgcolor: alpha(theme.palette.success.main, theme.palette.mode === 'dark' ? 0.07 : 0.025) }
+        alignItems: 'center'
       }}
     >
       <Stack direction="row" spacing={1.25} alignItems="center" minWidth={0}>
-        <Avatar sx={{ width: 38, height: 38, bgcolor: alpha(theme.palette.success.main, 0.11), color: 'success.main' }}>
+        <Avatar sx={{ width: 30, height: 30, bgcolor: alpha(theme.palette.success.main, 0.11), color: 'success.main' }}>
           <AppIcon name="dollarCircle" />
         </Avatar>
         <Box minWidth={0}>

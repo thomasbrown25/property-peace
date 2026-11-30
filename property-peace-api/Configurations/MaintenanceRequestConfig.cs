@@ -24,6 +24,7 @@ namespace brownstone_hub_api.Configurations
             b.Property(m => m.LandlordSummary).HasMaxLength(2000);
             b.Property(m => m.MissingInformationJson).HasMaxLength(2000);
             b.Property(m => m.ResolutionCycle).HasDefaultValue(1);
+            b.HasQueryFilter(m => m.DeletedAtUtc == null);
             b.HasIndex(m => m.SubmittedByUserId);
             b.HasIndex(m => m.SubmittedUnderLeaseId);
 

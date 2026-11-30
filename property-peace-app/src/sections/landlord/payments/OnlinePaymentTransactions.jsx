@@ -7,6 +7,7 @@ import {
   Button,
   Chip,
   CircularProgress,
+  FormLabel,
   InputAdornment,
   MenuItem,
   OutlinedInput,
@@ -19,13 +20,16 @@ import {
 } from '@mui/material';
 import { DollarOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons';
 import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
+import BrandedIcon from 'components/BrandedIcon';
 
 import { useOrganization } from 'contexts/OrganizationContext';
 import axiosServices from 'utils/axios';
 import { formatPaymentDate } from 'utils/paymentsTab';
 import { filterOnlineTransactions, getOnlinePaymentStatusPresentation, summarizeOnlineTransactions } from 'utils/onlinePaymentTransactions';
+import { getFinanceTableStyles } from '../finances/financeTableStyles';
 
 const PAGE_SIZE = 10;
+const stripeGridColumns = 'minmax(88px, 1fr) minmax(88px, 1fr) minmax(110px, 1.2fr) minmax(114px, 1.3fr) minmax(90px, 1fr) minmax(100px, 1fr) 96px 88px';
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const STATUS_OPTIONS = [
   ['all', 'All statuses'],
@@ -41,17 +45,20 @@ const readPayments = (response) => {
   return Array.isArray(data) ? data : [];
 };
 
-function SummaryCard({ label, value, detail, tone = 'primary' }) {
+function SummaryCard({ label, value, detail, artwork, tone = 'primary' }) {
   return (
     <Paper
       elevation={0}
       sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2.5, minWidth: 0, bgcolor: 'background.paper' }}
     >
-      <Typography sx={{ fontSize: '0.72rem', fontWeight: 750, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-        {label}
-      </Typography>
-      <Typography sx={{ mt: 0.55, fontSize: '1.35rem', lineHeight: 1.15, fontWeight: 800, color: `${tone}.main` }}>{value}</Typography>
-      <Typography sx={{ mt: 0.45, fontSize: '0.74rem', color: 'text.secondary' }}>{detail}</Typography>
+      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" useFlexGap flexWrap="wrap" spacing={1}>
+        <Box minWidth={0}>
+          <Typography variant="overline" color="text.secondary" fontWeight={700}>{label}</Typography>
+          <Typography sx={{ mt: 0.45, fontSize: '1.35rem', lineHeight: 1.15, fontWeight: 800, color: `${tone}.main` }}>{value}</Typography>
+          <Typography variant="caption" color="text.secondary">{detail}</Typography>
+        </Box>
+        <BrandedIcon name={artwork} size={40} />
+      </Stack>
     </Paper>
   );
 }
@@ -60,11 +67,13 @@ SummaryCard.propTypes = {
   label: PropTypes.string.isRequired,
   value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
   detail: PropTypes.string.isRequired,
+  artwork: PropTypes.string.isRequired,
   tone: PropTypes.string
 };
 
 export default function OnlinePaymentTransactions() {
   const theme = useTheme();
+  const tableStyles = getFinanceTableStyles(theme);
   const { currentOrganization, loading: organizationLoading } = useOrganization();
   const organizationId = currentOrganization?.id ?? currentOrganization?.Id ?? null;
   const [payments, setPayments] = useState([]);
@@ -228,26 +237,36 @@ export default function OnlinePaymentTransactions() {
 
       {dashboardError && <Alert severity="error" sx={{ mb: 2 }}>{dashboardError}</Alert>}
 
-      <Box sx={{ ...getFilterToolbarGridSx([155, 175]), mb: 2 }}>
-        <OutlinedInput
-          value={search}
-          onChange={changeSearch}
-          placeholder="Search payments, properties, renters, methods, or Stripe IDs"
-          type="search"
-          size="small"
-          startAdornment={<InputAdornment position="start"><SearchOutlined /></InputAdornment>}
-          inputProps={{ 'aria-label': 'Search Stripe payment transactions' }}
-          sx={{ ...filterControlSx, ...filterToolbarSearchSx }}
-        />
-        <Select value={status} onChange={changeStatus} size="small" sx={filterControlSx} inputProps={{ 'aria-label': 'Filter by payment status' }}>
-          {STATUS_OPTIONS.map(([value, label]) => (
-            <MenuItem key={value} value={value}>{label}</MenuItem>
-          ))}
-        </Select>
-        <Select value={propertyId} onChange={changeProperty} size="small" sx={{ ...filterControlSx, maxWidth: { md: 240 } }} inputProps={{ 'aria-label': 'Filter by property' }}>
-          <MenuItem value="all">All properties</MenuItem>
-          {properties.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
-        </Select>
+      <Box sx={{ ...getFilterToolbarGridSx([155, 175]), alignItems: 'end', mb: 2 }}>
+        <Stack spacing={0.75} sx={filterToolbarSearchSx}>
+          <FormLabel htmlFor="stripe-transaction-search">Search</FormLabel>
+          <OutlinedInput
+            id="stripe-transaction-search"
+            value={search}
+            onChange={changeSearch}
+            placeholder="Search payments, properties, renters, methods, or Stripe IDs"
+            type="search"
+            size="small"
+            startAdornment={<InputAdornment position="start"><SearchOutlined /></InputAdornment>}
+            inputProps={{ 'aria-label': 'Search Stripe payment transactions' }}
+            sx={{ ...filterControlSx, ...filterToolbarSearchSx }}
+          />
+        </Stack>
+        <Stack spacing={0.75}>
+          <FormLabel id="stripe-status-label">Status</FormLabel>
+          <Select labelId="stripe-status-label" value={status} onChange={changeStatus} size="small" sx={filterControlSx}>
+            {STATUS_OPTIONS.map(([value, label]) => (
+              <MenuItem key={value} value={value}>{label}</MenuItem>
+            ))}
+          </Select>
+        </Stack>
+        <Stack spacing={0.75}>
+          <FormLabel id="stripe-property-label">Property</FormLabel>
+          <Select labelId="stripe-property-label" value={propertyId} onChange={changeProperty} size="small" sx={{ ...filterControlSx, maxWidth: { md: 240 } }}>
+            <MenuItem value="all">All properties</MenuItem>
+            {properties.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
+          </Select>
+        </Stack>
       </Box>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, mb: 2.5 }}>
@@ -255,19 +274,21 @@ export default function OnlinePaymentTransactions() {
           label="Completed volume"
           value={money.format(summary.completedAmount)}
           detail="Confirmed online payments"
+          artwork="payment"
           tone="success"
         />
-        <SummaryCard label="Transactions" value={summary.totalCount} detail={`${summary.refundedCount} refunded or partially refunded`} />
-        <SummaryCard label="Processing" value={summary.processingCount} detail="Awaiting provider confirmation" tone="warning" />
+        <SummaryCard label="Transactions" value={summary.totalCount} detail={`${summary.refundedCount} refunded or partially refunded`} artwork="leaseRentRoll" />
+        <SummaryCard label="Processing" value={summary.processingCount} detail="Awaiting provider confirmation" artwork="leaseRenewals" tone="warning" />
         <SummaryCard
           label="Needs attention"
           value={summary.attentionCount}
           detail="Failed, canceled, or disputed"
+          artwork="leaseOutstanding"
           tone={summary.attentionCount ? 'error' : 'success'}
         />
       </Box>
 
-      <Paper elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2.5, overflow: 'hidden' }}>
+      <Paper elevation={0} sx={tableStyles.container}>
         {effectiveLoading ? (
           <Box role="status" aria-label="Loading online transactions" sx={{ minHeight: 280, display: 'grid', placeItems: 'center' }}>
             <CircularProgress />
@@ -316,25 +337,16 @@ export default function OnlinePaymentTransactions() {
           <>
             <Box
               sx={{
-                px: 2,
-                py: 1.15,
+                ...tableStyles.header,
                 display: { xs: 'none', xl: 'grid' },
-                gridTemplateColumns: '105px 105px minmax(120px, 1fr) minmax(140px, 1.15fr) minmax(120px, .9fr) minmax(130px, .9fr) 95px 100px',
-                gap: 2,
-                bgcolor: alpha(theme.palette.primary.main, 0.035),
-                borderBottom: '1px solid',
-                borderColor: 'divider'
+                gridTemplateColumns: stripeGridColumns
               }}
             >
               {['Payment date', 'Processed', 'Renter', 'Property', 'Method', 'Stripe ID', 'Status', 'Amount'].map((label) => (
                 <Typography
                   key={label}
                   sx={{
-                    fontSize: '0.68rem',
-                    fontWeight: 760,
-                    color: 'text.secondary',
-                    letterSpacing: 0.5,
-                    textTransform: 'uppercase',
+                    ...tableStyles.heading,
                     textAlign: label === 'Amount' ? 'right' : 'left'
                   }}
                 >
@@ -348,18 +360,14 @@ export default function OnlinePaymentTransactions() {
                 <Box
                   key={row.id ?? row.providerReference}
                   sx={{
-                    px: 2,
-                    py: 1.55,
+                    ...tableStyles.row,
                     display: 'grid',
                     gridTemplateColumns: {
                       xs: '1fr auto',
-                      xl: '105px 105px minmax(120px, 1fr) minmax(140px, 1.15fr) minmax(120px, .9fr) minmax(130px, .9fr) 95px 100px'
+                      xl: stripeGridColumns
                     },
                     gap: { xs: 1, xl: 2 },
-                    alignItems: 'center',
-                    borderBottom: '1px solid',
-                    borderColor: alpha(theme.palette.divider, 0.7),
-                    '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.025) }
+                    alignItems: 'center'
                   }}
                 >
                   <Box sx={{ gridColumn: { xs: '1', xl: 'auto' } }}>

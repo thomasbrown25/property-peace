@@ -21,7 +21,10 @@ using brownstone_hub_api.Repositories.Tenants;
 using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Dtos.UserSetting;
 using brownstone_hub_api.Services.ActionSuppressionService;
+using brownstone_hub_api.Services.Maintenance;
 using brownstone_hub_api.Services.OpenAIService;
+using brownstone_hub_api.Services.RentCollectionService;
+using brownstone_hub_api.Services.PaymentService;
 using brownstone_hub_api.Utils;
 using brownstone_hub_api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -43,7 +46,11 @@ namespace brownstone_hub_api.Services.AICopilotService
         IUserRepository userRepository,
         DataContext dataContext,
         IOpenAIService openAIService,
-        ILogger<AICopilotService> logger) : IAICopilotService
+        ILogger<AICopilotService> logger,
+        IRentCollectionService rentCollectionService,
+        IMaintenanceRequestApiService? maintenanceApi = null,
+        IMaintenanceCommandExecutor? maintenanceCommands = null,
+        IPaymentService? paymentService = null) : IAICopilotService
     {
         private readonly IPropertyRepository _propertyRepository = propertyRepository;
         private readonly ITenantRepository _tenantRepository = tenantRepository;
@@ -58,6 +65,10 @@ namespace brownstone_hub_api.Services.AICopilotService
         private readonly DataContext _dataContext = dataContext;
         private readonly IOpenAIService _openAIService = openAIService;
         private readonly ILogger<AICopilotService> _logger = logger;
+        private readonly IRentCollectionService _rentCollectionService = rentCollectionService;
+        private readonly IMaintenanceRequestApiService? _maintenanceApi = maintenanceApi;
+        private readonly IMaintenanceCommandExecutor? _maintenanceCommands = maintenanceCommands;
+        private readonly IPaymentService? _paymentService = paymentService;
 
         public async Task<ServiceResponse<OrganizationSummaryDto>> GetOrganizationSummary(long organizationId)
         {

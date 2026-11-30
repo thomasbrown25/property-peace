@@ -12,6 +12,11 @@ namespace brownstone_hub_api.Configurations
             builder.HasKey(x => x.Id);
             builder.Property(x => x.RequestId).HasMaxLength(64).IsRequired();
             builder.Property(x => x.UpdatedAt).IsConcurrencyToken();
+            builder.Property(x => x.HandoffTimeZone).HasMaxLength(100);
+            builder.Property(x => x.HandoffLocation).HasMaxLength(240);
+            builder.Property(x => x.HandoffInstructions).HasMaxLength(1000);
+            builder.Property(x => x.HandoffEmailStatus).HasMaxLength(16);
+            builder.Property(x => x.HandoffEmailClaimedAt).IsConcurrencyToken();
             builder.HasIndex(x => new { x.OrganizationId, x.RequestId }).IsUnique();
             builder.HasIndex(x => new { x.OrganizationId, x.LeaseId, x.Phase }).IsUnique().HasFilter("[LeaseId] IS NOT NULL");
             builder.HasIndex(x => x.ConditionReportId).IsUnique().HasFilter("[ConditionReportId] IS NOT NULL");

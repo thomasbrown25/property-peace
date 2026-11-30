@@ -1,3 +1,4 @@
+import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { useDispatch } from 'react-redux';
@@ -63,6 +64,7 @@ export default function ExpensesTab({
 }) {
   const dispatch = useDispatch();
   const theme = useTheme();
+  const tableStyles = getFinanceTableStyles(theme);
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
   const csvLinkRef = useRef(null);
   const scopeKey = `${propertyId ?? 'all'}:${unitId ?? 'all'}:${sharedFrom || ''}:${sharedTo || ''}`;
@@ -253,7 +255,7 @@ export default function ExpensesTab({
 
       <Box
         data-testid="finance-expense-table"
-        sx={{ bgcolor: 'background.paper', border: `1px solid ${alpha(theme.palette.divider, 0.16)}`, borderRadius: 3, overflow: 'hidden', minHeight: 300 }}
+        sx={{ ...tableStyles.container, minHeight: 300 }}
       >
       {loading ? (
         <Box role="status" aria-live="polite" aria-label="Loading expense records" sx={{ minHeight: 280, display: 'grid', placeItems: 'center' }}>
@@ -281,8 +283,8 @@ export default function ExpensesTab({
       ) : (
         <>
           {!mobile && (
-            <Box sx={{ px: 2, py: 1, display: 'grid', gridTemplateColumns: 'minmax(230px, 1.55fr) minmax(180px, 1.05fr) minmax(130px, .8fr) minmax(100px, .62fr) 44px', gap: 2, bgcolor: alpha(theme.palette.primary.main, 0.025), borderBottom: `1px solid ${alpha(theme.palette.divider, 0.12)}` }}>
-              {['Expense', 'Property', 'Date & status', 'Amount', ''].map((label, index) => <Typography key={`${label}-${index}`} sx={{ fontSize: '0.68rem', fontWeight: 750, letterSpacing: 0.55, textTransform: 'uppercase', color: 'text.secondary', textAlign: index === 3 ? 'right' : 'left' }}>{label}</Typography>)}
+            <Box sx={{ ...tableStyles.header, gridTemplateColumns: financeGridColumns.expenses }}>
+              {['Expense', 'Property', 'Date & status', 'Amount', ''].map((label, index) => <Typography key={`${label}-${index}`} sx={{ ...tableStyles.heading, textAlign: index === 3 ? 'right' : 'left' }}>{label}</Typography>)}
             </Box>
           )}
           {visibleExpenses.map((expense) => (

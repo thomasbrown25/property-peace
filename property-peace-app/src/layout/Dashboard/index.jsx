@@ -25,6 +25,7 @@ import PageTransition from 'components/PageTransition';
 import useAuth from 'hooks/useAuth';
 import { useDrawer } from 'contexts/DrawerContext';
 import { useDashboardLoading } from 'contexts/DashboardLoadingContext';
+import { WrenConversationProvider } from 'contexts/WrenConversationContext';
 
 
 import { useGetMenuMaster } from 'api/menu';
@@ -116,7 +117,7 @@ export default function DashboardLayout() {
   const isFullWidthPage = isSettingsPage;
   const isWrenAiPage = Boolean(matchPath('/landlord/ai-center', pathname));
   const isChatWorkspace = isWrenAiPage || isMessagesPage;
-  const showWrenLauncher = isLandlordPortal && !isChatWorkspace;
+  const showWrenLauncher = isLandlordPortal && !isWrenAiPage;
   const pageHeightSx = isChatWorkspace ? { minHeight: 0 } : {
     minHeight: 'auto !important',
     height: 'auto !important',
@@ -146,8 +147,8 @@ export default function DashboardLayout() {
     (isLandlordSettingsPage && isSettingsLoading) ||
     (isAccountingPage && isAccountingLoading);
 
-  return (
-    <AuthGuard>
+  const dashboard = (
+    <>
       {/* Show top loading bar when layout is loading OR dashboard components are loading */}
       {showLoader && <Loader />}
       <Box
@@ -236,7 +237,10 @@ export default function DashboardLayout() {
               px: isFullWidthPage || isMessagesPage ? 0 : { xs: 0, sm: 1, md: 1.5, lg: 2 },
               pl: isWrenAiPage ? { lg: 0 } : undefined,
               pr: isWrenAiPage ? { xl: 0 } : undefined,
-              pb: showWrenLauncher ? 'calc(100px + env(safe-area-inset-bottom, 0px))' : undefined,
+              pb: showWrenLauncher && !isMessagesPage ? {
+                xs: 'calc(124px + env(safe-area-inset-bottom, 0px))',
+                sm: 'calc(160px + env(safe-area-inset-bottom, 0px))'
+              } : undefined,
               boxSizing: 'border-box',
               minWidth: 0,
               flex: 1,
@@ -250,7 +254,7 @@ export default function DashboardLayout() {
             </Box>
           </Container>
         </Box>
-        {showWrenLauncher && <WrenLauncher />}
+        {isLandlordPortal && <WrenLauncher visible={showWrenLauncher} aboveComposer={isMessagesPage} />}
         {hasLandlordRole && <NewMaintenancePanel />}
         <RecordPaymentDrawer onSuccess={drawer.notifyFinanceMutation} />
         <ExpenseAddDrawer
@@ -263,6 +267,12 @@ export default function DashboardLayout() {
         <PropertyAddWorkflowDrawer />
         <ScheduleInspectionDrawer />
       </Box>
+    </>
+  );
+
+  return (
+    <AuthGuard>
+      {isLandlordPortal ? <WrenConversationProvider>{dashboard}</WrenConversationProvider> : dashboard}
     </AuthGuard>
   );
 }
