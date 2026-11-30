@@ -17,6 +17,13 @@ async function requestSpeechSession(organizationId, signal) {
   throw new Error('Could not connect to Wren voice. Please try again.');
 }
 
+function createSynthesisConfig(sdk, session) {
+  const config = sdk.SpeechConfig.fromAuthorizationToken(session.token, session.region);
+  config.speechSynthesisVoiceName = 'en-US-JennyNeural';
+  config.speechSynthesisOutputFormat = sdk.SpeechSynthesisOutputFormat.Raw24Khz16BitMonoPcm;
+  return config;
+}
+
 function playSpeech(sdk, config, context, text, { signal, onStart }) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -64,7 +71,7 @@ function playSpeech(sdk, config, context, text, { signal, onStart }) {
         const startsAt = Math.max(context.currentTime, nextStart);
         source.start(startsAt);
         sources.add(source);
-        if (!nextStart) onStart();
+        if (!nextStart) onStart?.();
         nextStart = startsAt + audio.duration;
       } catch {
         finish(new Error('Could not play the Wren audio reply.'));
@@ -76,6 +83,29 @@ function playSpeech(sdk, config, context, text, { signal, onStart }) {
       else if (!sources.size) finish();
     }, () => finish(new Error('Could not synthesize a Wren reply.')));
   });
+}
+
+export async function speakWrenText({ organizationId, text, signal }) {
+  const AudioContext = audioContextClass();
+  if (!AudioContext || signal.aborted) return;
+
+  const context = new AudioContext();
+  const close = () => {
+    if (context.state !== 'closed') void context.close().catch(() => {});
+  };
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    const [sdk, session] = await Promise.all([
+      import('microsoft-cognitiveservices-speech-sdk'),
+      requestSpeechSession(organizationId, signal),
+      context.resume()
+    ]);
+    signal.throwIfAborted();
+    await playSpeech(sdk, createSynthesisConfig(sdk, session), context, text, { signal });
+  } finally {
+    signal.removeEventListener('abort', close);
+    close();
+  }
 }
 
 export async function connectWrenVoice({ organizationId, signal, onSpeechStart, onPartialTranscript, onTranscript, onError }) {
@@ -114,9 +144,7 @@ export async function connectWrenVoice({ organizationId, signal, onSpeechStart, 
     const input = sdk.AudioConfig.fromStreamInput(microphone);
     input.setProperty('MICROPHONE-WorkletSourceUrl', new URL(processorUrl, window.location.href).href);
     recognizer = new sdk.SpeechRecognizer(recognitionConfig, input);
-    const synthesisConfig = sdk.SpeechConfig.fromAuthorizationToken(session.token, session.region);
-    synthesisConfig.speechSynthesisVoiceName = 'en-US-JennyNeural';
-    synthesisConfig.speechSynthesisOutputFormat = sdk.SpeechSynthesisOutputFormat.Raw24Khz16BitMonoPcm;
+    const synthesisConfig = createSynthesisConfig(sdk, session);
 
     let muted = false;
     let needsNewSpeech = false;

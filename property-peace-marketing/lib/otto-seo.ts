@@ -13,7 +13,7 @@ type OttoSeoOverride = {
 
 const ottoSeoOverrides: Record<string, OttoSeoOverride> = {
   '/': {
-    title: 'Property Peace | Property Management Software',
+    title: 'Property Peace | Rental Property Management',
     description: 'Free rental management software for independent landlords with unlimited units. Manage rent, tenants, leases, maintenance, and expenses in one calm dashboard. No credit card required.',
     canonical: 'https://propertypeace.io/',
     openGraphTitle: 'Property Peace | Property Management Software',

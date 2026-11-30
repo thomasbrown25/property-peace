@@ -204,6 +204,15 @@ test('Wren property scope is attached to the composer and opens a searchable men
   assert.match(session, /propertyId: conversationId == null \? activePropertyId : null,\s+contextPropertyId,/);
 });
 
+test('starting a new popup chat shows and speaks the same assistant greeting', async () => {
+  const session = await source('contexts/WrenConversationContext.jsx');
+  const startNewChat = session.slice(session.indexOf('const startNewConversation'), session.indexOf('const openDock'));
+
+  assert.match(startNewChat, /clearConversation\(\{ propertyId \}\);\s+const greeting = getWrenNewChatGreeting\(user\);/);
+  assert.match(startNewChat, /setMessages\(\[\{[^\n]+role: 'assistant', content: greeting \}\]\)/);
+  assert.match(startNewChat, /voice\.speakGreeting\(greeting\)/);
+});
+
 test('Wren follows the current landlord maintenance detail and refreshes the affected workspace after confirmation', async () => {
   const [session, maintenanceDetail, maintenanceList] = await Promise.all([
     source('contexts/WrenConversationContext.jsx'),

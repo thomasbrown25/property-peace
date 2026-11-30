@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { sortWrenConversationsMostRecentFirst } from './wrenConversations.js';
+import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from './wrenConversations.js';
+
+test('greets the user by their first name across supported profile formats', () => {
+  for (const user of [{ firstname: ' Thomas ' }, { firstName: 'Thomas' }, { FirstName: 'Thomas' }]) {
+    assert.equal(getWrenNewChatGreeting(user), 'Hey Thomas, how can I help today?');
+  }
+});
+
+test('uses a greeting without a name when the profile has no first name', () => {
+  assert.equal(getWrenNewChatGreeting({ firstname: '  ', email: 'landlord@example.test' }), 'Hey, how can I help today?');
+  assert.equal(getWrenNewChatGreeting(null), 'Hey, how can I help today?');
+});
 
 test('sorts Wren conversations by latest activity with the most recent first', () => {
   const conversations = [

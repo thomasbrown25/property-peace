@@ -1,6 +1,12 @@
 const readConversationField = (conversation, camelCaseKey, pascalCaseKey) =>
   conversation?.[camelCaseKey] ?? conversation?.[pascalCaseKey];
 
+export function getWrenNewChatGreeting(user) {
+  const firstName = [user?.firstname, user?.firstName, user?.FirstName, user?.Firstname]
+    .find((name) => typeof name === 'string' && name.trim());
+  return firstName ? `Hey ${firstName.trim()}, how can I help today?` : 'Hey, how can I help today?';
+}
+
 const timestampOrNull = (value) => {
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? timestamp : null;

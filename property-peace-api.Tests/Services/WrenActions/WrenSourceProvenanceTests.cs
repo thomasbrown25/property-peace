@@ -16,6 +16,7 @@ using brownstone_hub_api.Repositories.Tenants;
 using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Services.ActionSuppressionService;
 using brownstone_hub_api.Services.AICopilotService;
+using brownstone_hub_api.Services.Maintenance;
 using brownstone_hub_api.Services.OpenAIService;
 using brownstone_hub_api.Services.PaymentService;
 using brownstone_hub_api.Services.RentCollectionService;
@@ -33,6 +34,44 @@ public sealed class WrenSourceProvenanceTests
 {
     private const long OrganizationId = 810;
     private const long UserId = 820;
+
+    [Theory]
+    [InlineData("What can you do right now?", "Viewer", true, true, true, false, false)]
+    [InlineData("How can you help me right now?", "Manager", true, false, true, true, false)]
+    [InlineData("What can Wren AI actually do in this workspace?", "Manager", false, true, true, false, true)]
+    [InlineData("What are your capabilities?", "Owner", false, false, true, true, true)]
+    [InlineData("What can you do for me?", "Owner", false, false, false, false, false)]
+    public async Task Chat_CapabilityQuestion_UsesCurrentPermissionsAndAvailableExecutors(string question, string role,
+        bool canManageMaintenance, bool canManageBilling, bool hasExecutor, bool offersMaintenance, bool offersPayments)
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var membership = await db.OrganizationMembers.SingleAsync();
+        membership.Role = role;
+        membership.CanManageMaintenance = canManageMaintenance;
+        membership.CanManageBilling = canManageBilling;
+        await db.SaveChangesAsync();
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), model.Object,
+            paymentService: Mock.Of<IPaymentService>(MockBehavior.Strict),
+            maintenanceApi: Mock.Of<IMaintenanceRequestApiService>(MockBehavior.Strict),
+            maintenanceCommands: hasExecutor ? Mock.Of<IMaintenanceCommandExecutor>(MockBehavior.Strict) : null);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "current-wren-capabilities", Message = question, VoiceMode = true
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        var content = result.Data!.Content;
+        content.Should().Contain("tenant contact details").And.Contain("open supported pages");
+        content.Contains("create maintenance requests", StringComparison.OrdinalIgnoreCase).Should().Be(offersMaintenance);
+        content.Contains("record manual rent payments", StringComparison.OrdinalIgnoreCase).Should().Be(offersPayments);
+        content.Contains("With your confirmation", StringComparison.OrdinalIgnoreCase).Should().Be(offersMaintenance || offersPayments);
+        result.Data.VoiceReply.Should().Contain("tenant contact details");
+        result.Data.PendingConfirmation.Should().BeNull();
+        model.VerifyNoOtherCalls();
+    }
 
     [Theory]
     [InlineData("Do I have any late payments right now?", 1275, false, false)]
@@ -686,6 +725,58 @@ public sealed class WrenSourceProvenanceTests
     }
 
     [Theory]
+    [InlineData("Let's take a look at Shannon House property.", null, false)]
+    [InlineData("Could we review the property named Shannon House?", null, false)]
+    [InlineData("Show me Shannon House", null, false)]
+    [InlineData("Let’s review this property", 101L, false)]
+    [InlineData("lets review this property", 101L, false)]
+    [InlineData("Take me to the page for Shannon House", null, true)]
+    public async Task Chat_PropertyView_ResolvesNaturalRequestsWithoutSendingNamesToTheModel(string question,
+        long? contextPropertyId, bool explicitNavigation)
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        db.Properties.AddRange(
+            new Property { Id = 101, OrganizationId = OrganizationId, Name = "Shannon House" },
+            new Property { Id = 102, OrganizationId = 999, Name = "Shannon House" });
+        await db.SaveChangesAsync();
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), model.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "property-natural-view", Message = question, ContextPropertyId = contextPropertyId
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Navigation.Should().NotBeNull();
+        result.Data.Navigation!.Route.Should().Be("/landlord/property/101");
+        result.Data.Navigation.Explicit.Should().Be(explicitNavigation);
+        model.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Chat_PropertyView_AsksForAnAddressWhenNamesAreAmbiguous()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        db.Properties.AddRange(
+            new Property { OrganizationId = OrganizationId, Name = "Shannon House", StreetAddress = "10 Main Street" },
+            new Property { OrganizationId = OrganizationId, Name = "Shannon House", StreetAddress = "20 Main Street" });
+        await db.SaveChangesAsync();
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), Mock.Of<IOpenAIService>(MockBehavior.Strict));
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "property-ambiguous-view", Message = "Let's look at Shannon House."
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Navigation.Should().BeNull();
+        result.Data.Content.Should().Contain("more than one");
+    }
+
+    [Theory]
     [InlineData("Show me lease #42", "/landlord/leases/42", false)]
     [InlineData("Open the page for lease #42", "/landlord/leases/42", true)]
     [InlineData("What can you tell me about lease #42?", null, false)]
@@ -939,7 +1030,8 @@ public sealed class WrenSourceProvenanceTests
 
     private static AICopilotService Service(DataContext db, IPropertyRepository properties, IOpenAIService model,
         ILeaseRepository? leases = null, IPaymentRepository? payments = null, IRentCollectionService? rentCollection = null,
-        IPaymentService? paymentService = null) => new(
+        IPaymentService? paymentService = null, IMaintenanceRequestApiService? maintenanceApi = null,
+        IMaintenanceCommandExecutor? maintenanceCommands = null) => new(
         properties,
         Mock.Of<ITenantRepository>(),
         leases ?? Mock.Of<ILeaseRepository>(),
@@ -953,5 +1045,5 @@ public sealed class WrenSourceProvenanceTests
         db,
         model,
         NullLogger<AICopilotService>.Instance,
-        rentCollection ?? Mock.Of<IRentCollectionService>(MockBehavior.Strict), paymentService: paymentService);
+        rentCollection ?? Mock.Of<IRentCollectionService>(MockBehavior.Strict), maintenanceApi, maintenanceCommands, paymentService);
 }
