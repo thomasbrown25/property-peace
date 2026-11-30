@@ -128,13 +128,16 @@ namespace brownstone_hub_api.Services.EmailService
                     _logger.LogError("Azure email submission failed for {To} from {Sender}. Status: {Status}; ErrorCode: {ErrorCode}",
                         maskedTo, maskedSender, ex.Status, ex.ErrorCode);
                 }
-                return false;
+                var errorCode = ex.Status <= 0 || ex.Status == 408 || ex.Status >= 500
+                    ? EmailSubmissionResult.UnknownOutcomeErrorCode
+                    : "submission_failed";
+                return new EmailSubmissionResult(false, "azure-email", null, errorCode);
             }
             catch (Exception ex)
             {
                 _logger.LogError("Unexpected {ExceptionType} sending email to {To} from {Sender}",
                     ex.GetType().Name, maskedTo, maskedSender);
-                return false;
+                return new EmailSubmissionResult(false, "azure-email", null, EmailSubmissionResult.UnknownOutcomeErrorCode);
             }
         }
 

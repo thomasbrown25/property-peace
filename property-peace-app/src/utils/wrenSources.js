@@ -7,6 +7,7 @@ const ALLOWED_WREN_WORKFLOW_ROUTES = new Set([
   '/landlord/finances?tab=payments',
   '/landlord/maintenances',
   '/landlord/leases',
+  '/landlord/leases?view=overdue',
   '/landlord/listings?tab=applications',
   '/landlord/urgent-messages'
 ]);

@@ -146,6 +146,6 @@ public sealed class MaintenanceCommandExecutor(
         return false;
     }
 
-    private static string Hash(string value) =>
+    internal static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 }

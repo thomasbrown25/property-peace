@@ -50,6 +50,10 @@ namespace brownstone_hub_api.Models
 
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime UpdatedAt { get; set; }
+        // Requests retain their workflow evidence and audit history after a landlord removes them.
+        // Normal application queries exclude these records through MaintenanceRequestConfig.
+        public DateTime? DeletedAtUtc { get; set; }
+        public long? DeletedByUserId { get; set; }
         public DateTime? CompletedAt { get; set; }
         public DateTime? ScheduledDate { get; set; }
 

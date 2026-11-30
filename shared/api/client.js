@@ -112,9 +112,9 @@ class ApiClient {
     }
   }
 
-  async streamNdjson(url, data, { signal, onEvent } = {}) {
+  async streamNdjson(url, data, { signal, onEvent, organizationId } = {}) {
     const token = await this.getToken();
-    const orgId = await this.getOrganizationId();
+    const orgId = organizationId ?? await this.getOrganizationId();
     const headers = { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' };
 
     if (token) {

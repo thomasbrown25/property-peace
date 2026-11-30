@@ -1,8 +1,9 @@
+import { getFinanceTableStyles } from './financeTableStyles';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CSVLink } from 'react-csv';
 import {
-  Alert, alpha, Box, Button, FormControl, MenuItem, Pagination, Select, Skeleton, Stack,
+  Alert, alpha, Box, Button, FormControl, FormLabel, MenuItem, Pagination, Select, Skeleton, Stack,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography, useMediaQuery, useTheme
 } from '@mui/material';
 
@@ -37,6 +38,7 @@ export default function ActivityTab({ entries = [],
   account = 'all',
   onAccountChange, onSelectItem, registrationKey, registerExport }) {
   const theme = useTheme();
+  const tableStyles = getFinanceTableStyles(theme);
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
   const csvLinkRef = useRef(null);
   const [search, setSearch] = useState('');
@@ -106,8 +108,9 @@ export default function ActivityTab({ entries = [],
     { key: 'account', label: 'Account', value: account, defaultValue: 'all', onChange: onAccountChange, options: accountOptions }
   ];
   const accountControl = (
-    <FormControl fullWidth size="small">
-      <Select value={account} onChange={(event) => onAccountChange(event.target.value)} inputProps={{ 'aria-label': 'Account' }}>
+    <FormControl fullWidth size="small" sx={{ gap: 0.75 }}>
+      <FormLabel id="finance-activity-account-label">Account</FormLabel>
+      <Select value={account} onChange={(event) => onAccountChange(event.target.value)} labelId="finance-activity-account-label">
         {accountOptions.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
       </Select>
     </FormControl>
@@ -131,6 +134,7 @@ export default function ActivityTab({ entries = [],
           searchLabel="Search posted activity"
           searchPlaceholder="Search description, source, account, property, or reference"
           propertyControl={accountControl}
+          propertyLabel={null}
           period="shared"
           onPeriodChange={keepSharedPeriod}
           periodOptions={SHARED_PERIOD_OPTIONS}
@@ -151,7 +155,7 @@ export default function ActivityTab({ entries = [],
 
       <Box
         data-testid="finance-activity-table"
-        sx={{ bgcolor: 'background.paper', border: `1px solid ${alpha(theme.palette.divider, 0.16)}`, borderRadius: 3, overflow: 'hidden', minHeight: 300 }}
+        sx={{ ...tableStyles.container, minHeight: 300 }}
       >
       {partial && !loading && !error && (
         <Box sx={{ px: 2, pt: 2 }}>
@@ -189,12 +193,12 @@ export default function ActivityTab({ entries = [],
           {hasClientFilters && <Button onClick={clearFilters} sx={{ mt: 1.5, textTransform: 'none' }}>Clear filters</Button>}
         </Box>
       ) : mobile ? (
-        <Stack spacing={1} sx={{ p: 1.5 }}>
+        <Stack>
           {visibleEntries.map((entry) => <ActivityRow key={entry.sourceId} entry={entry} mobile onSelect={onSelectItem} />)}
         </Stack>
       ) : (
-        <TableContainer>
-          <Table size="small">
+        <TableContainer sx={{ border: 0, borderRadius: 0 }}>
+          <Table size="small" aria-label="Posted activity" sx={{ minWidth: 560 }}>
             <TableHead>
               <TableRow>
                 <TableCell>Transaction</TableCell>

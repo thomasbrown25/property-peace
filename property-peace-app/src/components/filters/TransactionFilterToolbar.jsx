@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import PropTypes from 'prop-types';
 import {
   alpha,
@@ -8,6 +8,7 @@ import {
   Chip,
   Drawer,
   FormControl,
+  FormLabel,
   InputAdornment,
   MenuItem,
   OutlinedInput,
@@ -24,16 +25,14 @@ import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from '
 import { getActiveFilterCount, hasActiveToolbarFilters, resolveTransactionSearchLabel } from './transactionFilterToolbarUtils';
 
 function SelectControl({ value, onChange, options, ariaLabel }) {
+  const labelId = useId();
   return (
-    <Select
-      size="small"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      inputProps={{ 'aria-label': ariaLabel }}
-      sx={filterControlSx}
-    >
-      {options.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
-    </Select>
+    <FormControl size="small" sx={{ gap: 0.75 }}>
+      <FormLabel id={labelId}>{ariaLabel}</FormLabel>
+      <Select size="small" value={value} onChange={(event) => onChange(event.target.value)} labelId={labelId} sx={filterControlSx}>
+        {options.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+      </Select>
+    </FormControl>
   );
 }
 
@@ -48,17 +47,7 @@ function AdvancedFilterFields({ filters }) {
   return (
     <Stack spacing={1.5}>
       {filters.map((filter) => (
-        <FormControl key={filter.key} fullWidth size="small">
-          <Typography component="label" sx={{ mb: 0.65, fontSize: '0.71rem', fontWeight: 750, letterSpacing: 0.45, color: 'text.secondary', textTransform: 'uppercase' }}>
-            {filter.label}
-          </Typography>
-          <SelectControl
-            value={filter.value}
-            onChange={filter.onChange}
-            options={filter.options}
-            ariaLabel={filter.label}
-          />
-        </FormControl>
+        <SelectControl key={filter.key} value={filter.value} onChange={filter.onChange} options={filter.options} ariaLabel={filter.label} />
       ))}
     </Stack>
   );
@@ -72,6 +61,7 @@ export default function TransactionFilterToolbar({
   searchPlaceholder,
   searchLabel,
   propertyControl,
+  propertyLabel = 'Property scope',
   period,
   onPeriodChange,
   periodOptions,
@@ -86,6 +76,7 @@ export default function TransactionFilterToolbar({
   resultSummary
 }) {
   const theme = useTheme();
+  const searchId = useId();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -101,21 +92,26 @@ export default function TransactionFilterToolbar({
 
   return (
     <Box>
-      <Box sx={getFilterToolbarGridSx(hasSort ? [155, 125, 104, 138] : [155, 125, 104])}>
-        <OutlinedInput
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder={searchPlaceholder}
-          type="search"
-          inputProps={{ 'aria-label': resolveTransactionSearchLabel(searchLabel) }}
-          size="small"
-          startAdornment={<InputAdornment position="start"><AppIcon name="magnifier" /></InputAdornment>}
-          sx={{ ...filterControlSx, ...filterToolbarSearchSx }}
-        />
+      <Box sx={{ ...getFilterToolbarGridSx(hasSort ? [155, 125, 104, 138] : [155, 125, 104]), alignItems: 'end' }}>
+        <Stack spacing={0.75} sx={filterToolbarSearchSx}>
+          <FormLabel htmlFor={searchId}>Search</FormLabel>
+          <OutlinedInput
+            id={searchId}
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+            placeholder={searchPlaceholder}
+            type="search"
+            inputProps={{ 'aria-label': resolveTransactionSearchLabel(searchLabel) }}
+            size="small"
+            startAdornment={<InputAdornment position="start"><AppIcon name="magnifier" /></InputAdornment>}
+            sx={{ ...filterControlSx, ...filterToolbarSearchSx }}
+          />
+        </Stack>
 
-        <Box sx={{ maxWidth: { md: 240 }, '& .MuiOutlinedInput-root': filterControlSx }}>
+        <Stack spacing={0.75} sx={{ maxWidth: { md: 240 }, '& .MuiOutlinedInput-root': filterControlSx }}>
+          {propertyLabel && <Typography variant="body2" color="text.secondary">{propertyLabel}</Typography>}
           {propertyControl}
-        </Box>
+        </Stack>
         <SelectControl value={period} onChange={onPeriodChange} options={periodOptions} ariaLabel="Date" />
 
         <Button
@@ -135,8 +131,14 @@ export default function TransactionFilterToolbar({
 
       {period === 'custom' && customDates && (
         <Stack direction="row" spacing={1} sx={{ mt: 1.25, maxWidth: 390 }}>
-          <OutlinedInput type="date" size="small" fullWidth value={customDates.startDate} onChange={(event) => onCustomDatesChange({ ...customDates, startDate: event.target.value })} inputProps={{ 'aria-label': 'Start date' }} sx={filterControlSx} />
-          <OutlinedInput type="date" size="small" fullWidth value={customDates.endDate} onChange={(event) => onCustomDatesChange({ ...customDates, endDate: event.target.value })} inputProps={{ 'aria-label': 'End date' }} sx={filterControlSx} />
+          <Stack spacing={0.75} flex={1} minWidth={0}>
+            <FormLabel htmlFor={`${searchId}-start`}>Start date</FormLabel>
+            <OutlinedInput id={`${searchId}-start`} type="date" size="small" fullWidth value={customDates.startDate} onChange={(event) => onCustomDatesChange({ ...customDates, startDate: event.target.value })} sx={filterControlSx} />
+          </Stack>
+          <Stack spacing={0.75} flex={1} minWidth={0}>
+            <FormLabel htmlFor={`${searchId}-end`}>End date</FormLabel>
+            <OutlinedInput id={`${searchId}-end`} type="date" size="small" fullWidth value={customDates.endDate} onChange={(event) => onCustomDatesChange({ ...customDates, endDate: event.target.value })} sx={filterControlSx} />
+          </Stack>
         </Stack>
       )}
 
@@ -189,6 +191,7 @@ TransactionFilterToolbar.propTypes = {
   searchPlaceholder: PropTypes.string.isRequired,
   searchLabel: PropTypes.string,
   propertyControl: PropTypes.node.isRequired,
+  propertyLabel: PropTypes.string,
   period: PropTypes.string.isRequired,
   onPeriodChange: PropTypes.func.isRequired,
   periodOptions: PropTypes.array.isRequired,

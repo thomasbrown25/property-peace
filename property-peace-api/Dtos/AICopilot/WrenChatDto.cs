@@ -5,7 +5,10 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string ClientRequestId { get; set; } = string.Empty;
         public long? ConversationId { get; set; }
         public long? PropertyId { get; set; }
+        public long? ContextPropertyId { get; set; }
+        public long? ContextMaintenanceRequestId { get; set; }
         public string Message { get; set; } = string.Empty;
+        public bool VoiceMode { get; set; }
         // Retained for backwards-compatible request binding. The server never trusts this history.
         public List<WrenChatMessageDto> History { get; set; } = [];
     }
@@ -29,7 +32,14 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public List<WrenMetricDto> Metrics { get; set; } = [];
         public List<WrenResultItemDto> Items { get; set; } = [];
         public List<WrenSourceDto> Sources { get; set; } = [];
+        public WrenNavigationDto? Navigation { get; set; }
         public WrenPendingConfirmationDto? PendingConfirmation { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public string? VoiceReply { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public IReadOnlyList<string?>? VoiceDisplayValues { get; set; }
     }
 
     public class WrenMetricDto
@@ -53,6 +63,16 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string WorkflowRoute { get; set; } = string.Empty;
         public string? RecordReference { get; set; }
         public DateTime RetrievedAtUtc { get; set; }
+    }
+
+    /// <summary>
+    /// Server-authorized destination for a Wren response. This is never model-provided and is
+    /// emitted only after the target record has been resolved within the current organization.
+    /// </summary>
+    public class WrenNavigationDto
+    {
+        public string Route { get; set; } = string.Empty;
+        public bool Explicit { get; set; }
     }
 
     public class WrenConversationSummaryDto
@@ -93,6 +113,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string Status { get; set; } = string.Empty;
         public DateTime ExpiresAt { get; set; }
         public string Prompt { get; set; } = string.Empty;
+        public string? ResultRoute { get; set; }
     }
 
     public class WrenConfirmationResultDto
@@ -101,5 +122,6 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string ActionLabel { get; set; } = string.Empty;
         public string Status { get; set; } = string.Empty;
         public string Message { get; set; } = string.Empty;
+        public string? ResultRoute { get; set; }
     }
 }

@@ -88,13 +88,14 @@ public sealed class MaintenanceRequestApiServiceTests
         var result = await service.CreateAsync(new CreateMaintenanceRequestDto
         {
             PropertyId = 40, UnitId = 50, Title = "  Sink leak  ", Description = " Water is dripping ",
-            Location = " Kitchen ", Signals = [MaintenanceSignal.NoRunningWater],
+            Location = " Kitchen ", Signals = [MaintenanceSignal.NoRunningWater], Priority = EMaintenancePriority.Low,
             PreferredWindows = [new(Now.AddDays(1), Now.AddDays(1).AddHours(2), "Call first")]
         });
 
         result.Code.Should().Be(MaintenanceApiResultCode.Success);
         result.Value!.Status.Should().Be(EMaintenanceStatus.Reported);
         result.Value.Urgency.Should().Be(MaintenanceUrgency.Urgent);
+        result.Value.Priority.Should().Be(EMaintenancePriority.High);
         result.Value.TriagePolicyVersion.Should().Be("maintenance-triage-v1");
         result.Value.LandlordSummary.Should().Be("URGENT | Location: Kitchen | Issue: Water is dripping | Signals: NoRunningWater | Missing: photos");
         result.Value.MissingInformation.Should().Equal("photos");
@@ -125,9 +126,10 @@ public sealed class MaintenanceRequestApiServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Create_PropertyOwnerOrAuthorizedStaff_PersistsManagerOriginWithoutTenantOrLease(bool staff)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Create_PropertyOwnerOrAuthorizedStaff_PersistsManagerOriginWithoutTenantOrLease(bool staff, bool includeUnit)
     {
         await using var db = CreateDb();
         SeedTenantLease(db, 10, 20, 30, 40, 50, 60, active: false);
@@ -141,20 +143,22 @@ public sealed class MaintenanceRequestApiServiceTests
 
         var result = await CreateService(db, actor).CreateAsync(new CreateMaintenanceRequestDto
         {
-            PropertyId = 40, UnitId = 50, Description = " Broken window ", Signals = [MaintenanceSignal.NoRunningWater]
+            PropertyId = 40, UnitId = includeUnit ? 50 : null,
+            Description = " Loose cabinet hinge ", Priority = EMaintenancePriority.Low
         });
 
         result.Code.Should().Be(MaintenanceApiResultCode.Success);
         result.Value!.Status.Should().Be(EMaintenanceStatus.Reported);
         var stored = await db.MaintenanceRequests.SingleAsync();
         stored.PropertyId.Should().Be(40);
-        stored.UnitId.Should().Be(50);
-        stored.UnitName.Should().Be("1A");
+        stored.UnitId.Should().Be(includeUnit ? 50L : null);
+        stored.UnitName.Should().Be(includeUnit ? "1A" : string.Empty);
         stored.OrganizationId.Should().Be(60);
         stored.SubmittedByUserId.Should().Be(actor.UserId);
         stored.SubmittedByTenantId.Should().BeNull();
         stored.SubmittedUnderLeaseId.Should().BeNull();
-        stored.Description.Should().Be("Broken window");
+        stored.Description.Should().Be("Loose cabinet hinge");
+        stored.Priority.Should().Be(EMaintenancePriority.Low);
         stored.TriagePolicyVersion.Should().Be("maintenance-triage-v1");
     }
 

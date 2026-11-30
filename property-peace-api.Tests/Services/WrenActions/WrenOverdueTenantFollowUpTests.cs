@@ -2,6 +2,7 @@ using brownstone_hub_api.Data;
 using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Dtos.Lease;
 using brownstone_hub_api.Dtos.Payment;
+using brownstone_hub_api.Dtos.RentCollection;
 using brownstone_hub_api.Dtos.Tenant;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Repositories.Applications;
@@ -16,6 +17,7 @@ using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Services.ActionSuppressionService;
 using brownstone_hub_api.Services.AICopilotService;
 using brownstone_hub_api.Services.OpenAIService;
+using brownstone_hub_api.Services.RentCollectionService;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -36,11 +38,10 @@ public sealed class WrenOverdueTenantFollowUpTests
         await using var db = Db();
         SeedAuthority(db);
         var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
-        leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, false)).ReturnsAsync([]);
         var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
-        payments.Setup(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId)).ReturnsAsync([]);
         var model = new Mock<IOpenAIService>(MockBehavior.Strict);
-        var service = Service(db, leases.Object, payments.Object, model.Object);
+        var rentCollection = RentCollection(null);
+        var service = Service(db, leases.Object, payments.Object, model.Object, rentCollection.Object);
 
         var result = await service.ChatAsync(OrganizationId, UserId, new()
         {
@@ -52,6 +53,9 @@ public sealed class WrenOverdueTenantFollowUpTests
         result.Data!.Content.Should().Be("None of your tenants are behind on rent.");
         result.Data.FollowUpQuestion.Should().Be(RecentLateRentQuestion);
         result.Data.Items.Should().BeEmpty();
+        rentCollection.Verify(source => source.GetRentCollection(OrganizationId, null, null, true, null), Times.Once);
+        leases.VerifyNoOtherCalls();
+        payments.VerifyNoOtherCalls();
         model.VerifyNoOtherCalls();
     }
 
@@ -86,7 +90,8 @@ public sealed class WrenOverdueTenantFollowUpTests
                 new() { LeaseId = id, Amount = 1250m, Status = "completed", PaymentDate = currentMonth }
             }).ToList());
         var model = new Mock<IOpenAIService>(MockBehavior.Strict);
-        var service = Service(db, leases.Object, payments.Object, model.Object);
+        var rentCollection = RentCollection(propertyId);
+        var service = Service(db, leases.Object, payments.Object, model.Object, rentCollection.Object);
 
         var first = await service.ChatAsync(OrganizationId, UserId, new()
         {
@@ -104,6 +109,9 @@ public sealed class WrenOverdueTenantFollowUpTests
         accepted.Success.Should().BeTrue();
         accepted.Data!.Items.Should().ContainSingle().Which.Title.Should().Be("Jordan Tenant");
         accepted.Data.FollowUpQuestion.Should().BeNull();
+        rentCollection.Verify(source => source.GetRentCollection(OrganizationId, propertyId, null, true, null), Times.Once);
+        leases.Verify(repository => repository.GetLeasesByOrganizationId(OrganizationId, false), Times.Once);
+        payments.Verify(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId), Times.Once);
         model.VerifyNoOtherCalls();
     }
 
@@ -116,20 +124,14 @@ public sealed class WrenOverdueTenantFollowUpTests
         db.Properties.Add(new Property { Id = propertyId, OrganizationId = OrganizationId, LandlordId = UserId });
         await db.SaveChangesAsync();
 
-        var today = DateTime.Today;
-        var lease = new LoadLeaseDto
+        var overdueRecord = new RentRecordDto
         {
-            Id = 77,
-            OrganizationId = OrganizationId,
+            LeaseId = 77,
             PropertyId = propertyId,
             PropertyName = "10 Maple Street",
             UnitName = "Unit 1",
-            IsActive = true,
-            StartDate = new DateTime(today.Year, today.Month, 1).AddMonths(-2),
-            EndDate = new DateTime(today.Year, today.Month, 1).AddYears(1),
-            RentAmount = 2500m,
-            RentFrequency = "Monthly",
-            RentDueDay = 1,
+            RentDueIsOverdue = true,
+            OverdueAmount = 2500m,
             Tenants =
             [
                 new LoadTenantDto
@@ -152,64 +154,20 @@ public sealed class WrenOverdueTenantFollowUpTests
                 }
             ]
         };
-        var otherPropertyLease = new LoadLeaseDto
+        var paidRecord = new RentRecordDto
         {
-            Id = 78,
-            OrganizationId = OrganizationId,
-            PropertyId = propertyId + 1,
-            PropertyName = "20 Oak Avenue",
-            UnitName = "Unit 2",
-            IsActive = true,
-            StartDate = lease.StartDate,
-            EndDate = new DateTime(today.Year, today.Month, 1).AddYears(1),
-            RentAmount = 1800m,
-            RentFrequency = "Monthly",
-            RentDueDay = 1,
-            Tenants =
-            [
-                new LoadTenantDto
-                {
-                    Id = 503,
-                    Firstname = "Unrelated",
-                    Lastname = "Tenant",
-                    Email = "unrelated@example.test",
-                    PhoneNumber = "312-555-0100",
-                    IsActive = true
-                }
-            ]
-        };
-        var paidLease = new LoadLeaseDto
-        {
-            Id = 79,
-            OrganizationId = OrganizationId,
+            LeaseId = 79,
             PropertyId = propertyId,
-            IsActive = true,
-            StartDate = lease.StartDate,
-            EndDate = lease.EndDate,
-            RentAmount = 1800m,
-            RentDueDay = 1,
+            PropertyName = "10 Maple Street",
+            UnitName = "Unit 2",
             Tenants = [new() { Id = 504, Firstname = "Paid", Lastname = "Tenant" }]
         };
 
         var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
-        leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, false))
-            .ReturnsAsync([lease, otherPropertyLease, paidLease]);
         var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
-        payments.Setup(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId))
-            .ReturnsAsync([new() { LeaseId = paidLease.Id, Amount = 5400m, Status = "completed", PaymentDate = today }]);
         var model = new Mock<IOpenAIService>(MockBehavior.Strict);
-        model.Setup(service => service.GenerateJsonAsync<AICopilotService.WrenReadPlan>(It.IsAny<string>(), 300))
-            .ReturnsAsync(ServiceResponse<AICopilotService.WrenReadPlan>.CreateSuccess(new()
-            {
-                Scopes = ["rent-payments"]
-            }));
-        model.Setup(service => service.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800))
-            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new()
-            {
-                Content = "I can't provide the tenant's name based on the available data.",
-                ActivityLabel = "Tenant inquiry"
-            }));
-        var service = Service(db, leases.Object, payments.Object, model.Object);
+        var rentCollection = RentCollection(propertyId, overdueRecord, paidRecord);
+        var service = Service(db, leases.Object, payments.Object, model.Object, rentCollection.Object);
 
         var overdue = await service.ChatAsync(OrganizationId, UserId, new()
         {
@@ -221,9 +179,9 @@ public sealed class WrenOverdueTenantFollowUpTests
         overdue.Data!.ConversationTitle.Should().Be("Tenants with overdue rent");
         overdue.Data.Content.Should().ContainAll("Jordan Lee", "Casey Morgan");
         overdue.Data.FollowUpQuestion.Should().Be("Want me to help prioritize the overdue balances?");
-        overdue.Data.Content.Should().NotContainAny("Unrelated Tenant", "Paid Tenant", "jordan.lee@example.test", "312-555-0198");
+        overdue.Data.Content.Should().NotContainAny("Paid Tenant", "jordan.lee@example.test", "312-555-0198");
         overdue.Data.Items.Should().ContainSingle().Which.Detail.Should().ContainAll("Jordan Lee", "Casey Morgan");
-        overdue.Data.Sources.Should().ContainSingle(source => source.Kind == "rent-payments");
+        overdue.Data.Sources.Should().ContainSingle(source => source.Kind == "rent-collection");
         var tenant = await service.ChatAsync(OrganizationId, UserId, new()
         {
             ClientRequestId = "overdue-tenant-followup-001",
@@ -236,14 +194,13 @@ public sealed class WrenOverdueTenantFollowUpTests
             "Jordan Lee", "jordan.lee@example.test", "312-555-0198",
             "Casey Morgan", "casey.morgan@example.test");
         tenant.Data.Content.Should().NotContain("[PERSON]").And.NotContain("[EMAIL]").And.NotContain("[PHONE]");
-        tenant.Data.Content.Should().NotContain("Unrelated Tenant").And.NotContain("unrelated@example.test");
         tenant.Data.Content.Should().NotContain("Paid Tenant");
         tenant.Data.Items.Should().HaveCount(2);
-        tenant.Data.Items.Should().NotContain(item => item.Title.Contains("Unrelated", StringComparison.OrdinalIgnoreCase));
-        tenant.Data.Sources.Should().ContainSingle(source => source.Kind == "rent-payments");
-        leases.Verify(repository => repository.GetLeasesByOrganizationId(OrganizationId, false), Times.Exactly(2));
-        model.Verify(service => service.GenerateJsonAsync<AICopilotService.WrenReadPlan>(It.IsAny<string>(), 300), Times.Never);
-        model.Verify(service => service.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800), Times.Never);
+        tenant.Data.Sources.Should().ContainSingle(source => source.Kind == "rent-collection");
+        rentCollection.Verify(source => source.GetRentCollection(OrganizationId, propertyId, null, true, null), Times.Exactly(2));
+        leases.VerifyNoOtherCalls();
+        payments.VerifyNoOtherCalls();
+        model.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -330,11 +287,24 @@ public sealed class WrenOverdueTenantFollowUpTests
     private static DataContext Db() => new(new DbContextOptionsBuilder<DataContext>()
         .UseInMemoryDatabase($"wren-overdue-tenant-{Guid.NewGuid()}", options => options.EnableNullChecks(false)).Options);
 
+    private static Mock<IRentCollectionService> RentCollection(long? propertyId, params RentRecordDto[] records)
+    {
+        var source = new Mock<IRentCollectionService>(MockBehavior.Strict);
+        source.Setup(service => service.GetRentCollection(OrganizationId, propertyId, null, true, null))
+            .ReturnsAsync(ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new()
+            {
+                Summary = new() { Overdue = records.Sum(record => record.OverdueAmount) },
+                RentRecords = records.ToList()
+            }));
+        return source;
+    }
+
     private static AICopilotService Service(
         DataContext db,
         ILeaseRepository leases,
         IPaymentRepository payments,
-        IOpenAIService model)
+        IOpenAIService model,
+        IRentCollectionService? rentCollection = null)
     {
         return new AICopilotService(
             Mock.Of<IPropertyRepository>(),
@@ -349,6 +319,7 @@ public sealed class WrenOverdueTenantFollowUpTests
             Mock.Of<IUserRepository>(),
             db,
             model,
-            NullLogger<AICopilotService>.Instance);
+            NullLogger<AICopilotService>.Instance,
+            rentCollection ?? Mock.Of<IRentCollectionService>(MockBehavior.Strict));
     }
 }

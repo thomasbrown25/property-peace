@@ -25,21 +25,27 @@ export class AIFollowUpAPI {
     return this.client.get('/api/ai-copilot/agents/dashboard-summary');
   }
 
-  async chat(message, conversationId, clientRequestId) {
+  async chat(message, conversationId, clientRequestId, { contextMaintenanceRequestId } = {}) {
     return this.client.post('/api/ai-copilot/chat', {
       message,
       ...(conversationId !== undefined && conversationId !== null ? { conversationId } : {}),
+      ...(contextMaintenanceRequestId != null ? { contextMaintenanceRequestId } : {}),
       clientRequestId
     });
   }
 
-  async streamChat(message, conversationId, clientRequestId, { propertyId, ...options } = {}) {
+  async streamChat(message, conversationId, clientRequestId, {
+    propertyId, contextPropertyId, contextMaintenanceRequestId, voiceMode, ...options
+  } = {}) {
     return this.client.streamNdjson(
       '/api/ai-copilot/chat/stream',
       {
         message,
         ...(conversationId !== undefined && conversationId !== null ? { conversationId } : {}),
         ...(propertyId != null ? { propertyId } : {}),
+        ...(contextPropertyId != null ? { contextPropertyId } : {}),
+        ...(contextMaintenanceRequestId != null ? { contextMaintenanceRequestId } : {}),
+        ...(voiceMode ? { voiceMode: true } : {}),
         clientRequestId
       },
       options
@@ -50,8 +56,8 @@ export class AIFollowUpAPI {
     return this.client.get(`/api/ai-copilot/conversations?includeArchived=${includeArchived}`, options);
   }
 
-  async getConversation(id) {
-    return this.client.get(`/api/ai-copilot/conversations/${id}`);
+  async getConversation(id, options) {
+    return this.client.get(`/api/ai-copilot/conversations/${id}`, options);
   }
 
   async deleteConversation(id) {
@@ -62,12 +68,12 @@ export class AIFollowUpAPI {
     return this.client.post(`/api/ai-copilot/conversations/${id}/archive`, undefined, options);
   }
 
-  async confirmAction(id) {
-    return this.client.post(`/api/ai-copilot/confirmations/${id}/confirm`);
+  async confirmAction(id, options) {
+    return this.client.post(`/api/ai-copilot/confirmations/${id}/confirm`, undefined, options);
   }
 
-  async declineAction(id) {
-    return this.client.post(`/api/ai-copilot/confirmations/${id}/decline`);
+  async declineAction(id, options) {
+    return this.client.post(`/api/ai-copilot/confirmations/${id}/decline`, undefined, options);
   }
 }
 

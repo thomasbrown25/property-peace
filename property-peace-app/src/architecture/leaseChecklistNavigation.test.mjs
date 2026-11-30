@@ -8,6 +8,7 @@ const { parseSync, traverse } = require('@babel/core');
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const leasePage = source('../pages/landlord/lease.jsx');
 const createPage = source('../pages/landlord/checklists.jsx');
+const propertyTabs = source('../sections/landlord/property/PropertyRecordsTabs.jsx');
 const parse = (code) => parseSync(code, { configFile: false, babelrc: false, parserOpts: { plugins: ['jsx'], sourceType: 'module' } });
 const leaseAst = parse(leasePage);
 const createAst = parse(createPage);
@@ -111,4 +112,23 @@ test('production context effect automatically selects the lease unit then links 
   linked.length = 0;
   compile(effect, { ...context, unitsLoading: true })();
   assert.deepEqual(linked, []);
+});
+
+test('property Checklists tab embeds the modern handoff workspace with its property fixed', () => {
+  assert.match(propertyTabs, /ChecklistHome/);
+  assert.match(propertyTabs, /'checklists'/);
+  assert.match(propertyTabs, /<Tab value="checklists" label="Checklists"/);
+  assert.match(propertyTabs, /<ChecklistHome[\s\S]*fixedProperty=\{property\}[\s\S]*embedded/);
+});
+
+test('checklist home waits for data for the selected property before reading leases or units', () => {
+  const workspace = source('../pages/landlord/lease-transition-checklists.jsx');
+  const checklistHome = parse(workspace).program.body.find((statement) => statement.declaration?.id?.name === 'ChecklistHome').declaration;
+  const { init } = checklistHome.body.body.flatMap((statement) => statement.declarations || []).find(({ id }) => id.name === 'homeReady');
+  const readyFor = (home, propertyScope) => compile(workspace.slice(init.start, init.end), { home, propertyScope });
+
+  assert.equal(readyFor(null, undefined), false);
+  assert.equal(readyFor(null, 6), false);
+  assert.equal(readyFor({ propertyId: 7 }, 6), false);
+  assert.equal(readyFor({ propertyId: 6 }, 6), true);
 });

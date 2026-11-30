@@ -15,11 +15,30 @@ public partial class AICopilotService
     private const int MaintenanceContextBudget = 12_000;
     private const string MaintenanceReceiptKey = "_maintenanceAccess";
     private const string MaintenanceDetailsUnavailable = "Maintenance details from this reply are no longer available to your account.";
+    private const string MaintenanceRequestNotFound = "I couldn’t find that maintenance request in this chat’s scope. Open it or check its request number.";
     private static readonly Regex MaintenancePrivateText = new(
         @"https?://[^\s<>]+|\b(?:(?:(?:door|gate|entry|access|lock\s?box|alarm|keypad)\s+)?(?:PIN|passcode)|(?:door|gate|entry|access|lock\s?box|alarm|keypad)\s+(?:code|combination))\s*(?:is\b|[:=#-])?\s*['""#]?[\w-]{3,}",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
     private static readonly Regex MaintenanceDisplayToken = new(@"\bWREN_MAINT_LABEL_\d+\b",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+    private static readonly Regex MaintenanceRequestSubject = new(
+        @"\b(?:maintenance|repair)\s+(?:requests?|tickets?)\b|\b(?:this|that|current|selected)\s+(?:request|ticket)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex MaintenanceListQuestion = new(
+        @"\b(?:requests|tickets|portfolio|all\s+(?:open\s+)?(?:maintenance|repairs))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex MaintenancePropertyQuestion = new(
+        @"\b(?:which|what)\s+property\s+(?:is|was|does|did|for)\b|\bproperty\s+(?:name|address)\s+(?:for|of|on)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex MaintenancePropertyFollowUp = new(
+        @"\b(?:which|what)\s+property\s+(?:is|was|does|did)\s+(?:it|this|that)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex MaintenanceReferenceSubject = new(
+        @"\b(?:requests?|tickets?)\b|\bMR[\s-]+[0-9]{4}[\s-]+[0-9]+\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex MaintenanceDetailFollowUp = new(
+        @"^\s*(?:(?:ok(?:ay)?|alright|so|and|yeah|uh)[,.]?\s+)?(?:(?:what(?:['’]s|\s+is)|show me|tell me)\s+(?:its\s+|the\s+)?(?:current\s+)?status(?:\s+(?:of|on|for)\s+(?:it|(?:this|that)(?:\s+one)?))?|(?:how|what)\s+about\s+(?:the\s+)?(?:status|vendor|assignment)|(?:who|which\s+vendor)\s+(?:(?:is|was)\s+)?(?:assigned|handling it)|(?:tell me|what can you tell me)\s+(?:more\s+)?about\s+it|(?:can you\s+)?read\s+(?:it|that)\s+out(?:\s+to me)?)\b[?.!\s]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly JsonSerializerOptions MaintenanceJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private sealed record MaintenanceDisplayFields(long Id, string? PropertyName, string? StreetAddress, string? Unit,
@@ -66,7 +85,8 @@ public partial class AICopilotService
     // same actor could open from the landlord UI, and never cross the selected organization/property.
     private IQueryable<MaintenanceRequest> VisibleMaintenance(long organizationId, long userId, long? propertyId) =>
         _dataContext.MaintenanceRequests.AsNoTracking().Where(request =>
-            request.OrganizationId == organizationId && request.Property.OrganizationId == organizationId &&
+            (request.OrganizationId == organizationId || request.OrganizationId == null && request.Property.LandlordId == userId) &&
+            request.Property.OrganizationId == organizationId &&
             !request.Property.IsDeleted && (!propertyId.HasValue || request.PropertyId == propertyId) &&
             (request.Property.LandlordId == userId || request.SubmittedByUserId == userId ||
              _dataContext.OrganizationMembers.Any(member => member.OrganizationId == organizationId &&
@@ -106,14 +126,56 @@ public partial class AICopilotService
             .Where(value => value != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private async Task<MaintenanceContext> ReadMaintenanceContextAsync(long organizationId, long userId, long? propertyId,
-        string question, IReadOnlyList<string?> sensitiveValues, CancellationToken cancellationToken)
+    private async Task<long?> FindMaintenanceReadRequestAsync(long organizationId, long userId, long? propertyId,
+        string? orderNumber, string? questionWithRequestTitle, CancellationToken cancellationToken, long[]? candidateRequestIds = null)
     {
         var visible = VisibleMaintenance(organizationId, userId, propertyId);
-        if (NormalizeForMatch(question) == "summarizeurgentmaintenance")
-            visible = visible.Where(request => request.Status != EMaintenanceStatus.Resolved && request.Status != EMaintenanceStatus.Cancelled &&
-                (request.Urgency == MaintenanceUrgency.Emergency || request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High));
+        if (candidateRequestIds != null) visible = visible.Where(request => candidateRequestIds.Contains(request.Id));
+        if (orderNumber != null)
+            visible = visible.Where(request => request.OrderNumber == orderNumber);
+        else if (!string.IsNullOrWhiteSpace(questionWithRequestTitle))
+        {
+            var question = questionWithRequestTitle.ToLowerInvariant();
+            visible = visible.Where(request => request.Title != null && request.Title.Length >= 6 &&
+                question.Contains(request.Title.ToLower()));
+        }
+        else return null;
+
+        var matches = await visible.Select(request => request.Id).Take(2).ToListAsync(cancellationToken);
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    private async Task<(string? Property, string? Unit)?> ReadMaintenanceRequestPropertyAsync(long organizationId,
+        long userId, long? propertyId, long requestId, CancellationToken cancellationToken)
+    {
+        var request = await VisibleMaintenance(organizationId, userId, propertyId).Where(request => request.Id == requestId)
+            .Select(request => new
+            {
+                PropertyName = request.Property.Name,
+                Address = request.Property.StreetAddress,
+                Unit = request.UnitId == null ? request.UnitName : request.Unit != null && request.Unit.PropertyId == request.PropertyId &&
+                    (request.Unit.OrganizationId == null || request.Unit.OrganizationId == organizationId) ? request.Unit.Name : null
+            }).SingleOrDefaultAsync(cancellationToken);
+        if (request == null) return null;
+        return (SafeMaintenanceLabel(request.PropertyName, true) ?? SafeMaintenanceLabel(request.Address, true),
+            SafeMaintenanceLabel(request.Unit));
+    }
+
+    private async Task<MaintenanceContext> ReadMaintenanceContextAsync(long organizationId, long userId, long? propertyId,
+        string question, IReadOnlyList<string?> sensitiveValues, CancellationToken cancellationToken,
+        bool openOnly = false, long? requestId = null)
+    {
+        var visible = VisibleMaintenance(organizationId, userId, propertyId);
+        if (requestId.HasValue) visible = visible.Where(request => request.Id == requestId.Value);
+        var urgentOnly = NormalizeForMatch(question) == "summarizeurgentmaintenance";
+        if (openOnly || urgentOnly)
+            visible = visible.Where(request => request.Status != EMaintenanceStatus.Resolved && request.Status != EMaintenanceStatus.Cancelled);
+        if (urgentOnly)
+            visible = visible.Where(request => request.Urgency == MaintenanceUrgency.Emergency ||
+                request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High);
         var total = await visible.CountAsync(cancellationToken);
+        if (total == 0)
+            return new(new { TotalMatchingRequests = 0, IncludedRequestCount = 0, Requests = Array.Empty<object>() }, [], new([], []));
         var requests = await visible
             .OrderBy(request => request.Status == EMaintenanceStatus.Resolved || request.Status == EMaintenanceStatus.Cancelled)
             .ThenByDescending(request => request.Urgency).ThenByDescending(request => request.Priority)

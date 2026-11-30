@@ -324,13 +324,10 @@ namespace brownstone_hub_api.Services.UnitService
                         "Cannot delete a unit with lease records; lease and financial history must be retained", statusCode: 409);
 
                 // Delete maintenance requests for this unit
-                var maintenanceRequests = await _maintenanceRequestRepository.GetMaintenanceRequestsByUnitId(id);
-                if (maintenanceRequests != null && maintenanceRequests.Count > 0)
+                var maintenanceRequestIds = await _maintenanceRequestRepository.GetMaintenanceRequestIdsForUnitCleanup(id, organizationId.Value);
+                foreach (var requestId in maintenanceRequestIds)
                 {
-                    foreach (var request in maintenanceRequests)
-                    {
-                        await _maintenanceRequestRepository.DeleteMaintenanceRequest(request.Id);
-                    }
+                    await _maintenanceRequestRepository.DeleteMaintenanceRequest(requestId);
                 }
 
                 // Delete listings for this unit (must happen before unit delete due to FK_Listings_Units_UnitId)

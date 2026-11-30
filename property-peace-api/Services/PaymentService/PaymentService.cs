@@ -105,7 +105,8 @@ namespace brownstone_hub_api.Services.PaymentService
                 };
 
             // Serialize fee balance reads with the payment write on relational stores.
-            await using var transaction = _dataContext.Database.IsRelational()
+            var ownsTransaction = _dataContext.Database.IsRelational() && _dataContext.Database.CurrentTransaction == null;
+            await using var transaction = ownsTransaction
                 ? await _dataContext.Database.BeginTransactionAsync(newPayment.FeeId.HasValue
                     ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted)
                 : null;
@@ -156,7 +157,7 @@ IF @lockResult < 0
                 var (response, inserted) = await AddPaymentCore(newPayment);
                 if (!response.Success)
                 {
-                    if (transaction is not null) await transaction.RollbackAsync();
+                    if (ownsTransaction && transaction is not null) await transaction.RollbackAsync();
                     return response;
                 }
 
@@ -175,12 +176,12 @@ IF @lockResult < 0
                         ActorUserId: newPayment.CreatedByUserId > 0 ? newPayment.CreatedByUserId : null));
                 }
 
-                if (transaction is not null) await transaction.CommitAsync();
+                if (ownsTransaction && transaction is not null) await transaction.CommitAsync();
                 return response;
             }
             catch (Exception ex)
             {
-                if (transaction is not null) await transaction.RollbackAsync();
+                if (ownsTransaction && transaction is not null) await transaction.RollbackAsync();
                 _logger.LogError(ex, "Manual payment and activation occurrence transaction failed");
                 return ServiceResponse<List<LoadPaymentDto>>.CreateError(
                     "Manual payment unavailable", statusCode: StatusCodes.Status503ServiceUnavailable);
@@ -199,7 +200,8 @@ IF @lockResult < 0
                 if (target == null)
                     return ServiceResponse<LoadPaymentDto>.CreateError("Payment not found", statusCode: 404);
 
-                await using var transaction = _dataContext.Database.IsRelational()
+                var ownsTransaction = _dataContext.Database.IsRelational() && _dataContext.Database.CurrentTransaction == null;
+                await using var transaction = ownsTransaction
                     ? await _dataContext.Database.BeginTransactionAsync(target.FeeId.HasValue
                         ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted) : null;
                 if (target.FeeId.HasValue && _dataContext.Database.IsSqlServer())
@@ -348,7 +350,7 @@ IF @lockResult < 0
                     response.StatusCode = 409;
                     response.Message = "Payment ledger synchronization failed";
                 }
-                if (transaction is not null)
+                if (ownsTransaction && transaction is not null)
                 {
                     if (response.Success) await transaction.CommitAsync();
                     else await transaction.RollbackAsync();

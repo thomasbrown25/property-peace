@@ -14,6 +14,15 @@ public sealed class WrenActionPolicyTests
         { WrenActionTypes.ReadMaintenance, WrenActionCategory.ReadOnly, false, true },
         { WrenActionTypes.ReadLeasesApplications, WrenActionCategory.ReadOnly, false, true },
         { WrenActionTypes.ReadUrgentMessages, WrenActionCategory.ReadOnly, false, true },
+        { WrenActionTypes.ReadVendors, WrenActionCategory.ReadOnly, false, true },
+        { WrenActionTypes.CreateMaintenanceRequest, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.EditMaintenanceRequest, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.DeleteMaintenanceRequest, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.UpdateMaintenanceStatus, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.AssignMaintenanceVendor, WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.CreateRentPayment, WrenActionCategory.Financial, true, true },
+        { WrenActionTypes.UpdateRentPayment, WrenActionCategory.Financial, true, true },
+        { WrenActionTypes.DeleteRentPayment, WrenActionCategory.Financial, true, true },
         { WrenActionTypes.DraftMaintenanceTroubleshooting, WrenActionCategory.Draft, false, true },
         { WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, WrenActionCategory.ReversibleMutation, true, false },
         { WrenActionTypes.DraftLeadFollowUp, WrenActionCategory.Draft, false, true },
@@ -67,6 +76,15 @@ public sealed class WrenActionPolicyTests
     [InlineData(WrenActionTypes.ReadMaintenance, OrganizationRole.Viewer, null)]
     [InlineData(WrenActionTypes.ReadLeasesApplications, OrganizationRole.Viewer, null)]
     [InlineData(WrenActionTypes.ReadUrgentMessages, OrganizationRole.Viewer, null)]
+    [InlineData(WrenActionTypes.ReadVendors, OrganizationRole.Manager, null)]
+    [InlineData(WrenActionTypes.CreateMaintenanceRequest, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.EditMaintenanceRequest, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.DeleteMaintenanceRequest, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.UpdateMaintenanceStatus, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.AssignMaintenanceVendor, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
+    [InlineData(WrenActionTypes.CreateRentPayment, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
+    [InlineData(WrenActionTypes.UpdateRentPayment, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
+    [InlineData(WrenActionTypes.DeleteRentPayment, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
     [InlineData(WrenActionTypes.DraftMaintenanceTroubleshooting, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.DraftLeadFollowUp, OrganizationRole.Manager, OrganizationPermission.ManageTenants)]
@@ -92,7 +110,7 @@ public sealed class WrenActionPolicyTests
         {
             var authorization = WrenActionPolicy.Authorize(actionType, ActiveOrganization(), Member("Viewer"));
             authorization.IsAuthorized.Should().Be(
-                WrenActionPolicy.Evaluate(actionType).Category == WrenActionCategory.ReadOnly,
+                WrenActionPolicy.Evaluate(actionType).Category == WrenActionCategory.ReadOnly && actionType != WrenActionTypes.ReadVendors,
                 actionType);
         }
     }

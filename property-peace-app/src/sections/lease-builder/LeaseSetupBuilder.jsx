@@ -17,6 +17,7 @@ import { leaseTermError } from 'utils/successorLease.mjs';
 import { calculateProratedRent } from 'utils/leaseDraft';
 import { addOrUpdateLease, addTenantToLease, removeTenantFromLease } from 'api/lease';
 import TenantSelector from './TenantSelector';
+import LeaseChecklistLinkPrompt from './LeaseChecklistLinkPrompt';
 import { persistLeaseSetup, readSetup, requireSetupSuccess, setupDefaults, setupDestinations, setupFromLease, setupId, setupPayload } from './leaseSetup.mjs';
 
 const sections = [
@@ -303,7 +304,9 @@ export default function LeaseSetupBuilder({ leaseId, initialPropertyId, initialU
       <DialogContent><Stack spacing={2} alignItems="center" sx={{ py: 2 }}>
         <Box sx={{ color: 'success.main', fontSize: 64, lineHeight: 1 }}><CheckCircleOutlined /></Box>
         <Typography>Your lease is saved. View your lease or create its lease agreement.</Typography>
-      </Stack></DialogContent>
+      </Stack>
+      {saved && (!leaseId || readSetup(existing, 'isDrafted') === true) && <LeaseChecklistLinkPrompt leaseId={saved.id} />}
+      </DialogContent>
       <DialogActions sx={{ px: 3, pb: 3, flexWrap: 'wrap', gap: 1 }}>
         <Button variant="outlined" onClick={() => navigate(destinations.view)}>View lease</Button>
         <Button variant="contained" onClick={() => navigate(`${destinations.agreement}&selectLease=1`)}>Create lease agreement</Button>

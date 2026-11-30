@@ -51,6 +51,7 @@
     "jwt-decode": "4.0.0",
     "libphonenumber-js": "^1.12.17",
     "lodash-es": "4.17.21",
+    "microsoft-cognitiveservices-speech-sdk": "^1.53.0",
     "minimist": "^1.2.8",
     "moment": "^2.30.1",
     "nanoid": "^3.3.11",
@@ -94,7 +95,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:lease-dates": "node --experimental-default-type=module --test src/utils/leaseDates.test.js",
-    "test:wren": "node --experimental-default-type=module --test src/architecture/browserWrenBoundary.test.mjs src/architecture/wrenMoneyMetricContract.test.mjs src/architecture/productConsolidation.test.mjs src/hooks/organizationSummaryRequestLifecycle.test.js src/utils/aiCenterScope.test.js src/utils/expenseCategorization.test.js src/utils/wrenChatRequestAttempt.test.js src/utils/wrenConversations.test.js src/utils/wrenMetricValue.test.js src/utils/wrenSources.test.js src/utils/portfolioSummaryGeneration.test.js src/utils/portfolioSummaryScope.test.js",
+    "test:wren": "node --test src/architecture/browserWrenBoundary.test.mjs src/architecture/wrenMoneyMetricContract.test.mjs src/architecture/productConsolidation.test.mjs src/hooks/organizationSummaryRequestLifecycle.test.js src/utils/aiCenterScope.test.js src/utils/expenseCategorization.test.js src/utils/wrenChatRequestAttempt.test.js src/utils/wrenConversations.test.js src/utils/wrenMetricValue.test.js src/utils/wrenNavigation.test.js src/utils/wrenSources.test.js src/utils/wrenVoiceSession.test.js src/utils/portfolioSummaryGeneration.test.js src/utils/portfolioSummaryScope.test.js",
     "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:fix": "eslint --fix \"src/**/*.{js,jsx,ts,tsx}\"",
     "prettier": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\""

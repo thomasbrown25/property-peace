@@ -1,11 +1,11 @@
 import { alpha, Box, Grid, Stack, Typography, useTheme } from '@mui/material';
 
-import AppIcon from 'components/AppIcon';
+import BrandedIcon from 'components/BrandedIcon';
 import { cardDealAnimationSx } from 'utils/cardDealAnimation';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-function MetricCard({ label, value, available, note, color, icon, onSelect }) {
+function MetricCard({ label, value, available, note, artwork, onSelect }) {
   const theme = useTheme();
   const displayValue = available ? money.format(value) : 'Unavailable';
 
@@ -18,7 +18,7 @@ function MetricCard({ label, value, available, note, color, icon, onSelect }) {
       aria-label={`${label}: ${displayValue}. ${note}`}
       sx={{
         width: '100%',
-        minHeight: 122,
+        minHeight: 112,
         p: 2,
         borderRadius: 2.5,
         border: `1px solid ${alpha(theme.palette.divider, 0.18)}`,
@@ -30,7 +30,7 @@ function MetricCard({ label, value, available, note, color, icon, onSelect }) {
         opacity: available ? 1 : 0.78,
         boxShadow: `0 7px 24px ${alpha(theme.palette.primary.dark, 0.055)}`,
         transition: 'transform 150ms ease, border-color 150ms ease',
-        '&:hover': available ? { transform: 'translateY(-2px)', borderColor: alpha(color, 0.45) } : {},
+        '&:hover': available ? { transform: 'translateY(-2px)', borderColor: alpha(theme.palette.primary.main, 0.45) } : {},
         '&:focus-visible': { outline: `3px solid ${alpha(theme.palette.primary.main, 0.28)}`, outlineOffset: 2 }
       }}
     >
@@ -40,7 +40,7 @@ function MetricCard({ label, value, available, note, color, icon, onSelect }) {
           <Typography variant="h3" sx={{ mt: 0.45, fontWeight: 800 }} noWrap>{displayValue}</Typography>
           <Typography variant="caption" color="text.secondary">{note}</Typography>
         </Box>
-        <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha(color, 0.1), color }}>{icon}</Box>
+        <BrandedIcon name={artwork} size={44} />
       </Stack>
     </Box>
   );
@@ -54,8 +54,7 @@ export default function FinancesMetrics({ overview, collectedThisMonth, collecte
       value: overview?.cameIn,
       available: Boolean(overview?.fieldAvailability?.cameIn),
       note: 'Recorded money that came in',
-      color: '#2e7d32',
-      icon: <AppIcon name="arrowRight" size="1.25em" style={{ transform: 'rotate(-90deg)' }} />
+      artwork: 'leaseRentRoll'
     },
     {
       key: 'expenses',
@@ -63,8 +62,7 @@ export default function FinancesMetrics({ overview, collectedThisMonth, collecte
       value: overview?.wentOut,
       available: Boolean(overview?.fieldAvailability?.wentOut),
       note: 'Recorded money that went out',
-      color: '#d32f2f',
-      icon: <AppIcon name="arrowRight" size="1.25em" style={{ transform: 'rotate(90deg)' }} />
+      artwork: 'uploadDocument'
     },
     {
       key: 'net-cash-flow',
@@ -72,8 +70,7 @@ export default function FinancesMetrics({ overview, collectedThisMonth, collecte
       value: overview?.recordedNetCashFlow,
       available: Boolean(overview?.fieldAvailability?.recordedNetCashFlow),
       note: 'Recorded income minus expenses',
-      color: '#1976d2',
-      icon: <AppIcon name="wallet" size="1.25em" />
+      artwork: 'leaseOutstanding'
     },
     {
       key: 'collected-this-month',
@@ -81,8 +78,7 @@ export default function FinancesMetrics({ overview, collectedThisMonth, collecte
       value: collectedThisMonth,
       available: collectedThisMonthAvailable,
       note: 'Completed payments in the current month',
-      color: '#7b1fa2',
-      icon: <AppIcon name="calendar" size="1.25em" />
+      artwork: 'payment'
     }
   ];
 

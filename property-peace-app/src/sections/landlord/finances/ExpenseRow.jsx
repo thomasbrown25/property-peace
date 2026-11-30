@@ -12,6 +12,8 @@ import {
   readExpense
 } from 'utils/expensesTab';
 
+import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles';
+
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 
 export default function ExpenseRow({ expense, onEdit, onMarkPaid, onDelete }) {
@@ -44,18 +46,15 @@ export default function ExpenseRow({ expense, onEdit, onMarkPaid, onDelete }) {
   return (
     <Box
       sx={{
-        px: { xs: 1.5, md: 2 },
-        py: { xs: 1.55, md: 1.35 },
+        ...getFinanceTableStyles(theme).row,
         display: { xs: 'block', md: 'grid' },
-        gridTemplateColumns: 'minmax(230px, 1.55fr) minmax(180px, 1.05fr) minmax(130px, .8fr) minmax(100px, .62fr) 44px',
+        gridTemplateColumns: financeGridColumns.expenses,
         gap: { xs: 1.25, md: 2 },
-        alignItems: 'center',
-        borderBottom: `1px solid ${alpha(theme.palette.divider, 0.13)}`,
-        '&:hover': { bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.08 : 0.028) }
+        alignItems: 'center'
       }}
     >
       <Stack direction="row" spacing={1.25} alignItems="center" minWidth={0}>
-        <Avatar sx={{ width: 38, height: 38, bgcolor: alpha(theme.palette.error.main, 0.1), color: 'error.main' }}>
+        <Avatar sx={{ width: 30, height: 30, bgcolor: alpha(theme.palette.error.main, 0.1), color: 'error.main' }}>
           <AppIcon name="tag" />
         </Avatar>
         <Box minWidth={0}>

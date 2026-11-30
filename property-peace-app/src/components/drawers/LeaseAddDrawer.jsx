@@ -43,6 +43,7 @@ import { calendarDate, incumbentLease, leaseTermError } from 'utils/successorLea
 import { useSWRConfig } from 'swr';
 import { dashboardEndpoints } from 'api/dashbord';
 import { useDispatch, useSelector } from 'react-redux';
+import LeaseChecklistLinkPrompt from 'sections/lease-builder/LeaseChecklistLinkPrompt';
 
 // ---------- steps ----------
 const STEP_PROPERTY = 0;
@@ -188,6 +189,7 @@ export default function LeaseAddDrawer() {
   const [stepError, setStepError] = useState('');
   const [createdLease, setCreatedLease] = useState(null);
   const [submittingAction, setSubmittingAction] = useState(null);
+  const [draftLeaseId, setDraftLeaseId] = useState(null);
 
   // Reset on close; pre-fill property+unit and approved application fields on open.
   useEffect(() => {
@@ -325,8 +327,7 @@ export default function LeaseAddDrawer() {
       }
       const response = await axiosServices.post('/api/lease', payload);
       if (!response.data?.success) throw new Error(response.data?.message || 'Could not save the lease.');
-      await mutate(dashboardEndpoints.summary(user.id));
-      if (user?.id) await dispatch(getProperties());
+      if (user?.id) await Promise.allSettled([mutate(dashboardEndpoints.summary(user.id)), dispatch(getProperties())]);
 
       if (isDraft) {
         openSnackbar({
@@ -339,6 +340,7 @@ export default function LeaseAddDrawer() {
         });
         resetForm();
         drawer.closeLeaseAddDrawer();
+        setDraftLeaseId(response.data.data?.id ?? response.data.data?.Id);
       } else if (response.data?.success && response.data?.data) {
         setCreatedLease(response.data.data);
         setStep(STEP_SUCCESS);
@@ -1028,7 +1030,7 @@ export default function LeaseAddDrawer() {
 
   const isSuccess = step === STEP_SUCCESS;
 
-  return (
+  return (<>
     <ThemeAdaptiveDrawer
       anchor="right"
       open={drawer.isOpenLeaseAdd}
@@ -1132,5 +1134,7 @@ export default function LeaseAddDrawer() {
         </LocalizationProvider>
       </FormikProvider>
     </ThemeAdaptiveDrawer>
+    {draftLeaseId && <LeaseChecklistLinkPrompt key={draftLeaseId} leaseId={draftLeaseId} onClose={() => setDraftLeaseId(null)} />}
+    </>
   );
 }

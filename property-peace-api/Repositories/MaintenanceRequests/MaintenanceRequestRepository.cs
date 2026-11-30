@@ -37,7 +37,7 @@ namespace brownstone_hub_api.Repositories.MaintenanceRequests
                     var year = DateTime.UtcNow.Year;
                     // Get the count of maintenance requests for this organization in the current year
                     // This count will be the next sequential number
-                    var count = await _context.MaintenanceRequests
+                    var count = await _context.MaintenanceRequests.IgnoreQueryFilters()
                         .Where(m => m.OrganizationId == newRequest.OrganizationId.Value && 
                                     m.CreatedAt.Year == year)
                         .CountAsync();
@@ -162,6 +162,11 @@ namespace brownstone_hub_api.Repositories.MaintenanceRequests
                 throw new Exception("Error retrieving maintenance requests", ex);
             }
         }
+
+        public Task<List<long>> GetMaintenanceRequestIdsForUnitCleanup(long unitId, long organizationId) =>
+            _context.MaintenanceRequests.IgnoreQueryFilters().AsNoTracking()
+                .Where(request => request.UnitId == unitId && request.Property.OrganizationId == organizationId)
+                .Select(request => request.Id).ToListAsync();
 
         public async Task<List<LoadMaintenanceRequestDto>> GetCurrentMaintenanceByPropertyId(long propertyId)
         {
@@ -479,7 +484,7 @@ namespace brownstone_hub_api.Repositories.MaintenanceRequests
         {
             try
             {
-                var request = await _context.MaintenanceRequests.FindAsync(requestId);
+                var request = await _context.MaintenanceRequests.IgnoreQueryFilters().FirstOrDefaultAsync(request => request.Id == requestId);
                 if (request == null)
                 {
                     return false;
@@ -500,7 +505,7 @@ namespace brownstone_hub_api.Repositories.MaintenanceRequests
         {
             try
             {
-                var requests = await _context.MaintenanceRequests
+                var requests = await _context.MaintenanceRequests.IgnoreQueryFilters()
                     .Where(mr => mr.PropertyId == propertyId)
                     .ToListAsync();
                 

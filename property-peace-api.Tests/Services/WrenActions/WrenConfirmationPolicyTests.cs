@@ -12,6 +12,7 @@ using brownstone_hub_api.Repositories.Tenants;
 using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Services.ActionSuppressionService;
 using brownstone_hub_api.Services.AICopilotService;
+using brownstone_hub_api.Services.RentCollectionService;
 using brownstone_hub_api.Services.OpenAIService;
 using brownstone_hub_api.Services.WrenActions;
 using FluentAssertions;
@@ -164,5 +165,6 @@ public sealed class WrenConfirmationPolicyTests
         Mock.Of<IUserRepository>(),
         db,
         Mock.Of<IOpenAIService>(),
-        NullLogger<AICopilotService>.Instance);
+        NullLogger<AICopilotService>.Instance,
+        Mock.Of<IRentCollectionService>(MockBehavior.Strict));
 }

@@ -270,7 +270,7 @@ test('landlord maintenance detail hides the top progress selector while preservi
   assert.match(component, /aria-current=\{isCurrent \? 'step' : undefined\}/);
 });
 
-test('landlord maintenance list opens the AI-first maintenance drawer without legacy mutation or drag affordances', async () => {
+test('landlord maintenance list opens the manual maintenance drawer without legacy mutation or drag affordances', async () => {
   const list = await readFile(new URL('../pages/landlord/maintenances.jsx', import.meta.url), 'utf8');
   assert.match(list, /openMaintenanceAddDrawer/);
   assert.match(list, /<LandlordMaintenanceDrawer[\s\S]*onAddSuccess/);
@@ -293,14 +293,8 @@ test('maintenance list and detail share Actions drawers with a direct workflow l
   assert.equal(entries.length, 8);
 });
 
-test('landlord AI maintenance drawer falls back safely without stale settings or duplicate-create risk', async () => {
-  const router = await readFile(new URL('../components/drawers/LandlordMaintenanceDrawer.jsx', import.meta.url), 'utf8');
+test('tenant maintenance assistant ignores stale sessions and handles ambiguous create results', async () => {
   const agent = await readFile(new URL('../pages/tenant/MaintenanceAgentDrawer.jsx', import.meta.url), 'utf8');
-  assert.match(router, /setAgentEnabled\(null\)/);
-  assert.match(router, /let isCurrent = true/);
-  assert.match(router, /if \(isCurrent\) setAgentEnabled/);
-  assert.match(router, /return \(\) => \{ isCurrent = false; \}/);
-  assert.match(router, /onUnavailable=\{handleAgentUnavailable\}/);
   assert.match(agent, /sessionVersionRef/);
   assert.match(agent, /if \(!openRef\.current \|\| sessionVersion !== sessionVersionRef\.current\) return/);
   assert.match(agent, /typeof data\.message !== 'string' \|\| data\.message\.trim\(\) === ''/);

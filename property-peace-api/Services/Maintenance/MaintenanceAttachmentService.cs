@@ -95,7 +95,9 @@ public sealed class MaintenanceAttachmentService(DataContext db, IMaintenanceAct
         if (!rule.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
             return BadRequest<MaintenanceAttachmentDto>("File extension does not match its media type.");
         if (file.Length > rule.Max) return BadRequest<MaintenanceAttachmentDto>($"{rule.Media} evidence exceeds the size limit.");
-        if (purpose == MaintenanceAttachmentPurpose.Intake && !access.Actor.IsTenant ||
+        var isSubmittingManager = access.Actor.IsLandlord && access.IsManager &&
+            access.Request.SubmittedByUserId == access.Actor.UserId && access.Request.SubmittedByTenantId is null;
+        if (purpose == MaintenanceAttachmentPurpose.Intake && !(access.Actor.IsTenant || isSubmittingManager) ||
             purpose == MaintenanceAttachmentPurpose.Reopen && !access.Actor.IsTenant ||
             purpose == MaintenanceAttachmentPurpose.Completion && !(access.IsManager || access.Request.AssignedToUserId == access.Actor.UserId))
             return NotFound<MaintenanceAttachmentDto>();

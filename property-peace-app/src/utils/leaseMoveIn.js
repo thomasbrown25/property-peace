@@ -1,5 +1,5 @@
 import { getRoomProgress } from './checklistRoomProgress.mjs';
-import { formatHandoffProgress } from './leaseTransitionChecklists.mjs';
+import { formatHandoffProgress, getHandoffItems } from './leaseTransitionChecklists.mjs';
 
 const firstDefined = (...values) => values.find((value) => value !== undefined && value !== null);
 
@@ -87,7 +87,7 @@ export function sortLeaseChecklistSteps(steps) {
 function hasCompletedHandoff(records, leaseId, phase) {
   return Boolean(records?.some((record) => {
     if (String(record.leaseId) !== String(leaseId) || record.phase !== phase) return false;
-    const { done, total } = formatHandoffProgress(record.items || []);
+    const { done, total } = formatHandoffProgress(getHandoffItems(record));
     return total > 0 && done === total;
   }));
 }

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Typography, Button, Alert, Card, CardContent, Stack } from '@mui/material';
 import { PauseCircleOutlined } from '@ant-design/icons';
-import { useSubscriptionStatus } from 'hooks/useSubscription';
+import { isSubscriptionPaused, useSubscriptionStatus } from 'hooks/useSubscription';
 import Loader from 'components/Loader';
 import MainCard from 'components/MainCard';
 
@@ -21,11 +21,7 @@ export default function SubscriptionPausedGuard({ children }) {
 
   // Check if subscription is paused
   const subscription = status?.subscription;
-  const isPaused = subscription?.status === 'Paused' || 
-    (subscription?.pausedAtPeriodEnd && 
-     subscription?.currentPeriodEnd && 
-     new Date(subscription.currentPeriodEnd) <= new Date()) ||
-    (!status?.hasActiveSubscription && subscription?.pausedAtPeriodEnd);
+  const isPaused = isSubscriptionPaused(status);
 
   // If paused, show blocked message
   if (isPaused) {

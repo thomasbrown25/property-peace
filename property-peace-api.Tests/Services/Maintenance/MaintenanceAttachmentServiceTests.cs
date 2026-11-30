@@ -38,6 +38,27 @@ public sealed class MaintenanceAttachmentServiceTests
 
     private static readonly DateTimeOffset Now = new(2026, 8, 9, 12, 0, 0, TimeSpan.Zero);
 
+    [Fact]
+    public async Task IntakeUpload_ManagerCanAttachToOwnReportedRequest()
+    {
+        await using var db = Db(); Seed(db);
+        var request = (await db.MaintenanceRequests.FindAsync(100L))!;
+        request.Status = EMaintenanceStatus.Reported;
+        await db.SaveChangesAsync();
+        var service = Service(db, new MaintenanceActor(61, false, true), new FakeStorage());
+        var photo = File("intake.jpg", "image/jpeg", 32);
+
+        (await service.UploadAsync(100, MaintenanceAttachmentPurpose.Intake, photo)).Code.Should().Be(MaintenanceApiResultCode.NotFound);
+
+        request.SubmittedByUserId = 61;
+        await db.SaveChangesAsync();
+        (await service.UploadAsync(100, MaintenanceAttachmentPurpose.Intake, photo)).Code.Should().Be(MaintenanceApiResultCode.Success);
+
+        request.Status = EMaintenanceStatus.Acknowledged;
+        await db.SaveChangesAsync();
+        (await service.UploadAsync(100, MaintenanceAttachmentPurpose.Intake, photo)).Code.Should().Be(MaintenanceApiResultCode.Conflict);
+    }
+
     [Theory]
     [InlineData("photo.jpg", "image/jpeg", MaintenanceAttachmentMediaType.Photo)]
     [InlineData("photo.png", "image/png", MaintenanceAttachmentMediaType.Photo)]
