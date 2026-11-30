@@ -62,6 +62,88 @@ public sealed class WrenMaintenanceMutationTests
     }
 
     [Fact]
+    public async Task EditAndDelete_PreviewTheSpecificRequest_AndDecliningLeavesItUnchanged()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var db = database.Context();
+        var maintenance = new Mock<IMaintenanceRequestApiService>(MockBehavior.Strict);
+        var service = WrenMaintenanceConfirmationTests.Service(db, maintenance.Object);
+
+        var edit = await ChatAsync(service, "Change the title of maintenance request #501 to Kitchen sink leaking.", OtherRequestId);
+        Assert.Equal("Edit maintenance request", edit.PendingConfirmation?.ActionLabel);
+        Assert.Contains(edit.Items, item => item.Title == "New title" && item.Detail == "Kitchen sink leaking");
+        var declined = await service.DeclineConfirmationAsync(OrganizationId, UserId, edit.PendingConfirmation!.Id);
+        Assert.Equal("declined", declined.Data!.Status);
+
+        var delete = await ChatAsync(service, "Delete maintenance request #501.", OtherRequestId);
+        Assert.Equal("Delete maintenance request", delete.PendingConfirmation?.ActionLabel);
+        Assert.Contains(delete.Items, item => item.Detail.Contains("MR-2026-0011"));
+        Assert.Null((await ChatAsync(service, "Delete maintenance request #503.", RequestId)).PendingConfirmation);
+        Assert.Equal("Leaking sink", await db.MaintenanceRequests.Where(request => request.Id == RequestId).Select(request => request.Title).SingleAsync());
+        maintenance.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EditAndDelete_ConfirmAgainstTheScopedCurrentVersion_AndRetainTheRemovedRecord()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var db = database.Context();
+        var service = WrenMaintenanceConfirmationTests.Service(db, new Mock<IMaintenanceRequestApiService>(MockBehavior.Strict).Object);
+
+        var edit = await ChatAsync(service, "Change the title of maintenance request #501 to Kitchen sink leaking.", OtherRequestId);
+        Assert.NotNull(edit.PendingConfirmation);
+        var edited = await service.ConfirmActionAsync(OrganizationId, UserId, edit.PendingConfirmation!.Id);
+        Assert.Equal("completed", edited.Data!.Status);
+        Assert.Equal("Kitchen sink leaking", await db.MaintenanceRequests.Where(request => request.Id == RequestId)
+            .Select(request => request.Title).SingleAsync());
+
+        var deletion = await ChatAsync(service, "Delete maintenance request #501.", OtherRequestId, edit.ConversationId);
+        Assert.NotNull(deletion.PendingConfirmation);
+        var deleted = await service.ConfirmActionAsync(OrganizationId, UserId, deletion.PendingConfirmation!.Id);
+        Assert.Equal("completed", deleted.Data!.Status);
+        Assert.False(await db.MaintenanceRequests.AnyAsync(request => request.Id == RequestId));
+        Assert.True(await db.MaintenanceRequests.IgnoreQueryFilters().AnyAsync(request => request.Id == RequestId && request.DeletedAtUtc != null));
+    }
+
+    [Fact]
+    public async Task Delete_RejectsActiveRequests_BeforePreviewAndAgainAtConfirmation()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var db = database.Context();
+        var service = WrenMaintenanceConfirmationTests.Service(db, new Mock<IMaintenanceRequestApiService>(MockBehavior.Strict).Object);
+
+        await db.Database.ExecuteSqlRawAsync("UPDATE MaintenanceRequests SET Status = 'InProgress' WHERE Id = 501");
+        var active = await ChatAsync(service, "Delete maintenance request #501.", OtherRequestId);
+        Assert.Null(active.PendingConfirmation);
+        Assert.Contains("active", active.Content, StringComparison.OrdinalIgnoreCase);
+
+        await db.Database.ExecuteSqlRawAsync("UPDATE MaintenanceRequests SET Status = 'Reported' WHERE Id = 501");
+        var preview = await ChatAsync(service, "Delete maintenance request #501.", OtherRequestId);
+        Assert.NotNull(preview.PendingConfirmation);
+        await db.Database.ExecuteSqlRawAsync("UPDATE MaintenanceRequests SET Status = 'InProgress' WHERE Id = 501");
+
+        var confirmed = await service.ConfirmActionAsync(OrganizationId, UserId, preview.PendingConfirmation!.Id);
+        Assert.Equal("failed", confirmed.Data!.Status);
+        Assert.Contains("active", confirmed.Data.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(await db.MaintenanceRequests.AnyAsync(request => request.Id == RequestId));
+    }
+
+    [Fact]
+    public async Task Edit_PreviewDoesNotAddUserProvidedTextToVoiceDisplayValues()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var db = database.Context();
+        var service = WrenMaintenanceConfirmationTests.Service(db, new Mock<IMaintenanceRequestApiService>(MockBehavior.Strict).Object);
+        const string description = "Tenant access note: call 555-555-0199";
+
+        var preview = await ChatAsync(service,
+            $"Change the description of maintenance request #501 to {description}.", OtherRequestId);
+
+        Assert.NotNull(preview.PendingConfirmation);
+        Assert.DoesNotContain(description, preview.VoiceDisplayValues ?? []);
+    }
+
+    [Fact]
     public async Task VendorAssignment_FollowsUpOnMissingVendor_AndKeepsTheOriginalRequest()
     {
         await using var database = await CreateDatabaseAsync();

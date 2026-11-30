@@ -32,6 +32,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public List<WrenMetricDto> Metrics { get; set; } = [];
         public List<WrenResultItemDto> Items { get; set; } = [];
         public List<WrenSourceDto> Sources { get; set; } = [];
+        public WrenNavigationDto? Navigation { get; set; }
         public WrenPendingConfirmationDto? PendingConfirmation { get; set; }
         [System.Text.Json.Serialization.JsonIgnore]
         [Newtonsoft.Json.JsonIgnore]
@@ -62,6 +63,16 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string WorkflowRoute { get; set; } = string.Empty;
         public string? RecordReference { get; set; }
         public DateTime RetrievedAtUtc { get; set; }
+    }
+
+    /// <summary>
+    /// Server-authorized destination for a Wren response. This is never model-provided and is
+    /// emitted only after the target record has been resolved within the current organization.
+    /// </summary>
+    public class WrenNavigationDto
+    {
+        public string Route { get; set; } = string.Empty;
+        public bool Explicit { get; set; }
     }
 
     public class WrenConversationSummaryDto

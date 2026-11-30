@@ -12,10 +12,16 @@ public static class WrenActionTypes
     public const string ReadLeasesApplications = "read.leases_applications";
     public const string ReadUrgentMessages = "read.urgent_messages";
     public const string ReadTenantContacts = "read.tenant_contacts";
+    public const string ReadVendors = "read.vendors";
 
     public const string CreateMaintenanceRequest = "maintenance.request.create";
+    public const string EditMaintenanceRequest = "maintenance.request.edit";
+    public const string DeleteMaintenanceRequest = "maintenance.request.delete";
     public const string UpdateMaintenanceStatus = "maintenance.request.status.update";
     public const string AssignMaintenanceVendor = "maintenance.request.vendor.assign";
+    public const string CreateRentPayment = "payment.manual.create";
+    public const string UpdateRentPayment = "payment.manual.update";
+    public const string DeleteRentPayment = "payment.manual.delete";
     public const string DraftMaintenanceTroubleshooting = "maintenance.troubleshooting.draft";
     public const string RecordMaintenanceTroubleshootingOutcome = "maintenance.troubleshooting.outcome.record";
     public const string DraftLeadFollowUp = "lead.follow_up.draft";
@@ -38,9 +44,15 @@ public static class WrenActionTypes
         ReadLeasesApplications,
         ReadUrgentMessages,
         ReadTenantContacts,
+        ReadVendors,
         CreateMaintenanceRequest,
+        EditMaintenanceRequest,
+        DeleteMaintenanceRequest,
         UpdateMaintenanceStatus,
         AssignMaintenanceVendor,
+        CreateRentPayment,
+        UpdateRentPayment,
+        DeleteRentPayment,
         DraftMaintenanceTroubleshooting,
         RecordMaintenanceTroubleshootingOutcome,
         DraftLeadFollowUp,

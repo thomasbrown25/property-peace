@@ -229,7 +229,7 @@ public sealed class WrenDataBoundaryTests
                 new() { Kind = "portfolio", Label = "Jane Doe at 742 Evergreen Terrace", WorkflowRoute = "/landlord/properties", RecordReference = "prop_abc-123", RetrievedAtUtc = retrieved },
                 new() { Kind = "maintenance", Label = "Maintenance", WorkflowRoute = "javascript:alert(1)", RecordReference = "12345", RetrievedAtUtc = retrieved },
                 new() { Kind = "made-up", Label = "External", WorkflowRoute = "https://evil.example", RetrievedAtUtc = retrieved },
-                .. Enumerable.Range(0, 20).Select(_ => new WrenSourceDto { Kind = "rent-payments", Label = new string('x', 500), WorkflowRoute = "/landlord/payments", RetrievedAtUtc = retrieved })
+                .. Enumerable.Range(0, 20).Select(_ => new WrenSourceDto { Kind = "rent-payments", Label = new string('x', 500), WorkflowRoute = "/landlord/finances?tab=payments", RetrievedAtUtc = retrieved })
             ]
         };
 

@@ -89,9 +89,16 @@ namespace brownstone_hub_api.Services.AICopilotService
                 maintenanceEvidence.Values, cancellationToken);
             var maintenanceDisplayValues = await ReadMaintenanceDisplayValuesAsync(organizationId, userId, conversation.PropertyId,
                 visibleMaintenance.RequestIds, cancellationToken);
+            var canReadVendorHistory = await CanReadVendorHistoryAsync(organizationId, userId,
+                storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
             foreach (var stored in storedMetadata)
             {
                 var message = conversation.Messages.Single(m => m.Id == stored.Id);
+                if (!canReadVendorHistory && IsVendorReadReceipt(stored.ResponseJson))
+                {
+                    message.Content = "Vendor details are no longer available to you.";
+                    continue;
+                }
                 if (!HasMaintenanceAccess(maintenanceEvidence[stored.Id], visibleMaintenance))
                 {
                     message.Content = MaintenanceDetailsUnavailable;
@@ -137,6 +144,14 @@ namespace brownstone_hub_api.Services.AICopilotService
 
             return ServiceResponse<WrenConversationDto>.CreateSuccess(conversation);
         }
+
+        private static bool IsVendorReadReceipt(string? responseJson) =>
+            responseJson?.Contains($"\"_serverReceiptKind\":\"{VendorReadReceiptKind}\"", StringComparison.Ordinal) == true;
+
+        private async Task<bool> CanReadVendorHistoryAsync(long organizationId, long userId,
+            IEnumerable<string?> responseJson, CancellationToken cancellationToken) =>
+            !responseJson.Any(IsVendorReadReceipt) ||
+            (await AuthorizeWrenActionAsync(WrenActionTypes.ReadVendors, organizationId, userId, cancellationToken)).IsAvailable;
 
         public async Task<ServiceResponse<bool>> ArchiveConversationAsync(
             long organizationId, long userId, long conversationId, CancellationToken cancellationToken = default)
@@ -249,6 +264,11 @@ namespace brownstone_hub_api.Services.AICopilotService
                 authorization.Action.ConfirmationRequired && _maintenanceCommands != null && _maintenanceApi != null)
             {
                 return await ConfirmMaintenanceActionAsync(confirmation, operation, sensitiveValues, cancellationToken);
+            }
+            else if (PaymentConfirmationOperation(confirmation.ActionType) is { } paymentOperation &&
+                authorization.Action.ConfirmationRequired && _maintenanceCommands != null && _paymentService != null)
+            {
+                return await ConfirmWrenMutationAsync(confirmation, paymentOperation, ExecutePaymentMutationAsync, sensitiveValues, cancellationToken);
             }
             else
             {

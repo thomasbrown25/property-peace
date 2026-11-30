@@ -206,12 +206,19 @@ public sealed class WrenMaintenanceConfirmationTests
                 StopTroubleshooting INTEGER NOT NULL DEFAULT 0, TriagedAtUtc TEXT, AcknowledgeByUtc TEXT, ActionByUtc TEXT,
                 EstimateRequired INTEGER NOT NULL DEFAULT 0, ResolutionCycle INTEGER NOT NULL DEFAULT 1, OrderNumber TEXT,
                 CreatedAt TEXT NOT NULL DEFAULT '2026-11-30 00:00:00', UpdatedAt TEXT NOT NULL DEFAULT '2026-11-30 00:00:00',
+                DeletedAtUtc TEXT, DeletedByUserId INTEGER,
                 CompletedAt TEXT, ScheduledDate TEXT, ConversationId INTEGER, ConversationId1 INTEGER, MaintenanceCategoryId INTEGER,
                 VendorId INTEGER);
             CREATE TABLE MaintenanceCommandReceipts (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT, ActorUserId INTEGER NOT NULL, Operation TEXT NOT NULL,
                 IdempotencyKeyHash TEXT NOT NULL, RequestHash TEXT NOT NULL, ResponseJson TEXT, CreatedAtUtc TEXT NOT NULL,
                 CompletedAtUtc TEXT, RowVersion BLOB NOT NULL DEFAULT X'');
+            CREATE TABLE MaintenanceWorkOrders (
+                Id INTEGER PRIMARY KEY, MaintenanceRequestId INTEGER NOT NULL, Status TEXT NOT NULL);
+            CREATE TABLE MaintenanceAppointments (
+                Id INTEGER PRIMARY KEY, MaintenanceRequestId INTEGER NOT NULL, Status TEXT NOT NULL);
+            CREATE TABLE MaintenanceEstimates (
+                Id INTEGER PRIMARY KEY, MaintenanceRequestId INTEGER NOT NULL, Status TEXT NOT NULL);
             CREATE UNIQUE INDEX IX_MaintenanceCommandReceipts ON MaintenanceCommandReceipts (ActorUserId, Operation, IdempotencyKeyHash);
             """);
         return database;

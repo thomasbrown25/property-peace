@@ -27,16 +27,20 @@ public partial class AICopilotService
         WrenActionTypes.CreateMaintenanceRequest => MaintenanceCreationOperation,
         WrenActionTypes.UpdateMaintenanceStatus => MaintenanceStatusOperation,
         WrenActionTypes.AssignMaintenanceVendor => MaintenanceVendorOperation,
-        _ => null
+        _ => MaintenanceEditConfirmationOperation(actionType)
     };
 
     private Task<ServiceResponse<WrenConfirmationResultDto>> ConfirmMaintenanceActionAsync(WrenActionConfirmation snapshot,
         string operation, IEnumerable<string?> sensitiveValues, CancellationToken cancellationToken) =>
-        operation == MaintenanceCreationOperation
-            ? ConfirmMaintenanceActionAsync(snapshot, operation, ExecuteMaintenanceCreationAsync, sensitiveValues, cancellationToken)
-            : ConfirmMaintenanceActionAsync(snapshot, operation, ExecuteMaintenanceMutationAsync, sensitiveValues, cancellationToken);
+        snapshot.ActionType switch
+        {
+            WrenActionTypes.CreateMaintenanceRequest => ConfirmWrenMutationAsync(snapshot, operation, ExecuteMaintenanceCreationAsync, sensitiveValues, cancellationToken),
+            WrenActionTypes.EditMaintenanceRequest or WrenActionTypes.DeleteMaintenanceRequest =>
+                ConfirmWrenMutationAsync(snapshot, operation, ExecuteMaintenanceEditAsync, sensitiveValues, cancellationToken),
+            _ => ConfirmWrenMutationAsync(snapshot, operation, ExecuteMaintenanceMutationAsync, sensitiveValues, cancellationToken)
+        };
 
-    private async Task<ServiceResponse<WrenConfirmationResultDto>> ConfirmMaintenanceActionAsync<T>(
+    private async Task<ServiceResponse<WrenConfirmationResultDto>> ConfirmWrenMutationAsync<T>(
         WrenActionConfirmation snapshot, string operation,
         Func<WrenActionConfirmation, CancellationToken, Task<MaintenanceApiResult<T>>> execute,
         IEnumerable<string?> sensitiveValues, CancellationToken cancellationToken)
@@ -58,7 +62,7 @@ public partial class AICopilotService
         catch (Exception exception) when (exception is DbUpdateException or InvalidOperationException)
         {
             // The executor rolls back uncommitted work. Re-read in case the failure happened after commit.
-            _logger.LogWarning("Wren maintenance confirmation could not finish; errorType={ErrorType}", exception.GetType().Name);
+            _logger.LogWarning("Wren confirmation could not finish; errorType={ErrorType}", exception.GetType().Name);
         }
 
         var current = await MaintenanceConfirmationScope(snapshot).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
@@ -68,7 +72,7 @@ public partial class AICopilotService
                 current = await ResolvePendingMaintenanceConfirmationAsync(current, rejectedStatus, rejected.Outcome!, rejected.Message, cancellationToken);
             else if (execution?.Code == MaintenanceApiResultCode.Success)
                 current = await ResolvePendingMaintenanceConfirmationAsync(current, "completed", "already_submitted",
-                    operation == MaintenanceCreationOperation ? "This draft already created a maintenance request." : "This maintenance change was already applied.",
+                    "This draft was already applied.",
                     cancellationToken);
             else if (execution?.ErrorCode == "maintenance.idempotency_payload_conflict")
                 current = await ResolvePendingMaintenanceConfirmationAsync(current, "failed", "already_submitted",
@@ -102,14 +106,14 @@ public partial class AICopilotService
         var authority = await AuthorizeWrenActionAsync(current.ActionType, current.OrganizationId, current.UserId, cancellationToken);
         if (!authority.IsAvailable || !authority.Action.ConfirmationRequired)
             throw new MaintenanceConfirmationRejection("denied", "denied",
-                "You no longer have permission to manage maintenance requests in this workspace.");
+                "You no longer have permission to make this change in this workspace.");
         if (current.ExpiresAt <= DateTime.UtcNow)
             throw new MaintenanceConfirmationRejection("expired", "expired",
-                "This confirmation expired before the maintenance change was applied.");
+                "This confirmation expired before the change was applied.");
 
         if (!string.Equals(current.ActionPayloadJson, snapshot.ActionPayloadJson, StringComparison.Ordinal))
             throw new MaintenanceConfirmationRejection("failed", "invalid_payload",
-                "This maintenance draft could not be used. Ask Wren to prepare a new draft.");
+                "This draft could not be used. Ask Wren to prepare a new draft.");
         return current;
     }
 
@@ -309,10 +313,16 @@ public partial class AICopilotService
         {
             var details = receipts.GetValueOrDefault((entry.Operation!, entry.KeyHash));
             if (details is null) continue;
-            var matchesDraft = entry.Operation == MaintenanceCreationOperation
-                ? ReadConfirmedMaintenanceDraft(entry.Confirmation.ActionPayloadJson) is { } draft && draft.PropertyId == details.PropertyId && draft.UnitId == details.UnitId
-                : ReadMaintenanceMutationPayload(entry.Confirmation) is { } mutation && mutation.RequestId == details.Id &&
-                    mutation.PropertyId == details.PropertyId && mutation.UnitId == details.UnitId;
+            var matchesDraft = entry.Confirmation.ActionType switch
+            {
+                WrenActionTypes.CreateMaintenanceRequest => ReadConfirmedMaintenanceDraft(entry.Confirmation.ActionPayloadJson) is { } draft &&
+                    draft.PropertyId == details.PropertyId && draft.UnitId == details.UnitId,
+                WrenActionTypes.EditMaintenanceRequest => ReadMaintenanceEditPayload(entry.Confirmation) is { } edit &&
+                    edit.RequestId == details.Id && edit.PropertyId == details.PropertyId && edit.UnitId == details.UnitId,
+                WrenActionTypes.DeleteMaintenanceRequest => false,
+                _ => ReadMaintenanceMutationPayload(entry.Confirmation) is { } mutation && mutation.RequestId == details.Id &&
+                    mutation.PropertyId == details.PropertyId && mutation.UnitId == details.UnitId
+            };
             if (matchesDraft)
                 matches[entry.Confirmation.Id] = details;
         }

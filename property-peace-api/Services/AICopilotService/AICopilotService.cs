@@ -24,6 +24,7 @@ using brownstone_hub_api.Services.ActionSuppressionService;
 using brownstone_hub_api.Services.Maintenance;
 using brownstone_hub_api.Services.OpenAIService;
 using brownstone_hub_api.Services.RentCollectionService;
+using brownstone_hub_api.Services.PaymentService;
 using brownstone_hub_api.Utils;
 using brownstone_hub_api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -48,7 +49,8 @@ namespace brownstone_hub_api.Services.AICopilotService
         ILogger<AICopilotService> logger,
         IRentCollectionService rentCollectionService,
         IMaintenanceRequestApiService? maintenanceApi = null,
-        IMaintenanceCommandExecutor? maintenanceCommands = null) : IAICopilotService
+        IMaintenanceCommandExecutor? maintenanceCommands = null,
+        IPaymentService? paymentService = null) : IAICopilotService
     {
         private readonly IPropertyRepository _propertyRepository = propertyRepository;
         private readonly ITenantRepository _tenantRepository = tenantRepository;
@@ -66,6 +68,7 @@ namespace brownstone_hub_api.Services.AICopilotService
         private readonly IRentCollectionService _rentCollectionService = rentCollectionService;
         private readonly IMaintenanceRequestApiService? _maintenanceApi = maintenanceApi;
         private readonly IMaintenanceCommandExecutor? _maintenanceCommands = maintenanceCommands;
+        private readonly IPaymentService? _paymentService = paymentService;
 
         public async Task<ServiceResponse<OrganizationSummaryDto>> GetOrganizationSummary(long organizationId)
         {

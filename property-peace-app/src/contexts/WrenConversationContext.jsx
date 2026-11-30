@@ -21,6 +21,7 @@ import { FEATURE_KEYS } from 'utils/featureReadiness';
 import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
 import { sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
+import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
 
 const WrenConversationContext = createContext(null);
 export const WREN_MAINTENANCE_CONFIRMED_EVENT = 'wren-maintenance-confirmed';
@@ -124,6 +125,8 @@ export function WrenConversationProvider({ children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const isFullPage = Boolean(matchPath('/landlord/ai-center', location.pathname));
+  const isFullPageRef = useRef(isFullPage);
+  isFullPageRef.current = isFullPage;
   const [activated, setActivated] = useState(false);
   const [dockOpen, setDockOpen] = useState(false);
   const wasFullPage = useRef(isFullPage);
@@ -422,6 +425,8 @@ export function WrenConversationProvider({ children }) {
           return message;
         })
       );
+      const route = resolveWrenAutoNavigation(readField(response, 'navigation', 'Navigation'), isFullPageRef.current);
+      if (route) navigate(route);
       void mutateConversations((current = []) => {
         const existing = current.find((item) => readField(item, 'id', 'Id') === serverConversationId) || {};
         const next = {

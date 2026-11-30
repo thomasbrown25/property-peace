@@ -10,6 +10,7 @@ namespace brownstone_hub_api.Repositories.MaintenanceRequests
         Task<LoadMaintenanceRequestDto?> GetMaintenanceRequestById(long maintenanceRequestId);
         Task<List<LoadMaintenanceRequestDto>> GetMaintenanceRequestsByPropertyId(long propertyId);
         Task<List<LoadMaintenanceRequestDto>> GetMaintenanceRequestsByUnitId(long unitId);
+        Task<List<long>> GetMaintenanceRequestIdsForUnitCleanup(long unitId, long organizationId);
         Task<List<LoadMaintenanceRequestDto>> GetCurrentMaintenanceByPropertyId(long propertyId);
         Task<List<LoadMaintenanceRequestDto>> GetMaintenanceHistoryByPropertyId(long propertyId);
         Task<List<LoadMaintenanceRequestDto>> GetCurrentMaintenanceByLandlordId(long landlordId);
