@@ -39,7 +39,13 @@ public partial class AICopilotService
             (WrenActionTypes.DeleteMaintenanceRequest, "remove eligible maintenance requests"),
             (WrenActionTypes.CreateRentPayment, "record manual rent payments"),
             (WrenActionTypes.UpdateRentPayment, "edit manual rent payments"),
-            (WrenActionTypes.DeleteRentPayment, "delete eligible manual rent payments")
+            (WrenActionTypes.DeleteRentPayment, "delete eligible manual rent payments"),
+            (WrenActionTypes.RecordExpense, "record expenses"),
+            (WrenActionTypes.PublishListing, "publish listings"),
+            (WrenActionTypes.CreateLease, "create leases"),
+            (WrenActionTypes.RenewLease, "renew leases"),
+            (WrenActionTypes.UpdateProperty, "edit property details"),
+            (WrenActionTypes.UpdateUnit, "edit unit details")
         };
 
         var availableLookups = lookups.Where(item => WrenActionPolicy.Authorize(item.Action, organization, membership).IsAvailable)
@@ -58,7 +64,10 @@ public partial class AICopilotService
             var authorization = WrenActionPolicy.Authorize(actionType, organization, membership);
             return authorization.IsAvailable && authorization.Action.ConfirmationRequired && _maintenanceCommands != null &&
                 ((_maintenanceApi != null && MaintenanceConfirmationOperation(actionType) != null) ||
-                 (_paymentService != null && PaymentConfirmationOperation(actionType) != null));
+                 (_paymentService != null && PaymentConfirmationOperation(actionType) != null) ||
+                 (actionType == WrenActionTypes.RecordExpense && _expenseService != null) ||
+                 (actionType == WrenActionTypes.PublishListing && _listingPublication != null) ||
+                 (_leaseService != null && _propertyService != null && _unitService != null && LeasePropertyConfirmationOperation(actionType) != null));
         }
     }
 

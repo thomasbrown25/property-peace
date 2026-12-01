@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Dtos.Property;
+using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.WrenActions;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,6 +21,16 @@ public partial class AICopilotService
     private static readonly Regex PropertyViewDescriptor = new(
         @"^(?:the\s+)?(?:(?:property\s+)?page\s+(?:for|of)\s+(?:(?:the\s+)?property\s+(?:(?:called|named)\s+)?)?|property\s+(?:(?:called|named)\s+)?)|\s+property(?:\s+page)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private const string PropertyReferenceToken = "[WREN_PROPERTY_REF]";
+    private const string NamedPropertyDestination = "named-property";
+    private sealed record NamedPropertyMention(string ModelInput, IReadOnlyList<LoadPropertyDto> Properties);
+
+    private IQueryable<LoadPropertyDto> ReadablePropertyViews(long organizationId, long? propertyId) =>
+        _dataContext.Properties.AsNoTracking().Where(row => row.OrganizationId == organizationId && !row.IsDeleted &&
+            (!propertyId.HasValue || row.Id == propertyId)).Select(row => new LoadPropertyDto
+        {
+            Id = row.Id, OrganizationId = row.OrganizationId, Name = row.Name, StreetAddress = row.StreetAddress
+        });
 
     private async Task<WrenChatResponseDto?> TryReadNamedPropertyAsync(long organizationId, long? propertyId,
         long? contextPropertyId, string input, CancellationToken cancellationToken)
@@ -34,18 +46,60 @@ public partial class AICopilotService
         if (currentProperty && !currentId.HasValue)
             return new() { Content = "Which property would you like to review? Tell me its name or street address." };
 
-        var visible = _dataContext.Properties.AsNoTracking().Where(row => row.OrganizationId == organizationId && !row.IsDeleted &&
-            (!propertyId.HasValue || row.Id == propertyId));
+        var visible = ReadablePropertyViews(organizationId, propertyId);
         if (currentProperty) visible = visible.Where(row => row.Id == currentId);
-        var candidates = await visible.Select(row => new LoadPropertyDto
-        {
-            Id = row.Id, OrganizationId = row.OrganizationId, Name = row.Name, StreetAddress = row.StreetAddress
-        }).ToListAsync(cancellationToken);
+        var candidates = await visible.ToListAsync(cancellationToken);
         var matches = currentProperty ? candidates : FindStatusProperties(reference, candidates, organizationId);
         if (!currentProperty && matches.Count == 0)
             matches = FindStatusProperties(PropertyViewDescriptor.Replace(reference, ""), candidates, organizationId);
         if (matches.Count == 0)
             return currentProperty ? new() { Content = "That property isn’t available in this chat’s scope." } : null;
+        return BuildNamedPropertyView(matches, intent.Groups["explicit"].Success);
+    }
+
+    private async Task<NamedPropertyMention?> FindNamedPropertyMentionAsync(long organizationId, long? propertyId,
+        string input, CancellationToken cancellationToken)
+    {
+        var properties = await ReadablePropertyViews(organizationId, propertyId).ToListAsync(cancellationToken);
+        var mentions = new List<(Match Span, LoadPropertyDto Property)>();
+        foreach (var property in properties)
+        {
+            const string propertySuffix = " property";
+            var name = property.Name?.Trim() ?? string.Empty;
+            var shortName = name.EndsWith(propertySuffix, StringComparison.OrdinalIgnoreCase)
+                ? name[..^propertySuffix.Length].TrimEnd() : name;
+            foreach (var label in new[] { name, shortName, property.StreetAddress?.Trim() }.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (label is not { Length: >= 3 }) continue;
+                var words = label.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                var phrase = string.Join(@"\s+", words.Select(Regex.Escape));
+                var pattern = $@"(?<![\p{{L}}\p{{Nd}}]){phrase}(?![\p{{L}}\p{{Nd}}])";
+                foreach (Match span in Regex.Matches(input, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    mentions.Add((span, property));
+            }
+        }
+        if (mentions.Count == 0) return null;
+
+        // Replace complete mentions with a type marker before the model sees the question.
+        // Keep equal matches for different records so duplicate names require clarification.
+        var maskedInput = new StringBuilder(input.Length);
+        var matches = new Dictionary<long, LoadPropertyDto>();
+        var consumed = 0;
+        foreach (var group in mentions.GroupBy(mention => mention.Span.Index).OrderBy(group => group.Key))
+        {
+            if (group.Key < consumed) continue;
+            var length = group.Max(mention => mention.Span.Length);
+            maskedInput.Append(input.AsSpan(consumed, group.Key - consumed)).Append(PropertyReferenceToken);
+            consumed = group.Key + length;
+            foreach (var mention in group.Where(mention => mention.Span.Length == length))
+                matches.TryAdd(mention.Property.Id, mention.Property);
+        }
+        maskedInput.Append(input.AsSpan(consumed));
+        return new NamedPropertyMention(maskedInput.ToString(), matches.Values.ToArray());
+    }
+
+    private static WrenChatResponseDto BuildNamedPropertyView(IReadOnlyList<LoadPropertyDto> matches, bool explicitNavigation)
+    {
         if (matches.Count > 1)
             return new() { Content = "I found more than one property with that name. Which street address should I open?" };
 
@@ -60,20 +114,29 @@ public partial class AICopilotService
             Navigation = new()
             {
                 Route = FormattableString.Invariant($"/landlord/property/{property.Id}"),
-                Explicit = intent.Groups["explicit"].Success
+                Explicit = explicitNavigation
             }
         };
     }
 
     // Use bounded projections of the fields shown in landlord workflows. No file URLs, private
     // notes, financial identifiers, or organization data are passed to a model for these reads.
-    private async Task<WrenChatResponseDto?> TryReadWorkspaceAsync(long organizationId, long userId,
-        long? propertyId, string input, CancellationToken cancellationToken)
+    private async Task<WrenChatResponseDto?> TryReadWorkspaceAsync(WrenConversation conversation,
+        long? contextPropertyId, string input, CancellationToken cancellationToken)
     {
         var match = WorkspaceViewRequest.Match(input);
         if (!match.Success) return null;
         var topic = match.Groups["topic"].Value.ToLowerInvariant();
         var id = long.TryParse(match.Groups["id"].Value, out var recordId) ? recordId : (long?)null;
+        var organizationId = conversation.OrganizationId;
+        var userId = conversation.UserId;
+        var propertyId = conversation.PropertyId;
+        if (!propertyId.HasValue && !id.HasValue && topic is not ("property" or "vendor" or "vendors" or "contractor" or "contractors"))
+        {
+            var contextual = await ResolvePropertyReadFocusAsync(conversation, contextPropertyId, AsksAboutPortfolio(input), cancellationToken);
+            if (contextual.Error != null) return new() { Content = contextual.Error };
+            propertyId = contextual.Focus?.PropertyId;
+        }
         var explicitNavigation = match.Groups["explicit"].Success;
         var limit = WrenDataBoundary.MaxItems + 1;
         var rows = new List<WorkspaceRow>();
@@ -111,7 +174,7 @@ public partial class AICopilotService
             case "expense":
             case "expenses":
                 title = "Expenses";
-                route = "/landlord/finances?tab=expenses";
+                route = PropertyTabRoute("/landlord/finances?tab=expenses", propertyId, "expenses");
                 rows = (await _dataContext.Expenses.AsNoTracking()
                     .Where(row => row.OrganizationId == organizationId && row.Property.OrganizationId == organizationId && !row.Property.IsDeleted &&
                         (!propertyId.HasValue || row.PropertyId == propertyId) && (!id.HasValue || row.Id == id))
@@ -125,7 +188,7 @@ public partial class AICopilotService
             case "rental application":
             case "rental applications":
                 title = "Rental applications";
-                route = "/landlord/listings?tab=applications";
+                route = PropertyTabRoute("/landlord/listings?tab=applications", propertyId, "applications");
                 rows = (await _dataContext.RentalApplications.AsNoTracking()
                     .Where(row => row.OrganizationId == organizationId && row.Property.OrganizationId == organizationId && !row.Property.IsDeleted &&
                         (!propertyId.HasValue || row.PropertyId == propertyId) && (!id.HasValue || row.Id == id))
@@ -138,7 +201,7 @@ public partial class AICopilotService
             case "listing":
             case "listings":
                 title = "Listings";
-                route = "/landlord/listings";
+                route = PropertyTabRoute("/landlord/listings", propertyId, "listings");
                 rows = (await _dataContext.Listings.AsNoTracking()
                     .Where(row => row.OrganizationId == organizationId && row.Property.OrganizationId == organizationId && !row.Property.IsDeleted &&
                         (!propertyId.HasValue || row.PropertyId == propertyId) && (!id.HasValue || row.Id == id))
@@ -154,7 +217,7 @@ public partial class AICopilotService
             case "tenant document":
             case "tenant documents":
                 title = "Documents";
-                route = "/landlord/documents";
+                route = PropertyTabRoute("/landlord/documents", propertyId, "documents");
                 rows = (await _dataContext.TenantDocuments.AsNoTracking()
                     .Where(row => row.OrganizationId == organizationId && !row.IsDeleted && !row.IsPrivate && (!id.HasValue || row.Id == id) &&
                         (!propertyId.HasValue || row.Lease != null && row.Lease.Unit.PropertyId == propertyId ||
@@ -179,7 +242,7 @@ public partial class AICopilotService
             case "tenant":
             case "tenants":
                 title = "Tenants";
-                route = "/landlord/leases?tab=tenants";
+                route = PropertyTabRoute("/landlord/tenants", propertyId, "tenants");
                 rows = (await _dataContext.Tenants.AsNoTracking()
                     .Where(row => row.OrganizationId == organizationId && !row.IsDeleted && (!id.HasValue || row.Id == id) &&
                         (!propertyId.HasValue || row.Unit != null && row.Unit.PropertyId == propertyId ||
@@ -200,7 +263,7 @@ public partial class AICopilotService
                 break;
             case string checklist when checklist.EndsWith("checklist", StringComparison.Ordinal) || checklist.EndsWith("checklists", StringComparison.Ordinal):
                 title = "Move-in and move-out checklists";
-                route = "/landlord/checklists";
+                route = PropertyTabRoute("/landlord/checklists", propertyId, "checklists");
                 var movingIn = topic.StartsWith("move-in", StringComparison.Ordinal) || topic.StartsWith("move in", StringComparison.Ordinal);
                 var movingOut = topic.StartsWith("move-out", StringComparison.Ordinal) || topic.StartsWith("move out", StringComparison.Ordinal);
                 rows = (await _dataContext.LeaseTransitionChecklists.AsNoTracking()
@@ -217,6 +280,7 @@ public partial class AICopilotService
                 return null;
         }
 
+        var opensPropertySection = !id.HasValue && PageDestinations.Any(page => page.PropertyTab != null && page.RouteFor(propertyId) == route);
         return new WrenChatResponseDto
         {
             ConversationTitle = title,
@@ -228,7 +292,7 @@ public partial class AICopilotService
             VoiceDisplayValues = title is "Tenants" or "Property" or "Vendors"
                 ? rows.Take(WrenDataBoundary.MaxItems).Select(row => SafeMaintenanceLabel(row.Title)).ToArray()
                 : null,
-            Navigation = !id.HasValue || rows.Count == 1 ? new() { Route = route, Explicit = explicitNavigation } : null
+            Navigation = !id.HasValue || rows.Count == 1 ? new() { Route = route, Explicit = explicitNavigation || opensPropertySection } : null
         };
     }
 }

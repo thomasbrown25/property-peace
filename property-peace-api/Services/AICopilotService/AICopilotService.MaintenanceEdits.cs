@@ -93,6 +93,7 @@ public partial class AICopilotService
 
         var requestLabel = SafeMaintenanceLabel(target.OrderNumber) ?? $"Request #{target.Id}";
         var propertyLabel = SafeMaintenanceLabel(target.PropertyName, true) ?? SafeMaintenanceLabel(target.PropertyAddress, true) ?? "Selected property";
+        var requestName = SafeMaintenanceLabel(target.Title) ?? requestLabel;
         if (delete && await ReadMaintenanceDeletionBlockerAsync(target.Id, target.Status, cancellationToken) is { } blocker)
             return new WrenMaintenanceTurn(new WrenChatResponseDto { Content = blocker }, Access: new MaintenanceAccess([target.Id], []));
         var items = new List<WrenResultItemDto>
@@ -121,8 +122,12 @@ public partial class AICopilotService
         return new WrenMaintenanceTurn(new WrenChatResponseDto
         {
             Content = delete
-                ? "I’m ready to remove this maintenance request from normal lists. Confirm to apply it."
-                : "I’m ready to update this maintenance request. Confirm to apply it.",
+                ? $"Remove ‘{requestName}’ at {propertyLabel} from the maintenance list? Its history will be retained."
+                : title != null
+                    ? $"Rename ‘{requestName}’ at {propertyLabel} to {SafeMaintenanceLabel(title) ?? "the title you provided"}?"
+                    : description != null
+                        ? $"Replace the description of ‘{requestName}’ at {propertyLabel} with the one you provided?"
+                        : $"Change the priority of ‘{requestName}’ at {propertyLabel} to {priority}?",
             ConversationTitle = "Maintenance request",
             Items = items
         }, Confirmation: confirmation, DisplayValues: [propertyLabel], Access: new MaintenanceAccess([target.Id], []));

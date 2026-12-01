@@ -30,9 +30,11 @@ function productionEffect(dependencies, context) {
 }
 function harness(query, initialFilters) {
   const state = { searchParams: new URLSearchParams(query), filters: initialFilters, view: null, navigations: [] };
+  const pendingViewFromUrl = { current: null };
   const context = () => ({
     searchParams: state.searchParams,
     filters: state.filters,
+    pendingViewFromUrl,
     setView: (view) => { state.view = view; },
     setFilters: (update) => { state.filters = update(state.filters); },
     setSearchParams: (params) => {
@@ -42,6 +44,12 @@ function harness(query, initialFilters) {
   });
   state.fromUrl = () => productionEffect('searchParams', context())();
   state.toUrl = () => productionEffect('filters.status,searchParams,setSearchParams', context())();
+  state.commitUrlChange = (query) => {
+    state.searchParams = new URLSearchParams(query);
+    const render = context();
+    productionEffect('searchParams', render)();
+    productionEffect('filters.status,searchParams,setSearchParams', render)();
+  };
   return state;
 }
 
@@ -72,6 +80,19 @@ test('URL changes update status once, retaining other filter fields', () => {
   const updated = state.filters;
   state.fromUrl();
   assert.strictEqual(state.filters, updated);
+});
+
+test('navigation within Leases applies the requested filter without writing the previous filter back', () => {
+  const state = harness('', { status: ['current'] });
+  for (const status of ['overdue', 'renewals', 'current']) {
+    const query = status === 'current' ? '' : `view=${status}`;
+    state.commitUrlChange(query);
+    state.toUrl();
+    assert.equal(state.searchParams.toString(), query);
+    assert.equal(state.view, status);
+    assert.deepEqual(Array.from(state.filters.status), [status]);
+    assert.deepEqual(state.navigations, []);
+  }
 });
 
 test('legacy history URLs retain precedence and unknown views remain untouched', () => {

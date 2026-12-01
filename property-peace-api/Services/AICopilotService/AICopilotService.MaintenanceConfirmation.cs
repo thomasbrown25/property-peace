@@ -241,6 +241,11 @@ public partial class AICopilotService
         string message, IEnumerable<string?> sensitiveValues, CancellationToken cancellationToken)
     {
         var result = ToConfirmationResult(confirmation, message, sensitiveValues);
+        if (PropertyRenameResultRoute(confirmation) is { } propertyRoute)
+        {
+            result.ResultRoute = propertyRoute;
+            return result;
+        }
         var routes = await ReadMaintenanceConfirmationRoutesAsync([confirmation], confirmation.OrganizationId,
             confirmation.UserId, cancellationToken);
         result.ResultRoute = routes.GetValueOrDefault(confirmation.Id);

@@ -115,6 +115,26 @@ test('queues a follow-up while Wren is thinking and skips stale speech', async (
   state.session.end();
 });
 
+test('keeps distinct finalized turns separate while Wren is thinking', async () => {
+  const prompts = [];
+  let finishFirst;
+  const state = fixture((prompt) => {
+    prompts.push(prompt);
+    return prompts.length === 1
+      ? new Promise((resolve) => { finishFirst = resolve; })
+      : Promise.resolve('Done.');
+  });
+
+  await state.session.start();
+  state.input.onTranscript('Open Shannon House.');
+  state.input.onTranscript('Show the latest lease.');
+  finishFirst('Opening Shannon House.');
+  await tick();
+
+  assert.deepEqual(prompts, ['Open Shannon House.', 'Show the latest lease.']);
+  state.session.end();
+});
+
 test('ignores captured speech after mute or end and releases a pending session', async () => {
   const prompts = [];
   let finish;
@@ -159,4 +179,81 @@ test('keeps a queued reply silent while the landlord is already speaking again',
   await tick();
   assert.deepEqual(state.spoken, []);
   state.session.end();
+});
+
+test('acknowledges and retries a turn deferred by an active conversation', async () => {
+  const prompts = [];
+  const state = fixture(async (prompt) => {
+    prompts.push(prompt);
+    return prompts.length === 1
+      ? { deferred: true, reply: 'I’m still working on that. I’ll take this next.', retryAfterMs: 250 }
+      : 'The current request has finished.';
+  });
+
+  await state.session.start();
+  state.input.onTranscript('Show the next lease.');
+  await tick();
+  assert.deepEqual(prompts, ['Show the next lease.']);
+  assert.equal(state.spoken[0].text, 'I’m still working on that. I’ll take this next.');
+
+  state.spoken[0].resolve();
+  await new Promise((resolve) => setTimeout(resolve, 275));
+  await tick();
+  assert.deepEqual(prompts, ['Show the next lease.', 'Show the next lease.']);
+  assert.equal(state.spoken[1].text, 'The current request has finished.');
+  state.session.end();
+});
+
+test('retries a deferred turn before sending a later finalized turn', async () => {
+  const prompts = [];
+  const state = fixture(async (prompt) => {
+    prompts.push(prompt);
+    if (prompts.length === 1) return { deferred: true, retryAfterMs: 250 };
+    return 'Done.';
+  });
+
+  await state.session.start();
+  state.input.onTranscript('Open Shannon House.');
+  await tick();
+  state.input.onTranscript('Show the latest lease.');
+  state.spoken[0].resolve();
+  await new Promise((resolve) => setTimeout(resolve, 275));
+  await tick();
+
+  assert.deepEqual(prompts, [
+    'Open Shannon House.',
+    'Open Shannon House.',
+    'Show the latest lease.'
+  ]);
+  state.session.end();
+});
+
+test('does not retry a deferred turn after the voice session ends', async () => {
+  const prompts = [];
+  const state = fixture(async (prompt) => {
+    prompts.push(prompt);
+    return { deferred: true, reply: 'I’ll take this next.', retryAfterMs: 250 };
+  });
+
+  await state.session.start();
+  state.input.onTranscript('Show the next lease.');
+  await tick();
+  state.session.end();
+  await new Promise((resolve) => setTimeout(resolve, 275));
+  assert.deepEqual(prompts, ['Show the next lease.']);
+});
+
+test('accepts a programmatically queued transcript only while voice remains active', async () => {
+  const prompts = [];
+  const state = fixture(async (prompt) => {
+    prompts.push(prompt);
+    return 'Checklist item updated.';
+  });
+
+  await state.session.start();
+  assert.equal(state.session.submitTranscript('Ask about the kitchen sink.'), true);
+  await tick();
+  assert.deepEqual(prompts, ['Ask about the kitchen sink.']);
+  state.session.end();
+  assert.equal(state.session.submitTranscript('This should not send.'), false);
 });

@@ -35,7 +35,8 @@ export class AIFollowUpAPI {
   }
 
   async streamChat(message, conversationId, clientRequestId, {
-    propertyId, contextPropertyId, contextMaintenanceRequestId, voiceMode, ...options
+    propertyId, contextPropertyId, confirmedContextPropertyId, propertyContextChoiceMessageId, contextMaintenanceRequestId, contextChecklistId,
+    contextHandoffChecklistId, contextLeaseId, contextListingId, clientTimeZone, voiceMode, ...options
   } = {}) {
     return this.client.streamNdjson(
       '/api/ai-copilot/chat/stream',
@@ -44,7 +45,14 @@ export class AIFollowUpAPI {
         ...(conversationId !== undefined && conversationId !== null ? { conversationId } : {}),
         ...(propertyId != null ? { propertyId } : {}),
         ...(contextPropertyId != null ? { contextPropertyId } : {}),
+        ...(confirmedContextPropertyId != null ? { confirmedContextPropertyId } : {}),
+        ...(propertyContextChoiceMessageId != null ? { propertyContextChoiceMessageId } : {}),
         ...(contextMaintenanceRequestId != null ? { contextMaintenanceRequestId } : {}),
+        ...(contextChecklistId != null ? { contextChecklistId } : {}),
+        ...(contextHandoffChecklistId != null ? { contextHandoffChecklistId } : {}),
+        ...(contextLeaseId != null ? { contextLeaseId } : {}),
+        ...(contextListingId != null ? { contextListingId } : {}),
+        ...(clientTimeZone ? { clientTimeZone } : {}),
         ...(voiceMode ? { voiceMode: true } : {}),
         clientRequestId
       },

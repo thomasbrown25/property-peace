@@ -372,6 +372,17 @@ namespace brownstone_hub_api.Repositories.Units
                     return null;
                 }
 
+                if (updateUnitDto.UpdateDetailsOnly)
+                {
+                    unit.Name = updateUnitDto.Name;
+                    unit.Bedrooms = updateUnitDto.Bedrooms;
+                    unit.Baths = updateUnitDto.Baths;
+                    unit.Type = updateUnitDto.Type;
+                    unit.SquareFeet = updateUnitDto.SquareFeet;
+                    await _context.SaveChangesAsync(cancellationToken);
+                    return _mapper.Map<LoadUnitDto>(unit);
+                }
+
                 unit.Amenities ??= [];
                 if (unit.Amenities.Count != 0)
                 {

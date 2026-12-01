@@ -62,6 +62,30 @@ public sealed class WrenMaintenanceMutationTests
     }
 
     [Fact]
+    public async Task CompleteIssueWithoutContext_AsksWhichRequest_ThenPreviewsTheChange()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var db = database.Context();
+        var maintenance = new Mock<IMaintenanceRequestApiService>(MockBehavior.Strict);
+        var service = WrenMaintenanceConfirmationTests.Service(db, maintenance.Object);
+
+        var question = await ChatAsync(service, "This issue is already complete. Let’s go ahead and set this status to complete.", null);
+
+        Assert.Contains("Which maintenance request should I change?", question.Content);
+        Assert.Null(question.PendingConfirmation);
+        Assert.Empty(await db.WrenActionConfirmations.ToListAsync());
+
+        var preview = await ChatAsync(service, "Request #501", null, question.ConversationId);
+
+        Assert.NotNull(preview.PendingConfirmation);
+        Assert.Contains(preview.Items, item => item.Title == "Request" && item.Detail.Contains("Leaking sink"));
+        Assert.Contains(preview.Items, item => item.Title == "New status" && item.Detail == "Resolved");
+        Assert.Equal(EMaintenanceStatus.Reported, await db.MaintenanceRequests.Where(request => request.Id == RequestId)
+            .Select(request => request.Status).SingleAsync());
+        maintenance.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task EditAndDelete_PreviewTheSpecificRequest_AndDecliningLeavesItUnchanged()
     {
         await using var database = await CreateDatabaseAsync();
@@ -226,7 +250,7 @@ public sealed class WrenMaintenanceMutationTests
         maintenance.VerifyNoOtherCalls();
     }
 
-    private static async Task<WrenChatResponseDto> ChatAsync(AICopilotService service, string message, long pageRequestId, long? conversationId = null)
+    private static async Task<WrenChatResponseDto> ChatAsync(AICopilotService service, string message, long? pageRequestId, long? conversationId = null)
     {
         var result = await service.ChatAsync(OrganizationId, UserId, new WrenChatRequestDto
         {

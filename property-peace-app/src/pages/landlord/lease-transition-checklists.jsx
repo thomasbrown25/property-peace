@@ -5,6 +5,8 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import MainCard from 'components/MainCard';
 import AppIcon from 'components/AppIcon';
 import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
+import { useOrganization } from 'contexts/OrganizationContext';
+import { WREN_HANDOFF_CHECKLIST_CHANGED_EVENT } from 'contexts/WrenConversationContext';
 import useFetchProperties from 'hooks/useFetchProperties';
 import ChecklistPortfolio from 'sections/landlord/checklists/ChecklistPortfolio';
 import MoveInHandoffDrawer from 'sections/landlord/checklists/MoveInHandoffDrawer';
@@ -230,6 +232,8 @@ export function ChecklistHome({ params, navigate, reportDraft, fixedProperty = n
 function HandoffDetail({ id }) {
   const navigate = useNavigate();
   const { state } = useLocation();
+  const { currentOrganization } = useOrganization();
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
   const [record, setRecord] = useState(null);
   const [reports, setReports] = useState(null);
   const [candidate, setCandidate] = useState('');
@@ -246,6 +250,15 @@ function HandoffDetail({ id }) {
       .catch((cause) => { if (active) setError(errorText(cause)); });
     return () => { active = false; };
   }, [id, retry]);
+
+  useEffect(() => {
+    if (!organizationId) return;
+    const refresh = ({ detail }) => {
+      if (detail?.organizationId === String(organizationId) && detail.handoffId === String(id)) setRetry((count) => count + 1);
+    };
+    window.addEventListener(WREN_HANDOFF_CHECKLIST_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(WREN_HANDOFF_CHECKLIST_CHANGED_EVENT, refresh);
+  }, [id, organizationId]);
 
   const perform = async (operation, handle = setRecord) => {
     setBusy(true);

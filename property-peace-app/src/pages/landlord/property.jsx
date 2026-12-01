@@ -50,6 +50,7 @@ import { useNavigate, useParams, useSearchParams, useLocation } from 'react-rout
 import MainCard from 'components/MainCard';
 import Avatar from 'components/@extended/Avatar';
 import useFetchProperty from 'hooks/useFetchProperty';
+import { WREN_MAINTENANCE_CONFIRMED_EVENT, WREN_PROPERTY_RENAMED_EVENT } from 'contexts/WrenConversationContext';
 import { getPropertyTypeLabel, parseDecimalToCurrency, formatDate, formatCurrency } from 'utils/formatters';
 import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { getNextDueDate } from 'utils/helper-methods';
@@ -2358,7 +2359,7 @@ export default function Property() {
   const propertyLoading = useSelector(selectPropertyLoading);
   const maintenanceLoading = useSelector(selectMaintenanceLoading);
 
-  const { rentRecords, loading: rentCollectionLoading, error: rentCollectionError, refetch: refetchRentCollection } = usePropertyRentCollection(propertyId);
+  const { rentRecords, collectionPeriod, loading: rentCollectionLoading, error: rentCollectionError, refetch: refetchRentCollection } = usePropertyRentCollection(propertyId);
   const lastFinanceMutationVersion = useRef(drawer.financeMutationVersion);
 
   // A bound SWR mutation revalidates this property even when an older read is pending.
@@ -2369,6 +2370,21 @@ export default function Property() {
   }, [drawer.financeMutationVersion, refetchRentCollection]);
 
   const { maintenances, historyMaintenances, loadError: maintenanceError, refetch: refetchMaintenances } = useFetchMaintenances(propertyId);
+  useEffect(() => {
+    const matchesOrganization = (event) => Boolean(organizationId) && event.detail?.organizationId === String(organizationId);
+    const refreshProperty = (event) => {
+      if (matchesOrganization(event) && event.detail.propertyId === String(propertyId)) void refetchProperty();
+    };
+    const refreshMaintenance = (event) => {
+      if (matchesOrganization(event)) void refetchMaintenances();
+    };
+    window.addEventListener(WREN_PROPERTY_RENAMED_EVENT, refreshProperty);
+    window.addEventListener(WREN_MAINTENANCE_CONFIRMED_EVENT, refreshMaintenance);
+    return () => {
+      window.removeEventListener(WREN_PROPERTY_RENAMED_EVENT, refreshProperty);
+      window.removeEventListener(WREN_MAINTENANCE_CONFIRMED_EVENT, refreshMaintenance);
+    };
+  }, [organizationId, propertyId, refetchProperty, refetchMaintenances]);
 
   // Get context to update property loading state
   const { setPropertyLoading } = useDashboardLoading();
@@ -2621,6 +2637,7 @@ export default function Property() {
             property={selectedProperty}
             onlinePaymentAction={onlinePaymentAction}
             rentRecords={rentRecords}
+            collectionPeriod={collectionPeriod}
             rentLoading={rentCollectionLoading}
             rentError={rentCollectionError}
             onDeactivate={() => setOpenConfirm(true)}

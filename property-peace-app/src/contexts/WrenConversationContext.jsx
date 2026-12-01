@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { aiFollowUpAPI } from 'api';
+import { useDrawer } from 'contexts/DrawerContext';
 import { useOrganization } from 'contexts/OrganizationContext';
 import useAuth from 'hooks/useAuth';
 import useFeatureReadiness from 'hooks/useFeatureReadiness';
@@ -9,6 +10,7 @@ import useOrganizationSummary from 'hooks/useOrganizationSummary';
 import { isSubscriptionPaused, useSubscriptionStatus } from 'hooks/useSubscription';
 import useWrenConversations from 'hooks/useWrenConversations';
 import useWrenVoice from 'hooks/useWrenVoice';
+import { getProperties } from 'store/property/property.action';
 import { selectProperties, selectPropertiesOrganizationId } from 'store/property/property.selector';
 import {
   createAICenterScopeGuard,
@@ -22,9 +24,16 @@ import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
 import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
+import { parseWrenVoiceConfirmation } from 'utils/wrenVoiceConfirmation';
+import { getWrenChecklistCameraIntent } from 'utils/wrenChecklistCamera';
+import { chooseWrenPropertyContext, readWrenPropertyContextChoice } from 'utils/wrenPropertyContext';
+import axiosServices from 'utils/axios';
 
 const WrenConversationContext = createContext(null);
 export const WREN_MAINTENANCE_CONFIRMED_EVENT = 'wren-maintenance-confirmed';
+export const WREN_PROPERTY_RENAMED_EVENT = 'wren-property-renamed';
+export const WREN_CHECKLIST_CHANGED_EVENT = 'wren-checklist-changed';
+export const WREN_HANDOFF_CHECKLIST_CHANGED_EVENT = 'wren-handoff-checklist-changed';
 const emptyArray = [];
 const propertyRoutePatterns = [
   '/landlord/property/:propertyId/*',
@@ -32,6 +41,13 @@ const propertyRoutePatterns = [
   '/landlord/checklists/property/:propertyId/*',
   '/landlord/inspection/:propertyId/*'
 ];
+const checklistRoutePatterns = [
+  '/landlord/checklists/property/:propertyId/unit/:unitId/checklist/:checklistId',
+  '/landlord/checklists/property/:propertyId/checklist/:checklistId',
+  '/landlord/checklist/:checklistId'
+];
+
+const recordId = (value) => /^[1-9]\d*$/.test(String(value ?? '')) ? String(value) : null;
 
 export function useWrenConversation() {
   return useContext(WrenConversationContext);
@@ -58,9 +74,21 @@ const asArray = (value) => (Array.isArray(value) ? value : emptyArray);
 
 const unwrapData = (response) => readField(response, 'data', 'Data') ?? response;
 
+const readChecklistPhoto = (value) => {
+  const checklistId = recordId(readField(value, 'checklistId', 'ChecklistId'));
+  const itemId = recordId(readField(value, 'itemId', 'ItemId'));
+  const itemLabel = readField(value, 'itemLabel', 'ItemLabel');
+  return checklistId && itemId && typeof itemLabel === 'string' ? { checklistId, itemId, itemLabel } : null;
+};
+
 const readMaintenanceResultRoute = (value) => {
   const route = readField(value, 'resultRoute', 'ResultRoute');
   return typeof route === 'string' && /^\/landlord\/maintenance\/\d+$/.test(route) ? route : null;
+};
+
+const readPropertyResultRoute = (value) => {
+  const route = readField(value, 'resultRoute', 'ResultRoute');
+  return typeof route === 'string' && /^\/landlord\/property\/[1-9]\d*\?tab=settings$/.test(route) ? route : null;
 };
 
 const mapConfirmation = (value) => {
@@ -71,7 +99,7 @@ const mapConfirmation = (value) => {
     prompt: readField(value, 'prompt', 'Prompt') || 'Please confirm this action.',
     status: readField(value, 'status', 'Status') || 'Pending',
     expiresAt: readField(value, 'expiresAt', 'ExpiresAt'),
-    resultRoute: readMaintenanceResultRoute(value)
+    resultRoute: readMaintenanceResultRoute(value) ?? readPropertyResultRoute(value)
   };
 };
 
@@ -101,6 +129,7 @@ const mapMessage = (value) => {
       : null,
     metrics: hasDetails ? metrics : [],
     items,
+    checklistPhoto: readChecklistPhoto(readField(value, 'checklistPhoto', 'ChecklistPhoto')),
     pendingConfirmation: mapConfirmation(readField(value, 'pendingConfirmation', 'PendingConfirmation'))
   };
 };
@@ -115,6 +144,7 @@ const mapChatResponse = (value) =>
     activityStatus: readField(value, 'activityStatus', 'ActivityStatus'),
     metrics: readField(value, 'metrics', 'Metrics'),
     items: readField(value, 'items', 'Items'),
+    checklistPhoto: readField(value, 'checklistPhoto', 'ChecklistPhoto'),
     pendingConfirmation: readField(value, 'pendingConfirmation', 'PendingConfirmation')
   });
 
@@ -122,6 +152,8 @@ const errorMessage = (error, fallback) =>
   readField(error, 'message', 'Message') || readField(error?.response?.data, 'message', 'Message') || fallback;
 
 export function WrenConversationProvider({ children }) {
+  const dispatch = useDispatch();
+  const drawer = useDrawer();
   const location = useLocation();
   const navigate = useNavigate();
   const isFullPage = Boolean(matchPath('/landlord/ai-center', location.pathname));
@@ -145,12 +177,22 @@ export function WrenConversationProvider({ children }) {
   const pagePropertyId = /^[1-9]\d*$/.test(propertyFromRoute ?? '') ? propertyFromRoute : null;
   const maintenanceFromRoute = matchPath('/landlord/maintenance/:maintenanceId', location.pathname)?.params.maintenanceId;
   const pageMaintenanceRequestId = /^[1-9]\d*$/.test(maintenanceFromRoute ?? '') ? maintenanceFromRoute : null;
+  const pageLeaseId = recordId(matchPath('/landlord/leases/:leaseId/*', location.pathname)?.params.leaseId);
+  const pageListingId = recordId(matchPath('/landlord/listings/:listingId/*', location.pathname)?.params.listingId);
+  const pageChecklistId = recordId(checklistRoutePatterns.map((pattern) => matchPath(pattern, location.pathname)).find(Boolean)?.params.checklistId);
+  const pageHandoffId = recordId(matchPath('/landlord/checklists/handoff/:transitionId', location.pathname)?.params.transitionId);
+  const pageContextKey = pagePropertyId ? `property:${pagePropertyId}` : pageLeaseId ? `lease:${pageLeaseId}` :
+    pageListingId ? `listing:${pageListingId}` : pageHandoffId ? `handoff:${pageHandoffId}` :
+      pageMaintenanceRequestId ? `maintenance:${pageMaintenanceRequestId}` : null;
 
   const selectionVersionRef = useRef(0);
   const initialSelectionPendingRef = useRef(false);
   const scopeGuardRef = useRef(createAICenterScopeGuard());
   const lastLoadingReplyRef = useRef(null);
   const streamAbortRef = useRef(null);
+  const propertyChoiceRef = useRef(null);
+  const propertyContextOverrideRef = useRef(null);
+  const activePhotoMessageRef = useRef(null);
   const chatRequestAttemptRef = useRef(createWrenChatRequestAttempt());
   const { user } = useAuth();
   const { currentOrganization, loading: organizationLoading } = useOrganization();
@@ -181,6 +223,7 @@ export function WrenConversationProvider({ children }) {
   const [conversationError, setConversationError] = useState('');
   const [confirmationLoading, setConfirmationLoading] = useState({});
   const [confirmationErrors, setConfirmationErrors] = useState({});
+  const [checklistCamera, setChecklistCamera] = useState(null);
   const [stateScopeGeneration, setStateScopeGeneration] = useState(null);
   const aiRuntimeReady = isAICenterRuntimeReady({ runtime: aiRuntime, stateGeneration: stateScopeGeneration });
   const sortedConversations = useMemo(
@@ -194,16 +237,82 @@ export function WrenConversationProvider({ children }) {
   const selectionIsArchived = Boolean(readField(cachedSelection, 'isArchived', 'IsArchived'));
   const chatArchived = selectedArchived || selectionIsArchived;
   const routeSelectionPending = Boolean(routeSelectionKey && routeSelectionKey !== appliedSelectionKey);
-  const chatUnavailable = !aiRuntimeReady || !wrenReadiness.canInvoke || conversationLoading || chatArchived || Boolean(conversationError) || routeSelectionPending;
+  const permanentlyUnavailable = !aiRuntimeReady || !wrenReadiness.canInvoke || chatArchived || Boolean(conversationError);
+  const chatUnavailable = permanentlyUnavailable || conversationLoading || routeSelectionPending;
   const chatSendBlocked = chatUnavailable || thinking;
+  const requestChecklistCamera = (messageId) => {
+    const latestMessage = messages.at(-1);
+    if (latestMessage?.id !== messageId || !latestMessage.checklistPhoto) return false;
+    setChecklistCamera({ messageId, captureVersion: 0 });
+    return true;
+  };
+  const requestChecklistCameraCapture = (messageId) => {
+    setChecklistCamera((current) => current?.messageId === messageId
+      ? { ...current, captureVersion: current.captureVersion + 1 }
+      : current);
+  };
+  const closeChecklistCamera = (messageId) => {
+    setChecklistCamera((current) => current?.messageId === messageId ? null : current);
+  };
+  const handleVoiceTurn = async (transcript) => {
+    if (streamAbortRef.current || thinking || conversationLoading || routeSelectionPending) {
+      return { deferred: true, reply: 'I’m still working. I’ll get to what you just said next.' };
+    }
+    if (chatUnavailable) return 'This chat isn’t ready. Try again when Wren is available.';
+    const latestPhotoMessage = messages.at(-1);
+    if (latestPhotoMessage?.checklistPhoto) {
+      const cameraIntent = getWrenChecklistCameraIntent(transcript, {
+        cameraOpen: checklistCamera?.messageId === latestPhotoMessage.id
+      });
+      if (cameraIntent === 'capture') {
+        requestChecklistCameraCapture(latestPhotoMessage.id);
+        return 'Taking the photo now.';
+      }
+      if (cameraIntent === 'open' && requestChecklistCamera(latestPhotoMessage.id)) {
+        return 'Opening the camera. Say “take photo” when you are ready.';
+      }
+    }
+    if (propertyChoiceRef.current?.pageContextKey === pageContextKey) return handleSend(transcript, { voiceMode: true });
+    const pendingMessages = messages.filter((message) => {
+      const confirmation = message.pendingConfirmation;
+      return message.role === 'assistant' && confirmation?.status?.toLowerCase() === 'pending'
+        && (!confirmation.expiresAt || Date.parse(confirmation.expiresAt) > Date.now());
+    });
+    const latestMessage = messages.at(-1);
+    const pendingMessage = pendingMessages.length === 1 && pendingMessages[0].id === latestMessage?.id
+      ? pendingMessages[0]
+      : null;
+    const confirmation = pendingMessage?.pendingConfirmation;
+    const confirm = parseWrenVoiceConfirmation(transcript, confirmation?.actionLabel);
+    const paymentReview = drawer.paymentAddInitialSelection?.wrenPayment;
+
+    if (confirm === null || !confirmation?.id) {
+      return handleSend(transcript, { voiceMode: true });
+    }
+    if (confirmationLoading[confirmation.id]) return 'That change is already being processed.';
+    if (confirm && paymentReview && paymentReview.confirmationId === confirmation.id &&
+      (pageLeaseId && paymentReview.leaseId !== pageLeaseId || pagePropertyId && paymentReview.propertyId !== pagePropertyId &&
+        propertyContextOverrideRef.current?.propertyId !== paymentReview.propertyId)) {
+      return `This payment is for ${paymentReview.propertyName || 'the other property'}. Open that property or ask me to prepare a new payment.`;
+    }
+    if (activePropertyId != null && pagePropertyId && String(activePropertyId) !== pagePropertyId &&
+      propertyContextOverrideRef.current?.pageContextKey !== pageContextKey) {
+      return 'You’ve moved to a different property. Ask me to prepare the change for the property you mean.';
+    }
+
+    return handleResolveConfirmation(pendingMessage.id, confirmation.id, confirm,
+      String(drawer.paymentAddInitialSelection?.wrenPayment?.confirmationId) === String(confirmation.id));
+  };
+
   const voice = useWrenVoice({
-    enabled: !chatUnavailable && !summaryLoading,
+    enabled: !permanentlyUnavailable && !summaryLoading,
     greetingEnabled: !isFullPage && dockOpen && aiScopeEligible,
     contextKey: aiRuntime.generation,
     organizationId,
-    onTurn: (transcript) => handleSend(transcript, { voiceMode: true })
+    onTurn: handleVoiceTurn
   });
   const voiceActive = voice.phase !== 'idle';
+  activePhotoMessageRef.current = messages.at(-1)?.checklistPhoto ? messages.at(-1).id : null;
   const showFollowUpReplies = Boolean(messages.at(-1)?.followUpQuestion) && !chatSendBlocked && !summaryLoading && !input;
   const summaryProperties = asArray(readField(summary, 'properties', 'Properties'));
   const matchesActiveProperty = (property) => String(readField(property, 'id', 'Id')) === String(activePropertyId);
@@ -235,6 +344,10 @@ export function WrenConversationProvider({ children }) {
       : 'All properties');
   const clearConversation = ({ id = null, propertyId = null } = {}) => {
     voice.end();
+    setChecklistCamera(null);
+    propertyChoiceRef.current = null;
+    propertyContextOverrideRef.current = null;
+    if (drawer.paymentAddInitialSelection?.wrenPayment) drawer.closePaymentAddDrawer();
     initialSelectionPendingRef.current = false;
     selectionVersionRef.current += 1;
     streamAbortRef.current?.abort();
@@ -281,6 +394,11 @@ export function WrenConversationProvider({ children }) {
   useEffect(() => {
     if (selectionIsArchived) setSelectedArchived(true);
   }, [selectionIsArchived]);
+
+  useEffect(() => {
+    if (propertyChoiceRef.current?.pageContextKey !== pageContextKey) propertyChoiceRef.current = null;
+    if (propertyContextOverrideRef.current?.pageContextKey !== pageContextKey) propertyContextOverrideRef.current = null;
+  }, [pageContextKey]);
 
   const handleSelectConversation = async (id) => {
     if (!aiScopeEligible) return;
@@ -349,19 +467,54 @@ export function WrenConversationProvider({ children }) {
   };
 
   const handleSend = async (suggestedPrompt, { voiceMode = false } = {}) => {
-    const prompt = (suggestedPrompt ?? input).trim();
-    if (!prompt || chatUnavailable || streamAbortRef.current) return;
+    const incomingPrompt = (suggestedPrompt ?? input).trim();
+    if (!incomingPrompt) return;
+    if (streamAbortRef.current || conversationLoading || routeSelectionPending) {
+      return voiceMode ? { deferred: true, reply: 'I’m still working. I’ll get to that next.' } : undefined;
+    }
+    if (chatUnavailable) return voiceMode ? 'This chat isn’t ready. Try again when Wren is available.' : undefined;
+    setChecklistCamera(null);
     initialSelectionPendingRef.current = false;
     if (!voiceMode) voice.end();
+
+    let prompt = incomingPrompt;
+    let selectedPropertyId = activePropertyId;
+    let propertyContextChoiceMessageId = null;
+    let acceptedPropertyChoice = null;
+    const propertyChoice = propertyChoiceRef.current;
+    if (propertyChoice && propertyChoice.pageContextKey === pageContextKey && propertyChoice.conversationId === conversationIdRef.current) {
+      const chosenId = chooseWrenPropertyContext(incomingPrompt, propertyChoice);
+      if (chosenId == null) {
+        const clarification = `Say ${propertyChoice.chatPropertyName} or ${propertyChoice.pagePropertyName} so I use the right property.`;
+        setMessages((current) => [...current, { id: `property-choice-${Date.now()}`, role: 'assistant', content: clarification }]);
+        if (suggestedPrompt == null) setInput('');
+        return clarification;
+      }
+      prompt = propertyChoice.originalPrompt;
+      propertyChoiceRef.current = null;
+      acceptedPropertyChoice = propertyChoice;
+      propertyContextChoiceMessageId = propertyChoice.messageId;
+      propertyContextOverrideRef.current = {
+        pageContextKey,
+        conversationId: conversationIdRef.current,
+        propertyId: chosenId
+      };
+    } else {
+      propertyChoiceRef.current = null;
+    }
 
     const scopeRequest = scopeGuardRef.current.capture(aiScope);
     const version = selectionVersionRef.current;
     const conversationId = conversationIdRef.current;
-    const contextPropertyId = activePropertyId == null && pageProperty ? pagePropertyId : null;
+    const contextPropertyId = pagePropertyId;
+    const override = propertyContextOverrideRef.current;
+    const confirmedContextPropertyId = override?.pageContextKey === pageContextKey && override?.conversationId === conversationId
+      ? override.propertyId : null;
     const requestAttempt = chatRequestAttemptRef.current.begin({
       message: prompt,
       conversationId,
-      scopeKey: JSON.stringify([aiScope.scopeKey, activePropertyId, contextPropertyId, pageMaintenanceRequestId])
+      scopeKey: JSON.stringify([aiScope.scopeKey, selectedPropertyId, contextPropertyId, confirmedContextPropertyId,
+        propertyContextChoiceMessageId, pageMaintenanceRequestId, pageChecklistId, pageLeaseId, pageListingId, pageHandoffId])
     });
     const optimisticId = `user-${Date.now()}`;
     const assistantPlaceholderId = `assistant-stream-${Date.now()}`;
@@ -383,9 +536,16 @@ export function WrenConversationProvider({ children }) {
     let voiceReply = null;
     try {
       await aiFollowUpAPI.streamChat(prompt, conversationId, requestAttempt.clientRequestId, {
-        propertyId: conversationId == null ? activePropertyId : null,
+        propertyId: conversationId == null ? selectedPropertyId : null,
         contextPropertyId,
+        confirmedContextPropertyId,
+        propertyContextChoiceMessageId,
         contextMaintenanceRequestId: pageMaintenanceRequestId,
+        contextChecklistId: pageChecklistId,
+        contextHandoffChecklistId: pageHandoffId,
+        contextLeaseId: pageLeaseId,
+        contextListingId: pageListingId,
+        clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         voiceMode,
         organizationId,
         signal: controller.signal,
@@ -420,12 +580,65 @@ export function WrenConversationProvider({ children }) {
       const serverConversationId = readField(response, 'conversationId', 'ConversationId');
       const title = readField(response, 'conversationTitle', 'ConversationTitle') || conversationTitle || 'Untitled conversation';
       const userMessageId = readField(response, 'userMessageId', 'UserMessageId');
+      const assistantMessageId = readField(response, 'assistantMessageId', 'AssistantMessageId');
       selectConversationId(serverConversationId);
+      const contextChoice = readWrenPropertyContextChoice(readField(response, 'propertyContextChoice', 'PropertyContextChoice'));
+      if (contextChoice) {
+        propertyChoiceRef.current = {
+          ...contextChoice,
+          pageContextKey,
+          messageId: assistantMessageId,
+          originalPrompt: prompt,
+          conversationId: serverConversationId
+        };
+      }
+      const hasConversationPropertyId = Object.hasOwn(response, 'conversationPropertyId') || Object.hasOwn(response, 'ConversationPropertyId');
+      const serverConversationPropertyId = recordId(readField(response, 'conversationPropertyId', 'ConversationPropertyId'));
+      const switchedConversationProperty = hasConversationPropertyId &&
+        acceptedPropertyChoice?.pagePropertyId === confirmedContextPropertyId &&
+        serverConversationPropertyId === acceptedPropertyChoice.pagePropertyId;
+      if (hasConversationPropertyId) setActivePropertyId(serverConversationPropertyId);
+      if (switchedConversationProperty && drawer.paymentAddInitialSelection?.wrenPayment) drawer.closePaymentAddDrawer();
+      const checklistPhoto = readChecklistPhoto(readField(response, 'checklistPhoto', 'ChecklistPhoto'));
+      if (checklistPhoto) window.dispatchEvent(new CustomEvent(WREN_CHECKLIST_CHANGED_EVENT, {
+        detail: { organizationId: String(organizationId), checklistId: checklistPhoto.checklistId, itemId: checklistPhoto.itemId }
+      }));
+      const changedHandoffId = recordId(readField(response, 'changedHandoffChecklistId', 'ChangedHandoffChecklistId'));
+      if (changedHandoffId) window.dispatchEvent(new CustomEvent(WREN_HANDOFF_CHECKLIST_CHANGED_EVENT, {
+        detail: { organizationId: String(organizationId), handoffId: changedHandoffId }
+      }));
+      const preview = readField(response, 'recordPaymentPreview', 'RecordPaymentPreview');
+      const previewLeaseId = recordId(readField(preview, 'leaseId', 'LeaseId'));
+      if (previewLeaseId) {
+        const confirmation = mapConfirmation(readField(response, 'pendingConfirmation', 'PendingConfirmation'));
+        const assistantId = readField(response, 'assistantMessageId', 'AssistantMessageId');
+        drawer.openPaymentAddDrawer({ wrenPayment: {
+          leaseId: previewLeaseId,
+          propertyId: recordId(readField(preview, 'propertyId', 'PropertyId')),
+          propertyName: readField(preview, 'propertyName', 'PropertyName'),
+          unitName: readField(preview, 'unitName', 'UnitName'),
+          amount: readField(preview, 'amount', 'Amount'),
+          paymentDate: readField(preview, 'paymentDate', 'PaymentDate'),
+          reference: readField(preview, 'reference', 'Reference'),
+          isReadyForConfirmation: Boolean(confirmation?.id && readField(preview, 'isReadyForConfirmation', 'IsReadyForConfirmation')),
+          confirmationId: confirmation?.id,
+          onResolve: confirmation?.id
+            ? (confirm) => handleResolveConfirmation(assistantId, confirmation.id, confirm, true)
+            : null
+        } });
+        if (isFullPageRef.current && voiceMode) setDockOpen(true);
+      } else if (drawer.paymentAddInitialSelection?.wrenPayment) {
+        drawer.closePaymentAddDrawer();
+      }
       setSelectedConversationTitle(title);
       setMessages((current) =>
         current.map((message) => {
           if (message.id === optimisticId) return { ...message, id: userMessageId || message.id };
           if (message.id === assistantPlaceholderId) return mapChatResponse(response);
+          if (switchedConversationProperty && message.role === 'assistant' &&
+            message.pendingConfirmation?.status?.toLowerCase() === 'pending') {
+            return { ...message, pendingConfirmation: { ...message.pendingConfirmation, status: 'declined' } };
+          }
           return message;
         })
       );
@@ -436,7 +649,7 @@ export function WrenConversationProvider({ children }) {
         const next = {
           ...existing,
           id: serverConversationId,
-          propertyId: activePropertyId,
+          propertyId: hasConversationPropertyId ? serverConversationPropertyId : selectedPropertyId,
           title,
           updatedAt: new Date().toISOString(),
           lastMessagePreview: readField(response, 'content', 'Content') || prompt
@@ -446,11 +659,12 @@ export function WrenConversationProvider({ children }) {
           ...current.filter((item) => readField(item, 'id', 'Id') !== serverConversationId)
         ]);
       });
-      return voiceReply;
+      return voiceReply || (voiceMode ? 'My response is in the chat.' : undefined);
     } catch (error) {
       if (controller.signal.aborted) return;
       chatRequestAttemptRef.current.fail(requestAttempt);
       if (selectionVersionRef.current === version && scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) {
+        const failure = errorMessage(error, 'I could not access your Property Peace data for that request. Please try again.');
         setInput((draft) => draft || prompt);
         setMessages((current) =>
           current.map((message) =>
@@ -458,11 +672,12 @@ export function WrenConversationProvider({ children }) {
               ? {
                   ...message,
                   id: `assistant-error-${Date.now()}`,
-                  content: errorMessage(error, 'I could not access your Property Peace data for that request. Please try again.')
+                  content: failure
                 }
               : message
           )
         );
+        if (voiceMode) return failure;
       }
     } finally {
       if (streamAbortRef.current === controller) streamAbortRef.current = null;
@@ -477,12 +692,35 @@ export function WrenConversationProvider({ children }) {
     setInput(value);
   };
 
-  const handleResolveConfirmation = async (messageId, confirmationId, confirm) => {
+  const handleChecklistPhotoUpload = async (messageId, file) => {
+    const latestMessage = messages.at(-1);
+    const target = latestMessage?.id === messageId ? latestMessage.checklistPhoto : null;
+    if (!file || !target || !aiRuntimeReady || !organizationId) throw new Error('This photo request is no longer open.');
+    const version = selectionVersionRef.current;
+    const requestScope = scopeGuardRef.current.capture(aiScope);
+    const form = new FormData();
+    form.append('file', file);
+    const { data } = await axiosServices.post(`/api/Checklist/${target.checklistId}/items/${target.itemId}/upload-image`, form,
+      { headers: { 'X-Organization-Id': String(organizationId) } });
+    if (readField(data, 'success', 'Success') === false) throw new Error(readField(data, 'message', 'Message') || 'Photo could not be uploaded.');
+    if (version !== selectionVersionRef.current || !scopeGuardRef.current.isCurrent(requestScope, currentScopeRef.current)) return;
+    closeChecklistCamera(messageId);
+    setMessages((current) => current.map((message) => message.id === messageId ? { ...message, checklistPhoto: null } : message));
+    window.dispatchEvent(new CustomEvent(WREN_CHECKLIST_CHANGED_EVENT, {
+      detail: { organizationId: String(organizationId), checklistId: target.checklistId, itemId: target.itemId }
+    }));
+    if (activePhotoMessageRef.current !== messageId) return;
+    if (!voice.submitTranscript('photo uploaded')) await handleSend('photo uploaded');
+  };
+
+  const handleResolveConfirmation = async (messageId, confirmationId, confirm,
+    paymentReview = drawer.paymentAddInitialSelection?.wrenPayment?.confirmationId === confirmationId) => {
     if (!aiRuntimeReady) return;
     const scopeRequest = scopeGuardRef.current.capture(aiScope);
     const version = selectionVersionRef.current;
     const isCurrentScope = () => scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current);
     const isCurrent = () => selectionVersionRef.current === version && isCurrentScope();
+    if (!isCurrentScope()) return;
     const options = { headers: { 'X-Organization-Id': String(organizationId) } };
     setConfirmationLoading((current) => ({ ...current, [confirmationId]: true }));
     setConfirmationErrors((current) => ({ ...current, [confirmationId]: '' }));
@@ -495,10 +733,21 @@ export function WrenConversationProvider({ children }) {
       const status = resultStatus || (confirm ? 'Completed' : 'Declined');
       const resultMessage = readField(response, 'message', 'Message');
       const resultRoute = readMaintenanceResultRoute(response);
+      const propertyRoute = readPropertyResultRoute(response);
       if (confirm && resultStatus?.toLowerCase() === 'completed' && resultRoute) {
         window.dispatchEvent(new CustomEvent(WREN_MAINTENANCE_CONFIRMED_EVENT, {
           detail: { organizationId: String(organizationId), maintenanceRequestId: resultRoute.split('/').at(-1) }
         }));
+      }
+      if (confirm && resultStatus?.toLowerCase() === 'completed' && propertyRoute) {
+        window.dispatchEvent(new CustomEvent(WREN_PROPERTY_RENAMED_EVENT, {
+          detail: { organizationId: String(organizationId), propertyId: matchPath('/landlord/property/:propertyId', propertyRoute.split('?')[0]).params.propertyId }
+        }));
+        void dispatch(getProperties(organizationId));
+      }
+      if (paymentReview && isCurrent() && ['completed', 'declined', 'cancelled'].includes(status.toLowerCase())) {
+        drawer.closePaymentAddDrawer();
+        if (confirm && resultStatus?.toLowerCase() === 'completed') drawer.notifyFinanceMutation();
       }
       if (!isCurrent()) return;
       setMessages((current) =>
@@ -507,17 +756,20 @@ export function WrenConversationProvider({ children }) {
             ? {
                 ...message,
                 content: resultMessage || message.content,
-                pendingConfirmation: { ...message.pendingConfirmation, status, resultRoute }
+                pendingConfirmation: { ...message.pendingConfirmation, status, resultRoute: resultRoute ?? propertyRoute }
               }
             : message
         )
       );
+      return resultMessage || null;
     } catch (error) {
       if (!isCurrent()) return;
+      const message = errorMessage(error, `Could not ${confirm ? 'confirm' : 'cancel'} this action. Please try again.`);
       setConfirmationErrors((current) => ({
         ...current,
-        [confirmationId]: errorMessage(error, `Could not ${confirm ? 'confirm' : 'cancel'} this action. Please try again.`)
+        [confirmationId]: message
       }));
+      return message;
     } finally {
       if (isCurrent()) {
         setConfirmationLoading((current) => ({ ...current, [confirmationId]: false }));
@@ -535,7 +787,8 @@ export function WrenConversationProvider({ children }) {
   return (
     <WrenConversationContext.Provider value={{
       aiRuntimeReady, wrenReadiness, summaryLoading, summaryError, dataReady, contextCounts,
-      messages, input, thinking, voice, voiceActive, chatSendBlocked, chatArchived, conversationLoading, conversationError,
+      messages, input, thinking, voice, voiceActive, chatSendBlocked, chatArchived, conversationLoading, conversationError, handleChecklistPhotoUpload,
+      checklistCamera, requestChecklistCamera, requestChecklistCameraCapture, closeChecklistCamera,
       availableProperties, activePropertyId, propertyLabel, selectedScopeLabel, showFollowUpReplies,
       confirmationLoading, confirmationErrors, handleResolveConfirmation, handleSend, updateInput,
       startNewConversation, openDock, closeDock, dockOpen, dockUnavailable, pagePropertyLabel

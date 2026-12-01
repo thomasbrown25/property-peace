@@ -1,8 +1,12 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using brownstone_hub_api.Dtos.AICopilot;
+using brownstone_hub_api.Dtos.Payment;
 using brownstone_hub_api.Models;
+using brownstone_hub_api.Services.Payments;
 using brownstone_hub_api.Services.WrenActions;
+using brownstone_hub_api.Utils;
 using Microsoft.EntityFrameworkCore;
 
 namespace brownstone_hub_api.Services.AICopilotService;
@@ -18,10 +22,36 @@ public partial class AICopilotService
         $@"\bdoes\s+(?<property>[^.!?]+?)\s+have\s+(?:any\s+)?{RentArrears}\s+{RentPayments}\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex LocalRentReference = new(
-        @"\b(?:here|(?:this|the current|the selected)\s+(?:property|building))\b",
+        @"\b(?:here|(?:this|that|the current|the selected)\s+(?:property|building))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private sealed record OverdueRentReceipt(long? PropertyId, bool HasOverdue);
+
+    private static WrenChatResponseDto BuildLatestRentPaymentResponse(IEnumerable<LoadPaymentDto> payments, bool propertyScoped)
+    {
+        // Use the same payment timestamp and completed statuses shown in the payment ledger.
+        var latest = payments.Where(payment => payment.FeeId == null && payment.DepositId == null &&
+                payment.Status?.Trim().ToLowerInvariant() is "completed" or "succeeded" or "paid")
+            .OrderByDescending(payment => payment.PaymentDate).ThenByDescending(payment => payment.Id).FirstOrDefault();
+        var scope = propertyScoped ? " for this property" : "";
+        if (latest == null)
+            return new() { Content = $"I didn’t find any completed rent payments{scope}.", ConversationTitle = "Latest rent payment" };
+
+        var date = latest.PaymentDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture);
+        var amount = latest.Amount.ToString("C", CultureInfo.GetCultureInfo("en-US"));
+        return new()
+        {
+            Content = $"The latest completed rent payment{scope} was {amount} on {date}.",
+            ResolvedPaymentId = latest.Id,
+            ConversationTitle = "Latest rent payment",
+            ActivityLabel = "Latest rent payment",
+            Metrics =
+            [
+                new() { Label = "Payment date", Value = date },
+                new() { Label = "Amount", Value = latest.Amount.ToString("0.00", CultureInfo.InvariantCulture), Money = true }
+            ]
+        };
+    }
 
     private async Task<ServiceResponse<WrenChatResponseDto>> AnswerOverdueRentAsync(
         WrenChatOperation operation, WrenConversation conversation, WrenMessage userMessage, long organizationId, long userId,
@@ -35,7 +65,7 @@ public partial class AICopilotService
                 ServiceResponse<WrenChatResponseDto>.CreateError(WrenActionErrorCodes.Forbidden, statusCode: StatusCodes.Status403Forbidden),
                 "rejected", "forbidden", cancellationToken);
 
-        var scope = await ResolveOverdueRentPropertyAsync(organizationId, propertyId, contextPropertyId, question, recentPropertyId,
+        var scope = await ResolveOverdueRentPropertyAsync(conversation, propertyId, contextPropertyId, question, recentPropertyId,
             cancellationToken);
         if (scope.Message != null)
             return await PersistAssistantResponseAsync(operation, conversation, userMessage, new() { Content = scope.Message },
@@ -54,15 +84,89 @@ public partial class AICopilotService
         var (answer, displayValues) = includeContacts
             ? BuildOverdueTenantResponse(overdue)
             : BuildOverdueRentResponse(overdue, includeTenantNames);
+        var focus = !conversation.PropertyId.HasValue && (scope.PropertyId.HasValue || question != null && AsksAboutPortfolio(question))
+            ? new PropertyFocus(scope.PropertyId) : null;
         return await PersistAssistantResponseAsync(operation, conversation, userMessage, answer, isFirstTurn,
             cancellationToken, sensitiveValues, [BuildSource(RentCollectionSourceKind, DateTime.UtcNow)], displayValues,
             serverReceiptKind: includeContacts ? null : OverdueRentReceiptKind,
-            serverRentPropertyId: includeContacts ? null : scope.PropertyId);
+            serverRentPropertyId: includeContacts ? null : scope.PropertyId,
+            propertyFocus: focus);
     }
 
-    private async Task<(long? PropertyId, string? Message)> ResolveOverdueRentPropertyAsync(long organizationId,
+    private async Task<ServiceResponse<WrenChatResponseDto>> AnswerRentCollectionStatusAsync(
+        WrenChatOperation operation, WrenConversation conversation, WrenMessage userMessage, long organizationId, long userId,
+        long? propertyId, bool isFirstTurn, IReadOnlyList<string?> sensitiveValues,
+        CancellationToken cancellationToken)
+    {
+        if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadRentPayments, organizationId, userId, cancellationToken)).IsAvailable)
+            return await TerminalizeChatErrorAsync(operation,
+                ServiceResponse<WrenChatResponseDto>.CreateError(WrenActionErrorCodes.Forbidden, statusCode: StatusCodes.Status403Forbidden),
+                "rejected", "forbidden", cancellationToken);
+
+        if (propertyId is not { } collectionPropertyId)
+            return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                new() { Content = "Which property should I check? Open it or tell me its name." }, isFirstTurn, cancellationToken, sensitiveValues);
+
+        // The lease ledger allocates finalized payments to their oldest rent charges. Never infer a
+        // current balance by subtracting receipt dates from monthly rent; a receipt may settle an
+        // older installment. This is also the ledger behind the property charge details.
+        var timezone = (await _userRepository.GetUserSettings(userId))?.Timezone;
+        var localToday = string.IsNullOrWhiteSpace(timezone) ? DateTime.Today : TimezoneHelper.GetLocalToday(timezone);
+        var currentMonth = new DateTime(localToday.Year, localToday.Month, 1);
+        var leaseIds = await _dataContext.Leases.AsNoTracking()
+            .Where(lease => lease.OrganizationId == organizationId && lease.Unit.PropertyId == collectionPropertyId && lease.IsActive &&
+                !lease.IsDeleted && !lease.Unit.Property.IsDeleted)
+            .Select(lease => lease.Id).ToListAsync(cancellationToken);
+        var ledger = new LeaseChargeLedger(_dataContext);
+        var rentCharges = new List<LeaseChargeDto>();
+        foreach (var leaseId in leaseIds)
+            rentCharges.AddRange((await ledger.ForLandlord(leaseId, organizationId, localToday) ?? [])
+                .Where(charge => charge.Type == "Rent"));
+
+        var currentCharges = rentCharges.Where(charge => charge.DueDate >= currentMonth && charge.DueDate < currentMonth.AddMonths(1)).ToList();
+        if (currentCharges.Count == 0)
+            return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                new() { Content = $"I don’t see a scheduled rent charge for {currentMonth:MMMM} in the lease ledger for this property." },
+                isFirstTurn, cancellationToken, sensitiveValues);
+
+        var currentDue = currentCharges.Sum(charge => Math.Max(0m, charge.Remaining));
+        var overdue = rentCharges.Where(charge => charge.DueDate < currentMonth).Sum(charge => Math.Max(0m, charge.Remaining));
+        var appliedFromThisMonth = currentCharges.SelectMany(charge => charge.Payments)
+            .Where(payment => payment.PaymentDate >= currentMonth && payment.PaymentDate < currentMonth.AddMonths(1))
+            .Sum(payment => payment.Amount);
+        var appliedToCurrentMonth = currentCharges.Sum(charge => charge.Paid);
+        var priorCredit = currentCharges.SelectMany(charge => charge.Payments)
+            .Where(payment => payment.PaymentDate < currentMonth).Sum(payment => payment.Amount);
+        var content = currentDue == 0m
+            ? $"{currentMonth:MMMM} rent was paid in full: {FormatMoney(appliedToCurrentMonth)} applied." +
+                (priorCredit > 0m ? $" {FormatMoney(priorCredit)} was credited before {currentMonth:MMMM}, and {FormatMoney(appliedFromThisMonth)} came from {currentMonth:MMMM} payments." : string.Empty) +
+                (overdue == 0m ? " No rent is currently due or overdue." : $" {FormatMoney(overdue)} from an earlier period is still overdue.")
+            : $"{currentMonth:MMMM} rent has {FormatMoney(currentDue)} remaining, and {FormatMoney(overdue)} from earlier periods is overdue.";
+        var response = new WrenChatResponseDto
+        {
+            Content = content,
+            ConversationTitle = "Rent collection",
+            ActivityLabel = "Rent collection status",
+            ActivityStatus = currentDue == 0m && overdue == 0m ? "No rent currently due" : "Rent balance needs attention",
+            Metrics =
+            [
+                new() { Label = "Current rent due", Value = currentDue.ToString("0.00", CultureInfo.InvariantCulture), Money = true },
+                new() { Label = "Overdue rent", Value = overdue.ToString("0.00", CultureInfo.InvariantCulture), Money = true },
+                new() { Label = $"Applied to {currentMonth:MMMM}", Value = appliedToCurrentMonth.ToString("0.00", CultureInfo.InvariantCulture), Money = true },
+                new() { Label = $"From {currentMonth:MMMM} payments", Value = appliedFromThisMonth.ToString("0.00", CultureInfo.InvariantCulture), Money = true }
+            ]
+        };
+        var propertyFocus = !conversation.PropertyId.HasValue ? new PropertyFocus(collectionPropertyId) : null;
+        return await PersistAssistantResponseAsync(operation, conversation, userMessage, response, isFirstTurn,
+            cancellationToken, sensitiveValues,
+            [new() { Kind = "lease-rent-ledger", Label = "Lease ledger", WorkflowRoute = "/landlord/leases", RetrievedAtUtc = DateTime.UtcNow }],
+            propertyFocus: propertyFocus);
+    }
+
+    private async Task<(long? PropertyId, string? Message)> ResolveOverdueRentPropertyAsync(WrenConversation conversation,
         long? propertyId, long? contextPropertyId, string? question, long? recentPropertyId, CancellationToken cancellationToken)
     {
+        var organizationId = conversation.OrganizationId;
         if (question == null)
         {
             if (propertyId.HasValue || !recentPropertyId.HasValue) return (propertyId, null);
@@ -75,8 +179,9 @@ public partial class AICopilotService
         if (LocalRentReference.IsMatch(question) && (!reference.Success || LocalRentReference.IsMatch(reference.Value)))
         {
             if (propertyId.HasValue) return (propertyId, null);
-            if (contextPropertyId is > 0 && await IsRentPropertyAvailableAsync(organizationId, contextPropertyId.Value, cancellationToken))
-                return (contextPropertyId, null);
+            var contextual = await ResolvePropertyReadFocusAsync(conversation, contextPropertyId, false, cancellationToken);
+            if (contextual.Focus?.PropertyId is { } currentId) return (currentId, null);
+            if (contextual.Error != null) return (null, contextual.Error);
             return (null, "Which property should I check? Open it or tell me its name.");
         }
 
@@ -84,7 +189,11 @@ public partial class AICopilotService
             "anytenants" or "mytenant" or "mytenants" or "ourtenant" or "ourtenants" or "me" or "us" or
             "myportfolio" or "ourportfolio" or "theportfolio" or "thisworkspace" or "theworkspace" or "allproperties" or
             "allmyproperties" or "allourproperties" or "themonth" or "thismonth")
-            return (propertyId, null);
+        {
+            if (propertyId.HasValue) return (propertyId, null);
+            var contextual = await ResolvePropertyReadFocusAsync(conversation, contextPropertyId, AsksAboutPortfolio(question), cancellationToken);
+            return (contextual.Focus?.PropertyId, contextual.Error);
+        }
         var matches = FindStatusProperties(reference.Value, await _propertyRepository.GetPropertiesByOrganizationId(organizationId), organizationId);
         return matches.Count switch
         {

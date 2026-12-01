@@ -23,6 +23,8 @@ public sealed class WrenActionPolicyTests
         { WrenActionTypes.CreateRentPayment, WrenActionCategory.Financial, true, true },
         { WrenActionTypes.UpdateRentPayment, WrenActionCategory.Financial, true, true },
         { WrenActionTypes.DeleteRentPayment, WrenActionCategory.Financial, true, true },
+        { "property.name.rename", WrenActionCategory.ReversibleMutation, true, true },
+        { WrenActionTypes.UpdateChecklistCondition, WrenActionCategory.ReversibleMutation, false, true },
         { WrenActionTypes.DraftMaintenanceTroubleshooting, WrenActionCategory.Draft, false, true },
         { WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, WrenActionCategory.ReversibleMutation, true, false },
         { WrenActionTypes.DraftLeadFollowUp, WrenActionCategory.Draft, false, true },
@@ -85,6 +87,8 @@ public sealed class WrenActionPolicyTests
     [InlineData(WrenActionTypes.CreateRentPayment, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
     [InlineData(WrenActionTypes.UpdateRentPayment, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
     [InlineData(WrenActionTypes.DeleteRentPayment, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
+    [InlineData("property.name.rename", OrganizationRole.Manager, OrganizationPermission.ManageProperties)]
+    [InlineData(WrenActionTypes.UpdateChecklistCondition, OrganizationRole.Manager, OrganizationPermission.ManageProperties)]
     [InlineData(WrenActionTypes.DraftMaintenanceTroubleshooting, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.DraftLeadFollowUp, OrganizationRole.Manager, OrganizationPermission.ManageTenants)]

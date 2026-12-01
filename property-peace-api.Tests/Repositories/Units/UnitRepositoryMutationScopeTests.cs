@@ -60,6 +60,31 @@ public sealed class UnitRepositoryMutationScopeTests : IDisposable
     }
 
     [Fact]
+    public async Task Details_only_update_preserves_existing_amenities_and_utilities()
+    {
+        var property = PropertyWithUnit(401, 10, 4001, "Original");
+        var unit = property.Units.Single();
+        unit.Amenities!.Add(new Amenity { Id = 1, Label = "Laundry", Value = "In unit" });
+        unit.IncludedUtility!.Add(new IncludedUtility { Id = 1, Label = "Water", Value = "Included" });
+        _context.Properties.Add(property);
+        await _context.SaveChangesAsync();
+        _context.ChangeTracker.Clear();
+
+        var updated = await Repository().UpdateUnitForMutationAsync(new UpdateUnitDto
+        {
+            Id = 4001, PropertyId = 401, Name = "Updated", Bedrooms = "3", UpdateDetailsOnly = true
+        }, 10);
+
+        updated.Should().NotBeNull();
+        updated!.Name.Should().Be("Updated");
+        updated.Bedrooms.Should().Be("3");
+        var persisted = await _context.Units.AsNoTracking().Include(u => u.Amenities)
+            .Include(u => u.IncludedUtility).SingleAsync(u => u.Id == 4001);
+        persisted.Amenities.Should().ContainSingle(a => a.Id == 1 && a.Label == "Laundry" && a.Value == "In unit");
+        persisted.IncludedUtility.Should().ContainSingle(u => u.Id == 1 && u.Label == "Water" && u.Value == "Included");
+    }
+
+    [Fact]
     public async Task Scoped_lookup_and_update_hide_foreign_unit_and_do_not_mutate()
     {
         var foreignProperty = PropertyWithUnit(202, 20, 2002, "Foreign");

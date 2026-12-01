@@ -95,7 +95,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:lease-dates": "node --experimental-default-type=module --test src/utils/leaseDates.test.js",
-    "test:wren": "node --test src/architecture/browserWrenBoundary.test.mjs src/architecture/wrenMoneyMetricContract.test.mjs src/architecture/productConsolidation.test.mjs src/hooks/organizationSummaryRequestLifecycle.test.js src/utils/aiCenterScope.test.js src/utils/expenseCategorization.test.js src/utils/wrenChatRequestAttempt.test.js src/utils/wrenConversations.test.js src/utils/wrenMetricValue.test.js src/utils/wrenNavigation.test.js src/utils/wrenSources.test.js src/utils/wrenVoiceSession.test.js src/utils/portfolioSummaryGeneration.test.js src/utils/portfolioSummaryScope.test.js",
+    "test:wren": "node --test src/architecture/browserWrenBoundary.test.mjs src/architecture/wrenMoneyMetricContract.test.mjs src/architecture/productConsolidation.test.mjs src/hooks/organizationSummaryRequestLifecycle.test.js src/utils/aiCenterScope.test.js src/utils/expenseCategorization.test.js src/utils/wrenChatRequestAttempt.test.js src/utils/wrenChecklistCamera.test.js src/utils/wrenConversations.test.js src/utils/wrenMetricValue.test.js src/utils/wrenNavigation.test.js src/utils/wrenPropertyContext.test.js src/utils/wrenSources.test.js src/utils/wrenVoiceConfirmation.test.js src/utils/wrenVoiceSession.test.js src/utils/portfolioSummaryGeneration.test.js src/utils/portfolioSummaryScope.test.js",
     "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:fix": "eslint --fix \"src/**/*.{js,jsx,ts,tsx}\"",
     "prettier": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\""

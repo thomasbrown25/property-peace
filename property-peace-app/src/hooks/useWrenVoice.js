@@ -84,5 +84,13 @@ export default function useWrenVoice({ enabled, greetingEnabled, contextKey, org
   };
 
   const partialTranscript = enabled && sessionContextKeyRef.current === contextKey ? state.partialTranscript : '';
-  return { ...state, partialTranscript, start, end, speakGreeting, toggleMute: () => sessionRef.current?.toggleMute() };
+  return {
+    ...state,
+    partialTranscript,
+    start,
+    end,
+    speakGreeting,
+    toggleMute: () => sessionRef.current?.toggleMute(),
+    submitTranscript: (text) => sessionRef.current?.submitTranscript(text) === true
+  };
 }

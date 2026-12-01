@@ -13,7 +13,7 @@ public partial class AICopilotService
 {
     private const RegexOptions MaintenanceCommandRegex = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex MaintenanceMutationIntent = new(
-        @"(?:^|[.!?]\s+|\r?\n)\s*(?:(?:okay|alright|sure|thanks)[, ]+)?(?:(?:hey[, ]+)?wren[,. ]+)?(?:(?:can|could|would|will)\s+you\s+)?(?:(?:please|just|go\s+ahead\s+and)\s+)*(?<verb>assign|reassign|update|change|set|mark|resolve|close|cancel|acknowledge)\b\s*(?<body>.*)$",
+        @"(?:^|[.!?]\s+|\r?\n)\s*(?:(?:okay|alright|sure|thanks)[, ]+)?(?:(?:hey[, ]+)?wren[,. ]+)?(?:(?:can|could|would|will)\s+you\s+|(?:let['’]?s|let\s+us)\s+)?(?:(?:please|just|go\s+ahead\s+and)\s+)*(?<verb>assign|reassign|update|change|set|mark|resolve|close|cancel|acknowledge)\b\s*(?<body>.*)$",
         MaintenanceCommandRegex);
     private static readonly Regex MaintenanceMutationSubject = new(
         @"\b(?:maintenance|request|ticket)\b", MaintenanceCommandRegex);
@@ -211,6 +211,7 @@ public partial class AICopilotService
             ? requireEstimate ? EMaintenanceStatus.AwaitingApproval : EMaintenanceStatus.Assigned
             : newStatus!.Value);
         var currentStatus = MaintenanceStatusLabel(target.Status);
+        var spokenTarget = requestTitle == null ? $"the maintenance request at {propertyLabel}" : $"‘{requestTitle}’ at {propertyLabel}";
         var items = new List<WrenResultItemDto>
         {
             new() { Title = "Request", Detail = requestTitle == null ? requestLabel : $"{requestLabel} · {requestTitle}" },
@@ -234,8 +235,8 @@ public partial class AICopilotService
         return new WrenMaintenanceTurn(new WrenChatResponseDto
         {
             Content = isAssignment
-                ? $"I’m ready to assign this request to {vendorLabel} and set its status to {resultStatus}. Confirm to apply it."
-                : $"I’m ready to change the status from {currentStatus} to {resultStatus}. Confirm to apply it.",
+                ? $"Assign {spokenTarget} to {vendorLabel} and set its status to {resultStatus}?"
+                : $"Change {spokenTarget} from {currentStatus} to {resultStatus}?",
             ConversationTitle = "Maintenance request", Items = items
         }, Confirmation: confirmation, DisplayValues: [propertyLabel, vendorLabel], Access: access);
     }

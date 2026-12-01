@@ -4,7 +4,8 @@ export function createWrenVoiceSession({ connect, submit, isCurrent, onState }) 
   const lifetime = new AbortController();
   let connection;
   let playback;
-  let pendingTurn = null;
+  let pendingTurns = [];
+  let retryTimer = null;
   let processing = false;
   let revision = 0;
   let muted = false;
@@ -24,11 +25,26 @@ export function createWrenVoiceSession({ connect, submit, isCurrent, onState }) 
     playback = null;
   };
 
+  const cancelRetry = () => {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+
+  const retryPending = (delay = 750) => {
+    cancelRetry();
+    if (!active() || muted || !pendingTurns.length) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void submitPending();
+    }, delay);
+  };
+
   const end = (message = '') => {
     if (lifetime.signal.aborted) return;
     interrupt();
     lifetime.abort();
-    pendingTurn = null;
+    cancelRetry();
+    pendingTurns = [];
     partialTranscript = '';
     onState({ ...idleWrenVoice, error: message });
   };
@@ -54,29 +70,73 @@ export function createWrenVoiceSession({ connect, submit, isCurrent, onState }) 
   };
 
   const submitPending = async () => {
-    if (!active() || !connection || processing || !pendingTurn) return;
-    const { transcript, revision: currentRevision } = pendingTurn;
-    pendingTurn = null;
+    if (!active() || !connection || muted || processing || !pendingTurns.length) return;
+    const turn = pendingTurns[0];
+    const { transcript, revision: currentRevision } = turn;
     processing = true;
     error = '';
     publish('thinking');
 
-    let reply;
+    let result;
     try {
-      reply = await submit(transcript);
+      result = await submit(transcript);
     } catch {
       if (active()) error = 'Could not send your voice message. Please try again.';
     } finally {
       processing = false;
     }
     if (!active()) return;
-    if (pendingTurn) {
+    if (result && typeof result === 'object' && result.deferred === true) {
+      const deferredSince = turn.deferredSince || Date.now();
+      if (Date.now() - deferredSince >= 30000) {
+        error = 'Wren could not take that voice request before the previous action finished. Please say it again.';
+        if (revision === currentRevision) {
+          void play(error);
+        } else {
+          publish('listening');
+        }
+        return;
+      }
+
+      const acknowledgement = typeof result.reply === 'string' && result.reply.trim()
+        ? result.reply.trim()
+        : 'I’m still working on that. I’ll take this next.';
+      const retryTurn = {
+        ...turn,
+        deferredSince,
+        acknowledged: true
+      };
+      pendingTurns[0] = retryTurn;
+
+      const retryAfterMs = Number.isFinite(result.retryAfterMs)
+        ? Math.max(250, result.retryAfterMs)
+        : 750;
+      if (!turn.acknowledged && revision === currentRevision) {
+        void play(acknowledgement).finally(() => retryPending(retryAfterMs));
+      } else {
+        publish('listening');
+        retryPending(retryAfterMs);
+      }
+      return;
+    }
+    pendingTurns.shift();
+    if (pendingTurns.length) {
       void submitPending();
-    } else if (reply && revision === currentRevision) {
-      void play(reply);
+    } else if (result && revision === currentRevision) {
+      void play(result);
     } else {
       publish('listening');
     }
+  };
+
+  const submitTranscript = (value) => {
+    if (!active() || muted) return false;
+    const transcript = typeof value === 'string' ? value.trim() : '';
+    if (!transcript) return false;
+    interrupt();
+    pendingTurns.push({ transcript, revision });
+    void submitPending();
+    return true;
   };
 
   const start = async () => {
@@ -103,14 +163,7 @@ export function createWrenVoiceSession({ connect, submit, isCurrent, onState }) 
             partialTranscript = '';
             publish(phase);
           }
-          const transcript = value.trim();
-          if (!transcript) return;
-          interrupt();
-          pendingTurn = {
-            transcript: pendingTurn ? `${pendingTurn.transcript} ${transcript}` : transcript,
-            revision
-          };
-          void submitPending();
+          submitTranscript(value);
         },
         onError: (message) => {
           if (active()) end(message);
@@ -138,12 +191,13 @@ export function createWrenVoiceSession({ connect, submit, isCurrent, onState }) 
     if (!active() || !connection) return;
     muted = !muted;
     if (muted) {
-      pendingTurn = null;
+      cancelRetry();
+      pendingTurns = [];
       partialTranscript = '';
     }
     connection.setMuted(muted);
     publish(phase);
   };
 
-  return { start, end, toggleMute };
+  return { start, end, toggleMute, submitTranscript };
 }

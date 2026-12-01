@@ -608,7 +608,7 @@ namespace brownstone_hub_api.Services.ListingService
 
         private async Task<IDbContextTransaction?> BeginActivationTransactionAsync()
         {
-            if (_dataContext is null || !_dataContext.Database.IsRelational())
+            if (_dataContext is null || !_dataContext.Database.IsRelational() || _dataContext.Database.CurrentTransaction != null)
                 return null;
 
             return await _dataContext.Database.BeginTransactionAsync(IsolationLevel.Serializable);

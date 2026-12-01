@@ -41,7 +41,8 @@ import {
   selectMaintenanceRequests
 } from 'store/maintenance/maintenance.selector';
 import { setProperty } from 'store/property/property.action';
-import { selectProperties, selectProperty } from 'store/property/property.selector';
+import { selectProperties, selectPropertiesOrganizationId } from 'store/property/property.selector';
+import { scopePropertyRecords } from 'sections/landlord/property/propertyRecords.mjs';
 import { getManagementGridTableStyles } from 'themes/tableStyles';
 import { maintenanceFilterControlSx, maintenanceFilterGridSx, maintenanceRequestColumns, maintenanceSearchControlSx } from 'utils/maintenanceListLayout';
 import { clearMaintenanceListFilters, maintenanceListAssignment, maintenanceListEmptyMessage, maintenanceScopeFromStatus, maintenanceUserId } from 'utils/maintenanceWorkflow';
@@ -238,13 +239,17 @@ export default function Maintenances() {
   const { currentOrganization } = useOrganization();
   const { user } = useAuth();
   const currentUserId = maintenanceUserId(user);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedPropertyId = searchParams.get('propertyId');
+  const requestedPriority = searchParams.get('priority');
+  const requestedStatus = searchParams.get('status');
   const { setMaintenancesLoading } = useDashboardLoading();
   const requests = useSelector(selectMaintenanceRequests) || [];
   const historyRequests = useSelector(selectHistoryMaintenances) || [];
   const maintenanceLoading = useSelector(selectMaintenanceLoading);
   const properties = useSelector(selectProperties) || [];
-  const selectedProperty = useSelector(selectProperty);
+  const propertiesOrganizationId = useSelector(selectPropertiesOrganizationId);
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
   const { propertiesRefetch, isLoading: propertiesLoading } = useFetchProperties();
   const { refetch, loadError } = useFetchMaintenances();
 
@@ -278,17 +283,9 @@ export default function Maintenances() {
   }, [currentOrganization?.id, refetch]);
 
   useEffect(() => {
-    const propertyId = Number(searchParams.get('propertyId'));
-    if (propertyId && properties.length) dispatch(setProperty(properties.find((property) => Number(property.id) === propertyId) || null));
-    else if (!searchParams.get('propertyId')) dispatch(setProperty(null));
-  }, [dispatch, properties, searchParams]);
-
-  useEffect(() => {
-    const priority = searchParams.get('priority');
-    const status = searchParams.get('status');
-    if (priority) setPriorityFilter(normalizeToken(priority));
-    if (status) setScope(maintenanceScopeFromStatus(status));
-  }, [searchParams]);
+    if (requestedPriority) setPriorityFilter(normalizeToken(requestedPriority));
+    if (requestedStatus) setScope(maintenanceScopeFromStatus(requestedStatus));
+  }, [requestedPriority, requestedStatus]);
 
   const allRequests = useMemo(() => {
     const map = new Map();
@@ -296,27 +293,42 @@ export default function Maintenances() {
     return [...map.values()];
   }, [requests, historyRequests]);
   const propertiesById = useMemo(() => new Map(properties.map((property) => [String(property.id), property])), [properties]);
+  const selectedProperty = organizationId != null && String(propertiesOrganizationId) === String(organizationId)
+    ? propertiesById.get(requestedPropertyId) ?? null
+    : null;
+  useEffect(() => { dispatch(setProperty(selectedProperty)); }, [dispatch, selectedProperty]);
+
+  const scopedRequests = useMemo(
+    () => requestedPropertyId == null ? allRequests : scopePropertyRecords(allRequests, selectedProperty?.id),
+    [allRequests, requestedPropertyId, selectedProperty?.id]
+  );
+  const updatePropertyFilter = (propertyId, clearPriority = false) => {
+    const next = new URLSearchParams(searchParams);
+    if (propertyId) next.set('propertyId', String(propertyId));
+    else next.delete('propertyId');
+    if (clearPriority) next.delete('priority');
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
+  };
 
   const kpis = useMemo(() => {
-    const active = allRequests.filter((request) => ACTIVE_STATUSES.includes(normalizeStatus(request.status)));
+    const active = scopedRequests.filter((request) => ACTIVE_STATUSES.includes(normalizeStatus(request.status)));
     return {
       open: active.length,
       triage: active.filter((request) => normalizeStatus(request.status) === 'reported').length,
       unassigned: active.filter((request) => !maintenanceListAssignment(request)).length,
       high: active.filter((request) => normalizeToken(request.priority) === 'high').length
     };
-  }, [allRequests]);
+  }, [scopedRequests]);
 
-  const categories = useMemo(() => [...new Set(allRequests.map(getCategory).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [allRequests]);
+  const categories = useMemo(() => [...new Set(scopedRequests.map(getCategory).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [scopedRequests]);
 
   const visibleRequests = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const filtered = allRequests.filter((request) => {
+    const filtered = scopedRequests.filter((request) => {
       const status = normalizeStatus(request.status);
       const active = ACTIVE_STATUSES.includes(status);
       if (scope === 'active' && !active) return false;
       if (scope === 'resolved' && active) return false;
-      if (selectedProperty?.id && Number(request.propertyId) !== Number(selectedProperty.id)) return false;
       if (priorityFilter !== 'all' && normalizeToken(request.priority) !== priorityFilter) return false;
       if (categoryFilter !== 'all' && getCategory(request) !== categoryFilter) return false;
       const assignment = maintenanceListAssignment(request, currentUserId);
@@ -343,9 +355,9 @@ export default function Maintenances() {
       const priorityDifference = (priorityRank[normalizeToken(a.priority)] ?? 9) - (priorityRank[normalizeToken(b.priority)] ?? 9);
       return priorityDifference || oldestFirst;
     });
-  }, [allRequests, assignmentFilter, categoryFilter, currentUserId, metric, priorityFilter, propertiesById, scope, search, selectedProperty, sort]);
+  }, [assignmentFilter, categoryFilter, currentUserId, metric, priorityFilter, propertiesById, scope, scopedRequests, search, sort]);
 
-  useEffect(() => setPage(1), [assignmentFilter, categoryFilter, metric, priorityFilter, scope, search, selectedProperty, sort]);
+  useEffect(() => setPage(1), [assignmentFilter, categoryFilter, metric, priorityFilter, requestedPropertyId, scope, search, sort]);
 
   const pageCount = Math.max(1, Math.ceil(visibleRequests.length / PAGE_SIZE));
   const paginated = visibleRequests.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -359,12 +371,12 @@ export default function Maintenances() {
     setPriorityFilter(cleared.priority);
     setCategoryFilter(cleared.category);
     setAssignmentFilter(cleared.assignment);
-    dispatch(setProperty(null));
+    updatePropertyFilter(null, true);
   };
 
-  const hasRefinements = Boolean(selectedProperty || search || metric !== 'open')
+  const hasRefinements = Boolean(requestedPropertyId != null || search || metric !== 'open')
     || [priorityFilter, categoryFilter, assignmentFilter].some((value) => value !== 'all');
-  const hasResolvedRequests = allRequests.some((request) => !ACTIVE_STATUSES.includes(normalizeStatus(request.status)));
+  const hasResolvedRequests = scopedRequests.some((request) => !ACTIVE_STATUSES.includes(normalizeStatus(request.status)));
   const emptyMessage = maintenanceListEmptyMessage({
     hasRequests: allRequests.length > 0,
     hasRefinements,
@@ -429,7 +441,7 @@ export default function Maintenances() {
               startAdornment={<InputAdornment position="start"><AppIcon name="magnifier" /></InputAdornment>} sx={maintenanceSearchControlSx}
             />
             <FilterSelect label="Property" value={selectedProperty?.id || ''} displayEmpty
-              onChange={(event) => dispatch(setProperty(propertiesById.get(String(event.target.value)) || null))}>
+              onChange={(event) => updatePropertyFilter(event.target.value)}>
               <MenuItem value="">All properties</MenuItem>
               {properties.map((property) => <MenuItem key={property.id} value={property.id}>{property.name?.trim() || property.streetAddress?.trim() || `Property ${property.id}`}</MenuItem>)}
             </FilterSelect>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatLeasedRent, getNextBillingDueDate, getPropertyBillingDueByLease, getPropertyBillingProgress, getPropertyBillingRentDue, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
+import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getNextBillingDueDate, getPropertyBillingDueByLease, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyRentCollectionState, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
 
 test('unpaid dates are scoped to the property and distinguish a paid lease from missing data', () => {
   const records = [
@@ -106,4 +106,34 @@ test('empty and malformed data do not imply full collection', () => {
   assert.equal(propertyHeaderMetrics([], 7).percent, 0);
   assert.equal(propertyHeaderMetrics([{ propertyId: 7, currentMonthExpected: 'invalid', currentMonthCollected: -20 }], 7).percent, 0);
   assert.equal(propertyHeaderMetrics([{ currentMonthExpected: 100 }], undefined).expected, 0);
+});
+
+test('does not present an active lease with no matching collection record as paid or unscheduled', () => {
+  assert.equal(getPropertyRentCollectionState([], 7, { hasRentLease: true }), 'unavailable');
+  assert.equal(getPropertyRentCollectionState([{ propertyId: 8, currentBillingPeriodRentDue: 0 }], 7, { hasRentLease: true }), 'unavailable');
+  assert.equal(
+    getPropertyRentCollectionState([{ propertyId: 7, currentMonthExpected: 0 }], 7, { hasRentLease: true }),
+    'unavailable'
+  );
+});
+
+test('distinguishes a reported zero balance from a partially paid billing period', () => {
+  assert.equal(
+    getPropertyRentCollectionState([{ propertyId: 7, currentBillingPeriodRentDue: 0, currentMonthExpected: 1200, currentMonthCollected: 1200 }], 7, { hasRentLease: true }),
+    'paid'
+  );
+  assert.equal(
+    getPropertyRentCollectionState([{ propertyId: 7, currentBillingPeriodRentDue: 10, currentMonthExpected: 1200, currentMonthCollected: 1190 }], 7, { hasRentLease: true }),
+    'scheduled'
+  );
+});
+
+test('uses the rent collection response period instead of the browser clock for the card label', () => {
+  assert.equal(formatCollectionPeriod('2026-11'), 'November 2026');
+  assert.equal(formatCollectionPeriod('2026-13'), null);
+  assert.equal(formatCollectionPeriod(null), null);
+});
+
+test('falls back to the browser-local period only when the collection response omits one', () => {
+  assert.equal(currentLocalCollectionPeriod(new Date(2026, 10, 30, 23, 59)), '2026-11');
 });

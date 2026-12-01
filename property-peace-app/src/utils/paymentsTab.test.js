@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as paymentsTab from './paymentsTab.js';
 import {
   buildPaymentCsvRows,
+  formatPaymentDate,
   getPaymentReference,
   getPaymentType,
   isOnlinePayment,
@@ -11,6 +12,23 @@ import {
   normalizePaymentStatus,
   selectPaymentsPage
 } from './paymentsTab.js';
+
+test('ledger dates and newest-first sorting preserve the recorded date for offsetless timestamps', () => {
+  const previousTimeZone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    assert.equal(formatPaymentDate('2026-11-07T22:30:00'), 'Nov 7, 2026');
+    assert.equal(formatPaymentDate('2026-11-07T22:30:00-05:00'), 'Nov 8, 2026');
+    const result = selectPaymentsPage([
+      { id: 1, paymentDate: '2026-11-07T22:30:00' },
+      { id: 2, paymentDate: '2026-11-08T01:00:00Z' }
+    ]);
+    assert.deepEqual(result.visiblePayments.map((payment) => payment.id), [2, 1]);
+  } finally {
+    if (previousTimeZone == null) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
+  }
+});
 
 const payments = [
   {

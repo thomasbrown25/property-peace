@@ -46,6 +46,8 @@ import MainCard from 'components/MainCard';
 import { checklistAPI } from 'api';
 import { listConditionReports } from 'api/leaseTransitionChecklists';
 import { openSnackbar } from 'api/snackbar';
+import { useOrganization } from 'contexts/OrganizationContext';
+import { WREN_CHECKLIST_CHANGED_EVENT } from 'contexts/WrenConversationContext';
 import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import axiosServices from 'utils/axios';
 import { formatDate } from 'utils/formatters';
@@ -83,6 +85,7 @@ function isConditionReport(checklist) {
 
 const CONDITION_OPTIONS = [
   { value: 'Good',  label: 'Good – No issues' },
+  { value: 'NI',   label: 'NI – Needs Improvement' },
   { value: 'NC',   label: 'NC – Needs Cleaning' },
   { value: 'NP',   label: 'NP – Needs Painting' },
   { value: 'NR',   label: 'NR – Needs Repair' },
@@ -185,6 +188,7 @@ function KeyLegend({ items = [], sx = {} }) {
   const counts = countChecklistConditions(items);
   const entries = [
     ['Good', 'No issues'],
+    ['NI', 'Needs Improvement'],
     ['NC', 'Needs Cleaning'],
     ['NP', 'Needs Painting'],
     ['NR', 'Needs Repair'],
@@ -1677,7 +1681,7 @@ function comparisonKey(item) {
 
 function getConditionSeverity(condition) {
   const value = String(condition || '').trim().toUpperCase();
-  const scores = { GOOD: 0, EXCELLENT: 0, NSC: 1, NSP: 1, NC: 2, NP: 2, FAIR: 2, NR: 3, POOR: 3, RP: 4, DAMAGED: 4 };
+  const scores = { GOOD: 0, EXCELLENT: 0, NSC: 1, NSP: 1, NI: 2, NC: 2, NP: 2, FAIR: 2, NR: 3, POOR: 3, RP: 4, DAMAGED: 4 };
   return Object.prototype.hasOwnProperty.call(scores, value) ? scores[value] : null;
 }
 
@@ -1957,6 +1961,8 @@ export default function PropertyChecklistsPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const theme = useTheme();
+  const { currentOrganization } = useOrganization();
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
 
   const properties = useSelector(selectProperties);
   useFetchProperties(); // ensure properties are in Redux
@@ -2029,6 +2035,29 @@ export default function PropertyChecklistsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!checklistId || !organizationId) return;
+    let current = true;
+    const refreshItem = async ({ detail }) => {
+      if (detail?.organizationId !== String(organizationId) || String(detail?.checklistId) !== String(checklistId)) return;
+      try {
+        const result = await checklistAPI.getChecklist(checklistId);
+        const updatedItem = result.data?.items?.find((item) => String(item.id) === String(detail.itemId));
+        if (!current || !updatedItem) return;
+        setChecklists((checklists) => checklists.map((checklist) => String(checklist.id) === String(checklistId)
+          ? { ...checklist, items: checklist.items.map((item) => String(item.id) === String(updatedItem.id) ? updatedItem : item) }
+          : checklist));
+      } catch {
+        if (current) openSnackbar({ open: true, message: 'Wren’s checklist change was saved. Refresh the report to see it.', variant: 'alert', alert: { color: 'warning' } });
+      }
+    };
+    window.addEventListener(WREN_CHECKLIST_CHANGED_EVENT, refreshItem);
+    return () => {
+      current = false;
+      window.removeEventListener(WREN_CHECKLIST_CHANGED_EVENT, refreshItem);
+    };
+  }, [checklistId, organizationId]);
 
   const handleChecklistUpdated = useCallback((updatedChecklist) => {
     if (!updatedChecklist) { load(); return; }

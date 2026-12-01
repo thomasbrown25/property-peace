@@ -326,6 +326,8 @@ export default function FinancesPage() {
                   {activeTab === 'expenses' && (
                     <ExpensesTab
                       expenses={expensesData.expenses}
+                      requestedExpenseId={searchParams.get('expenseId')}
+                      onCloseRequestedExpense={() => updateSearch({ expenseId: undefined })}
                       loading={expensesData.loading}
                       error={expensesData.error}
                       onRetry={expensesData.refetch}

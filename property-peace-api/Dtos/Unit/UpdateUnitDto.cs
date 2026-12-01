@@ -21,6 +21,8 @@ namespace brownstone_hub_api.Dtos.Unit
         public decimal RentAmount { get; set; } = 0;
         public bool IsOccupied { get; set; } = false;
 
+        internal bool UpdateDetailsOnly { get; init; }
+
         public List<AmenityDto> Amenities { get; set; } = [];
         public List<IncludedUtilityDto> IncludedUtility { get; set; } = [];
     }

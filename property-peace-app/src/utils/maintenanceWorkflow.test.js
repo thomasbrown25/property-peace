@@ -281,6 +281,14 @@ test('landlord maintenance list opens the manual maintenance drawer without lega
   assert.match(list, /Open request details/);
 });
 
+test('landlord maintenance property links scope the board and keep property changes in the URL', async () => {
+  const list = await readFile(new URL('../pages/landlord/maintenances.jsx', import.meta.url), 'utf8');
+  assert.match(list, /requestedPropertyId == null \? allRequests : scopePropertyRecords\(allRequests, selectedProperty\?\.id\)/);
+  assert.match(list, /onChange=\{\(event\) => updatePropertyFilter\(event\.target\.value\)\}/);
+  assert.match(list, /else next\.delete\('propertyId'\);/);
+  assert.match(list, /const filtered = scopedRequests\.filter\(/);
+});
+
 test('maintenance list and detail share Actions drawers with a direct workflow link', async () => {
   const list = await readFile(new URL('../pages/landlord/maintenances.jsx', import.meta.url), 'utf8');
   const detail = await readFile(new URL('../pages/landlord/maintenance.jsx', import.meta.url), 'utf8');

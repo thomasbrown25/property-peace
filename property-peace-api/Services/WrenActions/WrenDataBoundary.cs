@@ -63,6 +63,7 @@ public static class WrenDataBoundary
             ["portfolio"] = "/landlord/properties",
             ["rent-payments"] = "/landlord/finances?tab=payments",
             ["rent-collection"] = "/landlord/leases?view=overdue",
+            ["lease-rent-ledger"] = "/landlord/leases",
             ["maintenance"] = "/landlord/maintenances",
             ["leases-applications"] = "/landlord/leases",
             ["urgent-messages"] = "/landlord/urgent-messages",

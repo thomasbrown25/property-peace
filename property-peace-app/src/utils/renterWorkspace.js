@@ -38,13 +38,21 @@ export function leaseWorkspaceViewFromSearch(search) {
   return searchParams.get('tab') === 'history' ? 'history' : 'current';
 }
 
+export function leaseWorkspacePropertyIdFromSearch(search) {
+  const propertyId = searchParamsFrom(search).get('propertyId');
+  return /^[1-9]\d*$/.test(propertyId ?? '') ? propertyId : null;
+}
+
 export function leasesWorkspaceSearch(tab, currentSearch = '') {
   const destination = LEASES_WORKSPACE_TABS.has(tab) ? tab : 'leases';
-  if (destination === 'tenants' || destination === 'agreements') return `?tab=${destination}`;
-
   const current = searchParamsFrom(currentSearch);
+  const next = new URLSearchParams();
+  if (destination !== 'leases') next.set('tab', destination);
   const view = current.get('view');
-  return view && LEASE_VIEW_FILTERS.has(view) ? `?view=${view}` : '';
+  if (destination === 'leases' && LEASE_VIEW_FILTERS.has(view)) next.set('view', view);
+  const propertyId = leaseWorkspacePropertyIdFromSearch(current);
+  if (destination !== 'tenants' && propertyId) next.set('propertyId', propertyId);
+  return next.size ? `?${next.toString()}` : '';
 }
 
 export function renterProfileTabFromSearch(search) {
