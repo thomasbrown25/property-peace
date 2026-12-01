@@ -35,7 +35,7 @@ const searchAtlasOttoScriptProps = {
 };
 
 export const metadata: Metadata = {
-  title: "Property Peace | Property Management Software",
+  title: "Property Peace | Rental Property Management",
   description: "Manage rent, tenants, leases, maintenance, expenses, and documents in one calm dashboard built for small landlords with 1–50 units. Start free.",
   keywords: "property management software, landlord software, rental property management, property management app, landlord management software, rental management software, small landlord tools, property peace",
   authors: [{ name: "Property Peace" }],

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using brownstone_hub_api.Dtos.AICopilot;
+using brownstone_hub_api.Dtos.Property;
 using brownstone_hub_api.Services.WrenActions;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,55 @@ public partial class AICopilotService
     private const string VendorReadReceiptKind = "vendor-read-v1";
 
     private sealed record WorkspaceRow(long Id, string Title, string Detail, string? Value = null);
+
+    private static readonly Regex PropertyViewDescriptor = new(
+        @"^(?:the\s+)?(?:(?:property\s+)?page\s+(?:for|of)\s+(?:(?:the\s+)?property\s+(?:(?:called|named)\s+)?)?|property\s+(?:(?:called|named)\s+)?)|\s+property(?:\s+page)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private async Task<WrenChatResponseDto?> TryReadNamedPropertyAsync(long organizationId, long? propertyId,
+        long? contextPropertyId, string input, CancellationToken cancellationToken)
+    {
+        var intent = ViewNavigationIntent.Match(input);
+        if (!intent.Success) return null;
+
+        var reference = input[intent.Length..].Trim().TrimEnd('.', '!', '?', ' ');
+        if (reference.Length == 0) return null;
+        var currentProperty = NormalizeForMatch(reference) is "thisproperty" or "thatproperty" or "currentproperty" or
+            "thecurrentproperty" or "selectedproperty" or "theselectedproperty";
+        var currentId = propertyId ?? contextPropertyId;
+        if (currentProperty && !currentId.HasValue)
+            return new() { Content = "Which property would you like to review? Tell me its name or street address." };
+
+        var visible = _dataContext.Properties.AsNoTracking().Where(row => row.OrganizationId == organizationId && !row.IsDeleted &&
+            (!propertyId.HasValue || row.Id == propertyId));
+        if (currentProperty) visible = visible.Where(row => row.Id == currentId);
+        var candidates = await visible.Select(row => new LoadPropertyDto
+        {
+            Id = row.Id, OrganizationId = row.OrganizationId, Name = row.Name, StreetAddress = row.StreetAddress
+        }).ToListAsync(cancellationToken);
+        var matches = currentProperty ? candidates : FindStatusProperties(reference, candidates, organizationId);
+        if (!currentProperty && matches.Count == 0)
+            matches = FindStatusProperties(PropertyViewDescriptor.Replace(reference, ""), candidates, organizationId);
+        if (matches.Count == 0)
+            return currentProperty ? new() { Content = "That property isn’t available in this chat’s scope." } : null;
+        if (matches.Count > 1)
+            return new() { Content = "I found more than one property with that name. Which street address should I open?" };
+
+        var property = matches[0];
+        var label = SafeMaintenanceLabel(property.Name, true) ?? SafeMaintenanceLabel(property.StreetAddress, true) ?? "this property";
+        return new()
+        {
+            Content = $"Here’s {label}.",
+            ConversationTitle = "Property details",
+            Sources = [BuildSource("portfolio", DateTime.UtcNow)],
+            VoiceDisplayValues = [label],
+            Navigation = new()
+            {
+                Route = FormattableString.Invariant($"/landlord/property/{property.Id}"),
+                Explicit = intent.Groups["explicit"].Success
+            }
+        };
+    }
 
     // Use bounded projections of the fields shown in landlord workflows. No file URLs, private
     // notes, financial identifiers, or organization data are passed to a model for these reads.

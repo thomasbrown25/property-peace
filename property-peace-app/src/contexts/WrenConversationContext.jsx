@@ -19,7 +19,7 @@ import {
 } from 'utils/aiCenterScope';
 import { FEATURE_KEYS } from 'utils/featureReadiness';
 import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
-import { sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
+import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
 
@@ -198,6 +198,7 @@ export function WrenConversationProvider({ children }) {
   const chatSendBlocked = chatUnavailable || thinking;
   const voice = useWrenVoice({
     enabled: !chatUnavailable && !summaryLoading,
+    greetingEnabled: !isFullPage && dockOpen && aiScopeEligible,
     contextKey: aiRuntime.generation,
     organizationId,
     onTurn: (transcript) => handleSend(transcript, { voiceMode: true })
@@ -259,6 +260,9 @@ export function WrenConversationProvider({ children }) {
       return;
     }
     clearConversation({ propertyId });
+    const greeting = getWrenNewChatGreeting(user);
+    setMessages([{ id: `assistant-greeting-${selectionVersionRef.current}`, role: 'assistant', content: greeting }]);
+    voice.speakGreeting(greeting);
   };
 
   const openDock = () => {

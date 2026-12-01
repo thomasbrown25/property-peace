@@ -335,6 +335,13 @@ namespace brownstone_hub_api.Services.AICopilotService
         private async Task<WrenActionAuthorization> AuthorizeWrenActionAsync(
             string? actionType, long organizationId, long userId, CancellationToken cancellationToken)
         {
+            var (organization, membership) = await ReadWrenAuthorityAsync(organizationId, userId, cancellationToken);
+            return WrenActionPolicy.Authorize(actionType, organization, membership);
+        }
+
+        private async Task<(OrganizationAuthorityFacts Organization, OrganizationMembershipFacts Membership)> ReadWrenAuthorityAsync(
+            long organizationId, long userId, CancellationToken cancellationToken)
+        {
             var organization = await _dataContext.Organizations
                 .AsNoTracking()
                 .Where(x => x.Id == organizationId)
@@ -375,7 +382,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                         member.CanManageBilling,
                         member.CanManageMembers));
 
-            return WrenActionPolicy.Authorize(actionType, organization, membership);
+            return (organization, membership);
         }
 
         private static OrganizationRole? ParseWrenRole(string? role) =>

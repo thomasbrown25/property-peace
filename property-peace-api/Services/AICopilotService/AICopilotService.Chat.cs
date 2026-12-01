@@ -26,7 +26,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             @"(?:^|[.!?,;]\s+)(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:(?:give|show|get)\s+me\s+|provide\s+(?:me\s+with\s+)?)?(?:(?:a|the)\s+)?status\s+(?<update>update)(?:\s+(?:on|for|about|of)\s+(?<property>.+?))?(?:,?\s+please)?\s*[.!?]*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
         private static readonly Regex ViewNavigationIntent = new(
-            @"^\s*(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:(?<explicit>open|go\s+to|take\s+me\s+to|navigate\s+to|pull\s+up|bring\s+up|show\s+me\s+the\s+page\s+for)|show(?:\s+me)?|view|display|list|let\s+me\s+see)\b",
+            @"^\s*(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:(?:let['’]?s|let\s+us|(?:can|could|would|will)\s+(?:you|we)|i(?:['’]d|\s+would)\s+like\s+to|i\s+want\s+to)\s+)?(?:please\s+)?(?:(?<explicit>open|go\s+to|take\s+me\s+to|navigate\s+to|pull\s+up|bring\s+up|show\s+me\s+the\s+page\s+for)|show(?:\s+me)?|view|display|list|let\s+me\s+see|(?:take|have)\s+a\s+look\s+at|look\s+at|review|check\s+out|see)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
         private static readonly Regex MaintenancePageSubject = new(@"\b(?:maintenance|tickets?)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -242,6 +242,13 @@ namespace brownstone_hub_api.Services.AICopilotService
                     await _dataContext.SaveChangesAsync(cancellationToken);
                 }
 
+                if (WrenCapabilityQuestion.IsMatch(rawInput))
+                {
+                    var capabilities = await DescribeWrenCapabilitiesAsync(organizationId, userId, cancellationToken);
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, capabilities, isFirstTurn,
+                        cancellationToken, sensitiveValues);
+                }
+
                 if (await TryBuildPaymentMutationAsync(organizationId, userId, conversation, userMessage.Id, rawInput, cancellationToken) is { } payment)
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, payment.Response, isFirstTurn,
                         cancellationToken, sensitiveValues, exactAllowedDisplayValues: payment.DisplayValues, confirmation: payment.Confirmation);
@@ -273,6 +280,7 @@ namespace brownstone_hub_api.Services.AICopilotService
 
                 if (!maintenanceRead && !statusUpdate.Success &&
                     (await TryReadWorkspaceAsync(organizationId, userId, propertyId, rawInput, cancellationToken) ??
+                     await TryReadNamedPropertyAsync(organizationId, propertyId, request.ContextPropertyId, rawInput, cancellationToken) ??
                      await TryResolveLandlordViewAsync(organizationId, userId, propertyId, rawInput, cancellationToken)) is { } view)
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, view, isFirstTurn,
                         cancellationToken, sensitiveValues, view.Sources, view.VoiceDisplayValues,
