@@ -5,6 +5,8 @@ const paymentDateFormatter = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
   timeZone: 'UTC'
 });
+const offsetlessPaymentDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i;
+const ledgerDateValue = (value) => typeof value === 'string' && offsetlessPaymentDateTime.test(value) ? `${value}Z` : value;
 
 export const readPayment = (payment, camel, pascal) => payment?.[camel] ?? payment?.[pascal];
 export const getPaymentId = (payment) => readPayment(payment, 'id', 'Id');
@@ -92,12 +94,12 @@ export function getPaymentStatusPresentation(status) {
 
 export function formatPaymentDate(value) {
   if (!value) return 'Date not set';
-  const date = new Date(value);
+  const date = new Date(ledgerDateValue(value));
   return Number.isNaN(date.valueOf()) ? 'Date not set' : paymentDateFormatter.format(date);
 }
 
 const paymentTimestamp = (payment) => {
-  const timestamp = Date.parse(readPayment(payment, 'paymentDate', 'PaymentDate') || '');
+  const timestamp = Date.parse(ledgerDateValue(readPayment(payment, 'paymentDate', 'PaymentDate') || ''));
   return Number.isNaN(timestamp) ? null : timestamp;
 };
 

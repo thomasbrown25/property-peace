@@ -9,7 +9,8 @@ import { getPropertyTypeLabel, formatCurrency } from 'utils/formatters';
 import { calculateNextPaymentDate, getNextDueDate } from 'utils/helper-methods';
 import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { useDrawer } from 'contexts/DrawerContext';
-import { formatLeasedRent, getNextBillingDueDate, getPropertyBillingDueByLease, getPropertyBillingProgress, getPropertyBillingRentDue, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
+import usePropertyRentCharges from 'hooks/usePropertyRentCharges';
+import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getNextBillingDueDate, getPropertyBillingDueByLease, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyRentCollectionState, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
 
 const photoChipSx = {
   bgcolor: (theme) => alpha(theme.palette.brand.forest, 0.88),
@@ -61,7 +62,7 @@ function SummaryFact({ label, value }) {
   );
 }
 
-export default function PropertyHeader({ property, onlinePaymentAction, rentRecords = [], rentLoading = false, rentError }) {
+export default function PropertyHeader({ property, onlinePaymentAction, rentRecords = [], collectionPeriod, rentLoading = false, rentError }) {
   const drawer = useDrawer();
   const [imageError, setImageError] = useState(false);
   const propertyId = property?.id ?? property?.Id;
@@ -102,12 +103,22 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
     billingDueByLease.get(String(lease.id ?? lease.Id))?.paidInFull);
   const nextDueLabel = nextDue ? dateLabel(nextDue) : paidInFull ? 'Paid in full' : hasRentLease ? '—' : 'No lease';
   const billingRentDue = getPropertyBillingRentDue(rentRecords, propertyId);
-  const balance = billingRentDue ?? dueAmount;
-  const rentPaid = collectionAvailable && billingRentDue === 0;
-  const showPeriodRemaining = collectionAvailable && expected > 0 && remaining !== balance;
+  const rentCollectionState = getPropertyRentCollectionState(rentRecords, propertyId, { hasRentLease });
+  const shouldLoadChargeLedger = collectionAvailable && rentCollectionState === 'unavailable';
+  const chargeLedgerPeriod = collectionPeriod ?? currentLocalCollectionPeriod();
+  const chargeLedger = usePropertyRentCharges(rentLeases, chargeLedgerPeriod, shouldLoadChargeLedger, drawer.financeMutationVersion);
+  const usingChargeLedger = shouldLoadChargeLedger && !chargeLedger.loading && chargeLedger.state !== 'unavailable';
+  const rentState = usingChargeLedger ? chargeLedger.state : rentCollectionState;
+  const displayedExpected = usingChargeLedger ? chargeLedger.expected : expected;
+  const displayedCollected = usingChargeLedger ? chargeLedger.collected : collected;
+  const displayedRemaining = usingChargeLedger ? chargeLedger.expected - chargeLedger.collected : remaining;
+  const displayedPercent = displayedExpected > 0 ? Math.min(100, (displayedCollected / displayedExpected) * 100) : percent;
+  const balance = usingChargeLedger ? chargeLedger.due : rentCollectionState === 'unavailable' ? null : billingRentDue ?? dueAmount;
+  const rentPaid = collectionAvailable && rentState === 'paid';
+  const showPeriodRemaining = collectionAvailable && displayedExpected > 0 && displayedRemaining !== balance;
   const showingOverdue = collectionAvailable && !billingProgress && overduePercent < 0;
-  const progressPercent = showingOverdue ? overduePercent : percent;
-  const collectionValue = (value) => (collectionAvailable ? formatCurrency(value) : '—');
+  const progressPercent = showingOverdue ? overduePercent : displayedPercent;
+  const collectionValue = (value) => (collectionAvailable && Number.isFinite(value) ? formatCurrency(value) : '—');
   const title = property?.name?.trim() || property?.streetAddress || 'Property';
   const address = [
     property?.streetAddress?.split(',')[0]?.trim(),
@@ -126,7 +137,7 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
   const isSingleFamily = String(propertyType ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === 'singlefamily';
   const collectionPeriodLabel = billingProgress
     ? `Current ${period}`
-    : new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    : formatCollectionPeriod(collectionPeriod) ?? new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   return (
     <Box>
@@ -255,7 +266,7 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
                   Rent collection · {collectionPeriodLabel}
                 </Typography>
                 <Typography variant="caption" fontWeight={800} sx={{ color: showingOverdue ? 'error.main' : 'text.primary' }}>
-                  {collectionAvailable && (expected > 0 || showingOverdue) ? `${Math.round(progressPercent)}%` : '—'}
+                  {collectionAvailable && (displayedExpected > 0 || showingOverdue) ? `${Math.round(progressPercent)}%` : '—'}
                 </Typography>
               </Stack>
               <LinearProgress
@@ -275,15 +286,21 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
                     ? 'Loading rent collection…'
                     : rentError || propertyId == null
                       ? 'Rent collection is unavailable.'
+                      : chargeLedger.loading
+                        ? 'Checking rent collection…'
+                        : rentState === 'unavailable'
+                        ? 'Rent collection is unavailable.'
                       : showingOverdue
                         ? `${formatCurrency(pastDue)} overdue · ${formatCurrency(collected)} of ${formatCurrency(expected)} collected this month`
-                        : expected > 0
-                          ? `${formatCurrency(collected)} of ${formatCurrency(expected)} collected`
+                        : displayedExpected > 0
+                          ? `${formatCurrency(displayedCollected)} of ${formatCurrency(displayedExpected)} collected`
+                          : rentState === 'paid'
+                            ? `Rent is paid for this ${period}.`
                           : `No rent scheduled for this ${period}.`}
                 </Typography>
                 {showPeriodRemaining && (
                   <Typography variant="caption" color="text.secondary">
-                    {formatCurrency(remaining)} remaining this {period}
+                    {formatCurrency(displayedRemaining)} remaining this {period}
                   </Typography>
                 )}
               </Stack>

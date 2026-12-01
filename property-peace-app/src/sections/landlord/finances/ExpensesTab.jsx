@@ -7,6 +7,8 @@ import { Alert, alpha, Avatar, Box, Button, CircularProgress, Pagination, Stack,
 
 import AppIcon from 'components/AppIcon';
 import { openSnackbar } from 'api/snackbar';
+import { getExpenseById } from 'api/expense';
+import { useOrganization } from 'contexts/OrganizationContext';
 import ConfirmationDialog from 'components/dialogs/ConfirmationDialog';
 import ExpenseEditDrawer from 'components/expense/ExpenseEditDrawer';
 import TransactionFilterToolbar from 'components/filters/TransactionFilterToolbar';
@@ -50,6 +52,8 @@ const keepSharedPeriod = () => undefined;
 
 export default function ExpensesTab({
   expenses = [],
+  requestedExpenseId,
+  onCloseRequestedExpense,
   loading,
   error,
   onRetry,
@@ -75,7 +79,32 @@ export default function ExpensesTab({
   const [sort, setSort] = useState('newest');
   const [page, setPage] = useState(1);
   const [editExpense, setEditExpense] = useState(null);
+  const [linkedExpense, setLinkedExpense] = useState(null);
+  const { currentOrganization } = useOrganization();
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
+  const linkedId = /^[1-9]\d*$/.test(String(requestedExpenseId ?? '')) ? String(requestedExpenseId) : null;
+  const linkedKey = linkedId && organizationId ? `${organizationId}:${linkedId}:${propertyId ?? ''}:${unitId ?? ''}` : null;
+  const activeLinkedExpense = linkedKey && linkedExpense?.key === linkedKey ? linkedExpense : null;
+  const closeExpense = () => {
+    if (linkedId) onCloseRequestedExpense?.();
+    setEditExpense(null);
+  };
   const [deleteTarget, setDeleteTarget] = useState(null);
+
+  useEffect(() => {
+    if (!linkedKey) return;
+    let current = true;
+    getExpenseById(linkedId).then((response) => {
+      const expense = response.data ?? response.Data;
+      if (!expense || String(getExpenseId(expense)) !== linkedId ||
+        propertyId && String(readExpense(expense, 'propertyId', 'PropertyId')) !== String(propertyId) ||
+        unitId && String(readExpense(expense, 'unitId', 'UnitId')) !== String(unitId)) throw new Error('Expense unavailable');
+      if (current) setLinkedExpense({ key: linkedKey, expense });
+    }).catch(() => {
+      if (current) setLinkedExpense({ key: linkedKey, error: 'This expense isn’t available in the current workspace or filters.' });
+    });
+    return () => { current = false; };
+  }, [linkedKey, linkedId, propertyId, unitId]);
 
   const scopeChanged = previousScopeKeyRef.current !== scopeKey;
   const requestedPage = scopeChanged ? 1 : page;
@@ -309,7 +338,10 @@ export default function ExpensesTab({
       )}
       </Box>
 
-      <ExpenseEditDrawer open={Boolean(editExpense)} expense={editExpense} onClose={() => setEditExpense(null)} onSuccess={handleEditSuccess} />
+      {activeLinkedExpense?.error && <Alert severity="warning" onClose={closeExpense}>{activeLinkedExpense.error}</Alert>}
+      <ExpenseEditDrawer open={Boolean(editExpense || activeLinkedExpense?.expense)}
+        expense={editExpense || activeLinkedExpense?.expense} onClose={closeExpense}
+        onSuccess={() => { closeExpense(); handleEditSuccess(); }} />
       <ConfirmationDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
@@ -325,6 +357,8 @@ export default function ExpensesTab({
 }
 
 ExpensesTab.propTypes = {
+  requestedExpenseId: PropTypes.string,
+  onCloseRequestedExpense: PropTypes.func,
   expenses: PropTypes.arrayOf(PropTypes.object).isRequired,
   loading: PropTypes.bool.isRequired,
   error: PropTypes.oneOfType([PropTypes.string, PropTypes.array, PropTypes.object]),

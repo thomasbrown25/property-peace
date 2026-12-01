@@ -20,7 +20,7 @@ public sealed class WrenVoiceReplyTests
     }
 
     [Fact]
-    public void GivesDirectFactsWhenTheWrittenAnswerOnlyPointsToDetails()
+    public void SpeaksOnlyTheWrittenReplyAndNotTheVisualOverview()
     {
         var response = new WrenChatResponseDto
         {
@@ -29,7 +29,7 @@ public sealed class WrenVoiceReplyTests
             Items = [new() { Title = "Property", Detail = "Shannon House" }]
         };
 
-        Assert.Equal("Total overdue, $1,250.75. Property, Shannon House.",
+        Assert.Equal("I've put the details in the chat.",
             WrenVoiceReply.Build(response, ["Shannon House"], ["Shannon House"]));
         Assert.Equal("I've put the details in the chat.", response.Content);
         Assert.Equal("Shannon House", response.Items[0].Detail);
@@ -45,7 +45,7 @@ public sealed class WrenVoiceReplyTests
             Items = [new() { Title = "Property", Detail = "Shannon House" }]
         };
 
-        Assert.Equal("This request is for Shannon House. The repair is in progress. Would you like the repair history?",
+        Assert.Equal("This request is for Shannon House, see the details below. The repair is in progress. Would you like the repair history?",
             WrenVoiceReply.Build(response, ["Sam Example", "Shannon House"], ["Shannon House"]));
     }
 
@@ -76,11 +76,11 @@ public sealed class WrenVoiceReplyTests
             PendingConfirmation = new() { Status = "pending", Prompt = "Internal confirmation metadata." }
         };
 
-        Assert.Equal("I’ve prepared the vendor assignment. Vendor, Oak Plumbing. Select Confirm when you're ready.",
+        Assert.Equal("I’ve prepared the vendor assignment. Review the details in the chat. Say confirm the change to apply it.",
             WrenVoiceReply.Build(response, []));
 
         response.PendingConfirmation.Status = "completed";
-        Assert.DoesNotContain("Select Confirm", WrenVoiceReply.Build(response, []));
+        Assert.DoesNotContain("Say confirm the change", WrenVoiceReply.Build(response, []));
     }
 
     [Fact]
@@ -117,5 +117,17 @@ public sealed class WrenVoiceReplyTests
         Assert.DoesNotContain("example.test", answer);
         Assert.DoesNotContain("Sam Example", answer);
         Assert.DoesNotContain("metadata", answer);
+    }
+
+    [Fact]
+    public void DoesNotReadCardsWhenTheConversationalReplyIsEmpty()
+    {
+        var response = new WrenChatResponseDto
+        {
+            Metrics = [new() { Label = "Current rent due", Value = "$1,200", Money = true }],
+            Items = [new() { Title = "Loose front door knob", Detail = "Assigned" }]
+        };
+
+        Assert.Equal("I couldn't give a reliable spoken answer to that.", WrenVoiceReply.Build(response, []));
     }
 }

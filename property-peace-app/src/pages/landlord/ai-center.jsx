@@ -136,10 +136,114 @@ function ToolStatus({ tool }) {
   );
 }
 
-function AssistantMessage({ message, onResolveConfirmation, confirmationLoading, confirmationError, compact = false }) {
+function ChecklistCameraCapture({ camera, message, onUploadPhoto, onClose }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [cameraError, setCameraError] = useState('');
+  const [capturing, setCapturing] = useState(false);
+  const lastCaptureVersion = useRef(0);
+  const pendingVoiceCapture = useRef(false);
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  };
+
+  useEffect(() => {
+    if (!camera) return undefined;
+    let cancelled = false;
+    setCameraError('');
+    navigator.mediaDevices?.getUserMedia?.({ video: { facingMode: 'environment' }, audio: false })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) videoRef.current.srcObject = stream;
+      })
+      .catch((error) => {
+        if (!cancelled) setCameraError(error?.name === 'NotAllowedError'
+          ? 'Camera permission was not granted. You can still upload a photo below.'
+          : 'The camera is unavailable. You can still upload a photo below.');
+      });
+    return () => {
+      cancelled = true;
+      stopCamera();
+    };
+  }, [camera?.messageId]);
+
+  const capturePhoto = async () => {
+    const video = videoRef.current;
+    if (capturing || !onUploadPhoto) return;
+    if (!video || !video.videoWidth) {
+      pendingVoiceCapture.current = true;
+      return;
+    }
+    pendingVoiceCapture.current = false;
+    setCapturing(true);
+    setCameraError('');
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!blob) throw new Error('Could not capture the photo. Please try again.');
+      await onUploadPhoto(message.id, new File([blob], `condition-report-${message.checklistPhoto.itemId}.jpg`, { type: 'image/jpeg' }));
+      onClose(message.id);
+    } catch (error) {
+      setCameraError(error?.response?.data?.message || error.message || 'Photo could not be uploaded.');
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!camera || camera.captureVersion === 0 || camera.captureVersion === lastCaptureVersion.current) return;
+    lastCaptureVersion.current = camera.captureVersion;
+    void capturePhoto();
+  }, [camera?.captureVersion]);
+
+  if (!camera || camera.messageId !== message.id) return null;
+  return (
+    <Stack spacing={0.75} sx={{ mt: 1, width: 'min(100%, 360px)' }}>
+      <Box sx={{ overflow: 'hidden', borderRadius: 1.5, bgcolor: 'common.black', aspectRatio: '4 / 3' }}>
+        {!cameraError && <Box component="video" ref={videoRef} autoPlay playsInline muted onLoadedMetadata={() => {
+          if (pendingVoiceCapture.current) void capturePhoto();
+        }} aria-label={`Live camera preview for ${message.checklistPhoto.itemLabel}`} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+      </Box>
+      {cameraError && <Typography variant="caption" color="error">{cameraError}</Typography>}
+      <Stack direction="row" spacing={1}>
+        <Button size="small" variant="contained" onClick={capturePhoto} disabled={capturing || Boolean(cameraError)}>
+          {capturing ? 'Uploading photo…' : 'Capture photo'}
+        </Button>
+        <Button size="small" variant="text" onClick={() => onClose(message.id)} disabled={capturing}>Cancel camera</Button>
+      </Stack>
+    </Stack>
+  );
+}
+
+function AssistantMessage({ message, onResolveConfirmation, confirmationLoading, confirmationError, onUploadPhoto, checklistCamera, onOpenChecklistCamera, onCloseChecklistCamera, compact = false }) {
   const confirmation = message.pendingConfirmation;
   const confirmationStatus = confirmation?.status?.toLowerCase();
   const confirmationPending = confirmationStatus === 'pending';
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const uploadPhoto = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !onUploadPhoto || uploadingPhoto) return;
+    setPhotoError('');
+    setUploadingPhoto(true);
+    try {
+      await onUploadPhoto(message.id, file);
+    } catch (error) {
+      setPhotoError(error?.response?.data?.message || error.message || 'Photo could not be uploaded.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
   return (
     <Stack direction="row" spacing={1.5} alignItems="flex-start" sx={{ width: '100%' }}>
       {!compact && <FloatingWren placement="reply" />}
@@ -226,6 +330,23 @@ function AssistantMessage({ message, onResolveConfirmation, confirmationLoading,
           </Stack>
         )}
 
+        {message.checklistPhoto && onUploadPhoto && (
+          <Stack spacing={0.5} alignItems="flex-start" sx={{ mt: 1 }}>
+            {checklistCamera?.messageId === message.id ? (
+              <ChecklistCameraCapture camera={checklistCamera} message={message} onUploadPhoto={onUploadPhoto} onClose={onCloseChecklistCamera} />
+            ) : (
+              <Button size="small" variant="outlined" onClick={() => onOpenChecklistCamera(message.id)} aria-label={`Open camera for ${message.checklistPhoto.itemLabel}`}>
+                Open camera
+              </Button>
+            )}
+            <Button component="label" size="small" variant="outlined" disabled={uploadingPhoto}
+              aria-label={`Upload photo for ${message.checklistPhoto.itemLabel}`}>
+              {uploadingPhoto ? 'Uploading photo…' : 'Take or upload photo'}
+              <input type="file" accept="image/*" onChange={uploadPhoto} hidden />
+            </Button>
+            {photoError && <Typography variant="caption" color="error">{photoError}</Typography>}
+          </Stack>
+        )}
         {confirmation && (
           <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 2, border: `1px solid ${alpha('#d97706', 0.25)}`, bgcolor: alpha('#d97706', 0.045) }}>
             <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="center">
@@ -271,7 +392,7 @@ function AssistantMessage({ message, onResolveConfirmation, confirmationLoading,
             )}
             {confirmationStatus === 'completed' && confirmation.resultRoute && (
               <Button size="small" component={Link} to={confirmation.resultRoute} sx={{ textTransform: 'none' }}>
-                Open maintenance request
+                {confirmation.resultRoute.startsWith('/landlord/property/') ? 'Open property settings' : 'Open maintenance request'}
               </Button>
             )}
           </Box>
@@ -325,7 +446,8 @@ function WrenChatBody({ compact = false }) {
     aiRuntimeReady, wrenReadiness, summaryLoading, summaryError, messages, input, thinking, voice, voiceActive,
     chatSendBlocked, chatArchived, conversationLoading, conversationError, availableProperties, activePropertyId,
     selectedScopeLabel, showFollowUpReplies: hasFollowUpReplies, confirmationLoading, confirmationErrors, handleResolveConfirmation,
-    handleSend, updateInput, startNewConversation
+    handleSend, updateInput, startNewConversation, handleChecklistPhotoUpload,
+    checklistCamera, requestChecklistCamera, closeChecklistCamera
   } = useWrenConversation();
   const showFollowUpReplies = !compact && hasFollowUpReplies;
   const partialTranscript = compact ? voice.partialTranscript : '';
@@ -511,6 +633,10 @@ function WrenChatBody({ compact = false }) {
                     message={message}
                     compact={compact}
                     onResolveConfirmation={handleResolveConfirmation}
+                    onUploadPhoto={message.id === messages.at(-1)?.id ? handleChecklistPhotoUpload : undefined}
+                    checklistCamera={checklistCamera}
+                    onOpenChecklistCamera={requestChecklistCamera}
+                    onCloseChecklistCamera={closeChecklistCamera}
                     confirmationLoading={Boolean(confirmationLoading[message.pendingConfirmation?.id])}
                     confirmationError={confirmationErrors[message.pendingConfirmation?.id]}
                   />

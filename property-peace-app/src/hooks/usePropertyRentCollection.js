@@ -16,5 +16,11 @@ export default function usePropertyRentCollection(propertyId) {
   const key = organizationId && propertyId ? ['/api/rent-collection', organizationId, String(propertyId)] : null;
   const { data, error, isLoading, mutate } = useSWR(key, fetchPropertyRentCollection, { revalidateOnFocus: false });
 
-  return { rentRecords: data?.rentRecords ?? [], error, loading: isLoading, refetch: mutate };
+  return {
+    rentRecords: data?.rentRecords ?? [],
+    collectionPeriod: data?.summary?.period ?? null,
+    error,
+    loading: isLoading,
+    refetch: mutate
+  };
 }

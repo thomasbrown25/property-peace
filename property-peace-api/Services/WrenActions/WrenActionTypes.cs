@@ -19,6 +19,14 @@ public static class WrenActionTypes
     public const string DeleteMaintenanceRequest = "maintenance.request.delete";
     public const string UpdateMaintenanceStatus = "maintenance.request.status.update";
     public const string AssignMaintenanceVendor = "maintenance.request.vendor.assign";
+    public const string RenameProperty = "property.name.rename";
+    public const string UpdateProperty = "property.update";
+    public const string UpdateUnit = "unit.update";
+    public const string CreateLease = "lease.create";
+    public const string RenewLease = "lease.renew";
+    public const string RecordExpense = "expense.record";
+    public const string PublishListing = "listing.publish";
+    public const string UpdateChecklistCondition = "checklist.condition.update";
     public const string CreateRentPayment = "payment.manual.create";
     public const string UpdateRentPayment = "payment.manual.update";
     public const string DeleteRentPayment = "payment.manual.delete";
@@ -50,6 +58,14 @@ public static class WrenActionTypes
         DeleteMaintenanceRequest,
         UpdateMaintenanceStatus,
         AssignMaintenanceVendor,
+        RenameProperty,
+        UpdateProperty,
+        UpdateUnit,
+        CreateLease,
+        RenewLease,
+        RecordExpense,
+        PublishListing,
+        UpdateChecklistCondition,
         CreateRentPayment,
         UpdateRentPayment,
         DeleteRentPayment,

@@ -1,4 +1,4 @@
-const CONDITIONS = ['Good', 'NC', 'NP', 'NR', 'NSC', 'NSP', 'RP'];
+const CONDITIONS = ['Good', 'NI', 'NC', 'NP', 'NR', 'NSC', 'NSP', 'RP'];
 
 export function countChecklistConditions(items = []) {
   const counts = Object.fromEntries(CONDITIONS.map((condition) => [condition, 0]));

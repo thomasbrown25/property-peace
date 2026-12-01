@@ -25,6 +25,12 @@ using brownstone_hub_api.Services.Maintenance;
 using brownstone_hub_api.Services.OpenAIService;
 using brownstone_hub_api.Services.RentCollectionService;
 using brownstone_hub_api.Services.PaymentService;
+using brownstone_hub_api.Services.LeaseTransitionChecklistService;
+using brownstone_hub_api.Services.ExpenseService;
+using brownstone_hub_api.Services.LeaseService;
+using brownstone_hub_api.Services.ListingService;
+using brownstone_hub_api.Services.PropertyService;
+using brownstone_hub_api.Services.UnitService;
 using brownstone_hub_api.Utils;
 using brownstone_hub_api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -50,7 +56,13 @@ namespace brownstone_hub_api.Services.AICopilotService
         IRentCollectionService rentCollectionService,
         IMaintenanceRequestApiService? maintenanceApi = null,
         IMaintenanceCommandExecutor? maintenanceCommands = null,
-        IPaymentService? paymentService = null) : IAICopilotService
+        IPaymentService? paymentService = null,
+        ILeaseTransitionChecklistService? handoffChecklists = null,
+        ILeaseService? leaseService = null,
+        IPropertyService? propertyService = null,
+        IUnitService? unitService = null,
+        IExpenseService? expenseService = null,
+        ListingPublicationWorkflow? listingPublication = null) : IAICopilotService
     {
         private readonly IPropertyRepository _propertyRepository = propertyRepository;
         private readonly ITenantRepository _tenantRepository = tenantRepository;
@@ -69,6 +81,12 @@ namespace brownstone_hub_api.Services.AICopilotService
         private readonly IMaintenanceRequestApiService? _maintenanceApi = maintenanceApi;
         private readonly IMaintenanceCommandExecutor? _maintenanceCommands = maintenanceCommands;
         private readonly IPaymentService? _paymentService = paymentService;
+        private readonly ILeaseTransitionChecklistService? _handoffChecklists = handoffChecklists;
+        private readonly ILeaseService? _leaseService = leaseService;
+        private readonly IPropertyService? _propertyService = propertyService;
+        private readonly IUnitService? _unitService = unitService;
+        private readonly IExpenseService? _expenseService = expenseService;
+        private readonly ListingPublicationWorkflow? _listingPublication = listingPublication;
 
         public async Task<ServiceResponse<OrganizationSummaryDto>> GetOrganizationSummary(long organizationId)
         {

@@ -85,9 +85,12 @@ namespace brownstone_hub_api.Services.AICopilotService
                 .ToListAsync(cancellationToken);
 
             var maintenanceEvidence = storedMetadata.ToDictionary(stored => stored.Id, stored => ReadMaintenanceAccess(stored.ResponseJson));
-            var visibleMaintenance = await ReadVisibleMaintenanceAccessAsync(organizationId, userId, conversation.PropertyId,
+            // After a property switch, historical messages can refer to either property. Each
+            // recorded request still needs to pass today's organization and user access checks.
+            var historyPropertyId = storedMetadata.Any(stored => stored.ResponseJson == PropertyContextSwitchReceipt) ? null : conversation.PropertyId;
+            var visibleMaintenance = await ReadVisibleMaintenanceAccessAsync(organizationId, userId, historyPropertyId,
                 maintenanceEvidence.Values, cancellationToken);
-            var maintenanceDisplayValues = await ReadMaintenanceDisplayValuesAsync(organizationId, userId, conversation.PropertyId,
+            var maintenanceDisplayValues = await ReadMaintenanceDisplayValuesAsync(organizationId, userId, historyPropertyId,
                 visibleMaintenance.RequestIds, cancellationToken);
             var canReadVendorHistory = await CanReadVendorHistoryAsync(organizationId, userId,
                 storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
@@ -265,10 +268,25 @@ namespace brownstone_hub_api.Services.AICopilotService
             {
                 return await ConfirmMaintenanceActionAsync(confirmation, operation, sensitiveValues, cancellationToken);
             }
+            else if (PropertyConfirmationOperation(confirmation.ActionType) is { } propertyOperation &&
+                authorization.Action.ConfirmationRequired && _maintenanceCommands != null)
+            {
+                return await ConfirmPropertyActionAsync(confirmation, propertyOperation, sensitiveValues, cancellationToken);
+            }
             else if (PaymentConfirmationOperation(confirmation.ActionType) is { } paymentOperation &&
                 authorization.Action.ConfirmationRequired && _maintenanceCommands != null && _paymentService != null)
             {
                 return await ConfirmWrenMutationAsync(confirmation, paymentOperation, ExecutePaymentMutationAsync, sensitiveValues, cancellationToken);
+            }
+            else if (ExpenseListingOperation(confirmation.ActionType) is { } expenseListingOperation &&
+                authorization.Action.ConfirmationRequired && _maintenanceCommands != null)
+            {
+                return await ConfirmWrenMutationAsync(confirmation, expenseListingOperation, ExecuteExpenseListingMutationAsync, sensitiveValues, cancellationToken);
+            }
+            else if (LeasePropertyConfirmationOperation(confirmation.ActionType) is { } leasePropertyOperation &&
+                authorization.Action.ConfirmationRequired && _maintenanceCommands != null)
+            {
+                return await ConfirmWrenMutationAsync(confirmation, leasePropertyOperation, ExecuteLeasePropertyMutationAsync, sensitiveValues, cancellationToken);
             }
             else
             {
@@ -428,6 +446,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             target.Items = response.Items;
             target.Sources = response.Sources;
             target.PendingConfirmation = response.PendingConfirmation;
+            target.ChecklistPhoto = response.ChecklistPhoto;
         }
 
         private static WrenChatResponseDto? ReadResponseMetadata(string? json)

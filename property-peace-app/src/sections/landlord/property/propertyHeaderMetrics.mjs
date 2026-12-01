@@ -10,6 +10,21 @@ const rentPeriods = new Map([
 ]);
 const weeklyCycleDays = new Map([['weekly', 7], ['biweekly', 14], ['bi-weekly', 14], ['fortnightly', 14]]);
 
+export function formatCollectionPeriod(period) {
+  const match = typeof period === 'string' && /^(\d{4})-(\d{2})$/.exec(period);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+export function currentLocalCollectionPeriod(today = new Date()) {
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
 export function formatLeasedRent(units) {
   const totals = new Map();
   for (const unit of units) {
@@ -67,6 +82,16 @@ export function getPropertyBillingRentDue(records, propertyId) {
     .map((record) => read(record, 'currentBillingPeriodRentDue'))
     .filter((balance) => typeof balance === 'number' && Number.isFinite(balance));
   return balances.length ? balances.reduce((sum, balance) => sum + balance, 0) : null;
+}
+
+// A missing record is not evidence that an active lease has no rent due. The API
+// returns a zero billing balance only when the lease's current billing period is settled.
+export function getPropertyRentCollectionState(records, propertyId, { hasRentLease = false } = {}) {
+  const scoped = forProperty(records, propertyId);
+  const hasScheduledRent = scoped.some((record) => amount(read(record, 'currentMonthExpected')) > 0
+    || amount(read(read(record, 'currentBillingPeriod'), 'expected')) > 0);
+  if (!hasScheduledRent) return hasRentLease ? 'unavailable' : 'scheduled';
+  return getPropertyBillingRentDue(scoped, propertyId) === 0 ? 'paid' : 'scheduled';
 }
 
 export function getPropertyBillingDueByLease(records, propertyId) {

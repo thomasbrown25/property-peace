@@ -132,17 +132,42 @@ public partial class AICopilotService
         var visible = VisibleMaintenance(organizationId, userId, propertyId);
         if (candidateRequestIds != null) visible = visible.Where(request => candidateRequestIds.Contains(request.Id));
         if (orderNumber != null)
-            visible = visible.Where(request => request.OrderNumber == orderNumber);
-        else if (!string.IsNullOrWhiteSpace(questionWithRequestTitle))
         {
-            var question = questionWithRequestTitle.ToLowerInvariant();
-            visible = visible.Where(request => request.Title != null && request.Title.Length >= 6 &&
-                question.Contains(request.Title.ToLower()));
+            var references = await visible.Where(request => request.OrderNumber == orderNumber)
+                .Select(request => request.Id).Take(2).ToListAsync(cancellationToken);
+            return references.Count == 1 ? references[0] : null;
         }
-        else return null;
+        if (string.IsNullOrWhiteSpace(questionWithRequestTitle)) return null;
 
-        var matches = await visible.Select(request => request.Id).Take(2).ToListAsync(cancellationToken);
-        return matches.Count == 1 ? matches[0] : null;
+        static IEnumerable<string> Words(string value) => Regex.Matches(value.ToLowerInvariant(), @"[\p{L}\p{N}]+")
+            .Select(match => match.Value);
+        var question = questionWithRequestTitle.ToLowerInvariant();
+        var normalizedQuestion = $" {string.Join(' ', Words(question))} ";
+        var titled = visible.Where(request => request.Title != null && request.Title.Length >= 3);
+        var literal = await titled.Where(request => question.Contains(request.Title.ToLower()))
+            .Select(request => new { request.Id, request.Title }).Take(3).ToListAsync(cancellationToken);
+        if (literal.Count == 3) return null;
+        var exact = literal.Where(request => normalizedQuestion.Contains($" {string.Join(' ', Words(request.Title))} ", StringComparison.Ordinal))
+            .Select(request => request.Id).ToList();
+        if (exact.Count > 0) return exact.Count == 1 ? exact[0] : null;
+
+        // Voice often leaves off a descriptive suffix. Only select a partial title if
+        // the whole bounded candidate set was checked and there is a unique match.
+        const int maxCandidates = 128;
+        var candidates = await titled.Select(request => new { request.Id, request.Title })
+            .Take(maxCandidates + 1).ToListAsync(cancellationToken);
+        if (candidates.Count > maxCandidates) return null;
+        int MatchLength(string title)
+        {
+            var words = Words(title).ToArray();
+            for (var length = words.Length; length >= Math.Min(3, Math.Max(1, words.Length)); length--)
+                if (normalizedQuestion.Contains($" {string.Join(' ', words.Take(length))} ", StringComparison.Ordinal)) return length;
+            return 0;
+        }
+
+        var matches = candidates.Select(request => (request.Id, Length: MatchLength(request.Title)))
+            .Where(match => match.Length > 0).OrderByDescending(match => match.Length).Take(2).ToList();
+        return matches.Count == 1 || matches.Count == 2 && matches[0].Length > matches[1].Length ? matches[0].Id : null;
     }
 
     private async Task<(string? Property, string? Unit)?> ReadMaintenanceRequestPropertyAsync(long organizationId,

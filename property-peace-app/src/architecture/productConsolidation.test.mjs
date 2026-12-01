@@ -165,10 +165,12 @@ test('Wren starter prompts and composer fail closed when the runtime is unavaila
 
   assert.doesNotMatch(aiCenter, /settings\?tab=aiSummary|Wren settings/);
   assert.doesNotMatch(aiCenter, /Property Peace data reviewed/);
-  assert.match(session, /const chatUnavailable = !aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| conversationLoading \|\| chatArchived/);
+  assert.match(session, /const permanentlyUnavailable = !aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| chatArchived/);
+  assert.match(session, /const chatUnavailable = permanentlyUnavailable \|\| conversationLoading \|\| routeSelectionPending/);
   assert.match(session, /const chatSendBlocked = chatUnavailable \|\| thinking/);
-  assert.match(session, /if \(!prompt \|\| chatUnavailable \|\| streamAbortRef\.current\) return/);
-  assert.match(session, /useWrenVoice\(\{\s+enabled: !chatUnavailable && !summaryLoading/);
+  assert.match(session, /if \(streamAbortRef\.current \|\| conversationLoading \|\| routeSelectionPending\) \{\s+return voiceMode \? \{ deferred: true/);
+  assert.match(session, /if \(chatUnavailable\) return voiceMode \?/);
+  assert.match(session, /useWrenVoice\(\{\s+enabled: !permanentlyUnavailable && !summaryLoading/);
   assert.match(aiCenter, /disabled=\{chatSendBlocked\}\s+onClick=\{\(\) => handleSend\(starter\.prompt\)\}/);
   assert.match(aiCenter, /disabled=\{!aiRuntimeReady \|\| !wrenReadiness\.canInvoke \|\| summaryLoading \|\| conversationLoading/);
   assert.match(aiCenter, /disabled=\{chatSendBlocked \|\| !input\.trim\(\)\}/);
@@ -200,8 +202,8 @@ test('Wren property scope is attached to the composer and opens a searchable men
   assert.match(sidebar, /const newChatPath = '\/landlord\/ai-center\?new=1'/);
   assert.match(launcher, /aria-label="New Wren chat"[^\n]*onClick=\{\(\) => startNewConversation\(\)\}/);
   assert.match(session, /initialSelectionPendingRef\.current = aiScopeEligible && !routeSelectionKey && !pagePropertyId/);
-  assert.match(session, /const contextPropertyId = activePropertyId == null && pageProperty \? pagePropertyId : null/);
-  assert.match(session, /propertyId: conversationId == null \? activePropertyId : null,\s+contextPropertyId,/);
+  assert.match(session, /const contextPropertyId = pagePropertyId/);
+  assert.match(session, /propertyId: conversationId == null \? selectedPropertyId : null,\s+contextPropertyId,\s+confirmedContextPropertyId,/);
 });
 
 test('starting a new popup chat shows and speaks the same assistant greeting', async () => {
@@ -221,12 +223,27 @@ test('Wren follows the current landlord maintenance detail and refreshes the aff
   ]);
   assert.match(session, /matchPath\('\/landlord\/maintenance\/:maintenanceId', location\.pathname\)\?\.params\.maintenanceId/);
   assert.match(session, /initialSelectionPendingRef\.current = aiScopeEligible && !routeSelectionKey && !pagePropertyId && !pageMaintenanceRequestId/);
-  assert.match(session, /scopeKey: JSON\.stringify\(\[aiScope\.scopeKey, activePropertyId, contextPropertyId, pageMaintenanceRequestId\]\)/);
+  assert.match(session, /scopeKey: JSON\.stringify\(\[aiScope\.scopeKey, selectedPropertyId, contextPropertyId, confirmedContextPropertyId,\s+propertyContextChoiceMessageId, pageMaintenanceRequestId, pageChecklistId, pageLeaseId, pageListingId, pageHandoffId\]\)/);
   assert.match(session, /contextMaintenanceRequestId: pageMaintenanceRequestId/);
   assert.match(session, /if \(!isCurrentScope\(\)\) return;[\s\S]*?if \(confirm && resultStatus\?\.toLowerCase\(\) === 'completed' && resultRoute\) \{\s*window\.dispatchEvent/);
   assert.match(maintenanceDetail, /detail\?\.organizationId === String\(organizationId\)\s*&& detail\.maintenanceRequestId === String\(maintenanceId\)/);
   assert.match(maintenanceDetail, /assignmentDrawerOpen \|\| scheduleDrawerOpen\) return;\s*void load\(\)/);
   assert.match(maintenanceList, /detail\?\.organizationId === String\(organizationId\)\) void refetch\(\)/);
+});
+
+test('Wren keeps its current chat when a landlord chooses the property already open', async () => {
+  const session = await source('contexts/WrenConversationContext.jsx');
+  const choiceStart = session.indexOf('const propertyChoice = propertyChoiceRef.current;');
+  const propertyChoice = session.slice(choiceStart, session.indexOf('const scopeRequest =', choiceStart));
+
+  assert.match(propertyChoice, /propertyContextChoiceMessageId = propertyChoice\.messageId/);
+  assert.ok(propertyChoice.includes('propertyContextOverrideRef.current = {'));
+  assert.doesNotMatch(propertyChoice, /clearConversation\(/);
+  assert.match(session, /confirmedContextPropertyId,\s+propertyContextChoiceMessageId,/);
+  assert.doesNotMatch(session, /propertyContextChoiceMessageId = override\.messageId/);
+  assert.match(session, /const serverConversationPropertyId = recordId\(readField\(response, 'conversationPropertyId', 'ConversationPropertyId'\)\)/);
+  assert.match(session, /acceptedPropertyChoice\?\.pagePropertyId === confirmedContextPropertyId/);
+  assert.match(session, /pendingConfirmation: \{ \.\.\.message\.pendingConfirmation, status: 'declined' \}/);
 });
 
 test('Wren floats in the launcher, welcome screen, and assistant replies and streams in one assistant row', async () => {

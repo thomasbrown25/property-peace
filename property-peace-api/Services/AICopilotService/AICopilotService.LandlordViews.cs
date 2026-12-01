@@ -2,6 +2,7 @@ using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Dtos.Lease;
 using brownstone_hub_api.Dtos.Payment;
 using brownstone_hub_api.Dtos.RentCollection;
+using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.WrenActions;
 using brownstone_hub_api.Services.Payments;
 using Microsoft.EntityFrameworkCore;
@@ -38,8 +39,11 @@ public partial class AICopilotService
     /// identifiers and are deliberately kept separate from model output and free-form links.
     /// </summary>
     private async Task<WrenChatResponseDto?> TryResolveLandlordViewAsync(
-        long organizationId, long userId, long? conversationPropertyId, string input, CancellationToken cancellationToken)
+        WrenConversation conversation, long? contextPropertyId, string input, CancellationToken cancellationToken)
     {
+        var organizationId = conversation.OrganizationId;
+        var userId = conversation.UserId;
+        var conversationPropertyId = conversation.PropertyId;
         var viewIntent = ViewNavigationIntent.Match(input);
         var explicitNavigation = viewIntent.Groups["explicit"].Success;
         var readsRecord = viewIntent.Success || SpecificReadIntent.IsMatch(input);
@@ -96,6 +100,7 @@ public partial class AICopilotService
             var response = new WrenChatResponseDto
             {
                 Content = $"Payment #{payment.Id} is {payment.Status}.",
+                ResolvedPaymentId = payment.Id,
                 ConversationTitle = "Payment details",
                 Navigation = viewIntent.Success ? new WrenNavigationDto { Route = route, Explicit = explicitNavigation } : null,
                 Sources = [BuildSource("rent-payments", DateTime.UtcNow)]
@@ -111,6 +116,13 @@ public partial class AICopilotService
         var page = cleanPageRequest.Success ? cleanPageRequest.Groups["page"].Value.ToLowerInvariant() : string.Empty;
         var collectionHistory = RentCollectionRequest.IsMatch(input) && LeaseHistoryRequest.IsMatch(input) && readsRecord && !mutationIntent;
 
+        if (!conversationPropertyId.HasValue && (page is "rent collection" or "leases" or "payments" or "rent payments" || collectionHistory))
+        {
+            var contextual = await ResolvePropertyReadFocusAsync(conversation, contextPropertyId, AsksAboutPortfolio(input), cancellationToken);
+            if (contextual.Error != null) return new() { Content = contextual.Error };
+            conversationPropertyId = contextual.Focus?.PropertyId;
+        }
+
         if (page == "rent collection" || collectionHistory)
         {
             if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadRentPayments, organizationId, userId, cancellationToken)).IsAvailable)
@@ -119,7 +131,7 @@ public partial class AICopilotService
             {
                 Content = collectionHistory ? "Here’s your recent rent collection history." : "Here’s your current rent collection status.",
                 ConversationTitle = "Rent collection",
-                Navigation = viewIntent.Success ? new() { Route = "/landlord/leases?view=overdue", Explicit = explicitNavigation } : null,
+                Navigation = viewIntent.Success ? new() { Route = PropertyFilteredRoute("/landlord/leases?view=overdue", conversationPropertyId), Explicit = explicitNavigation } : null,
                 Sources = [BuildSource(RentCollectionSourceKind, DateTime.UtcNow)]
             };
             if (collectionHistory)
@@ -140,8 +152,8 @@ public partial class AICopilotService
             return response;
         }
 
-        if (page == "leases") return await ReadLeaseListAsync(organizationId, userId, conversationPropertyId, explicitNavigation, cancellationToken);
-        if (page is "payments" or "rent payments") return await ReadRentPaymentListAsync(organizationId, userId, conversationPropertyId, explicitNavigation, cancellationToken);
+        if (page == "leases") return await ReadLeaseListAsync(organizationId, userId, conversationPropertyId, cancellationToken);
+        if (page is "payments" or "rent payments") return await ReadRentPaymentListAsync(organizationId, userId, conversationPropertyId, cancellationToken);
         if (explicitNavigation && page is ("properties" or "portfolio"))
             return new() { Content = "Opening your properties.", Navigation = new() { Route = "/landlord/properties", Explicit = true } };
 
@@ -248,7 +260,7 @@ public partial class AICopilotService
     }
 
     private async Task<WrenChatResponseDto?> ReadLeaseListAsync(long organizationId, long userId, long? propertyId,
-        bool explicitNavigation, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadLeasesApplications, organizationId, userId, cancellationToken)).IsAvailable) return null;
         var leases = await _dataContext.Leases.AsNoTracking()
@@ -261,7 +273,7 @@ public partial class AICopilotService
         {
             Content = leases.Count > 0 ? "Here are your most recent leases, with active leases first." : "I didn’t find any leases in this chat’s scope.",
             ConversationTitle = "Leases",
-            Navigation = new() { Route = "/landlord/leases", Explicit = explicitNavigation },
+            Navigation = new() { Route = PropertyTabRoute("/landlord/leases", propertyId, "leases"), Explicit = true },
             Sources = [BuildSource("leases-applications", DateTime.UtcNow)],
             Items = leases.Select(lease => new WrenResultItemDto
             {
@@ -273,7 +285,7 @@ public partial class AICopilotService
     }
 
     private async Task<WrenChatResponseDto?> ReadRentPaymentListAsync(long organizationId, long userId, long? propertyId,
-        bool explicitNavigation, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadRentPayments, organizationId, userId, cancellationToken)).IsAvailable) return null;
         var payments = await _dataContext.Payments.AsNoTracking()
@@ -287,7 +299,7 @@ public partial class AICopilotService
         {
             Content = payments.Count > 0 ? "Here are your most recent rent payments." : "I didn’t find any rent payments in this chat’s scope.",
             ConversationTitle = "Rent payments",
-            Navigation = new() { Route = "/landlord/finances?tab=payments", Explicit = explicitNavigation },
+            Navigation = new() { Route = PropertyTabRoute("/landlord/finances?tab=payments", propertyId, "payments"), Explicit = true },
             Sources = [BuildSource("rent-payments", DateTime.UtcNow)],
             Items = payments.Select(payment => new WrenResultItemDto
             {

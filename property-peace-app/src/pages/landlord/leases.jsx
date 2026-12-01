@@ -94,7 +94,9 @@ import { selectUserSettings } from 'store/user/user.selector';
 import useFetchRentCollection from 'hooks/useFetchRentCollection';
 import { tenantDocumentAPI } from 'api';
 import { getOldestUnpaidRentDueDate, normalizeRentBalance } from 'utils/rentBalance';
-import { leasesWorkspaceSearch, leasesWorkspaceTabFromSearch, leaseWorkspaceViewFromSearch } from 'utils/renterWorkspace';
+import {
+  leasesWorkspaceSearch, leasesWorkspaceTabFromSearch, leaseWorkspacePropertyIdFromSearch, leaseWorkspaceViewFromSearch
+} from 'utils/renterWorkspace';
 
 // Enhanced components
 import LeasesHeader from 'sections/landlord/leases/LeasesHeader';
@@ -517,15 +519,23 @@ export default function LeasesPage({ onEditLease }) {
   const loadedPropertiesOrganizationId = useSelector(selectPropertiesOrganizationId);
   const { currentOrganization } = useOrganization();
   const organizationId = currentOrganization?.id ?? currentOrganization?.Id ?? null;
-  const selectedProperty = useSelector(selectProperty);
-  const selectedUnit = useSelector(selectUnit);
+  const requestedPropertyId = leaseWorkspacePropertyIdFromSearch(searchParams);
+  const workspaceProperties = useMemo(() => {
+    if (!requestedPropertyId) return properties;
+    if (organizationId == null || String(loadedPropertiesOrganizationId) !== String(organizationId)) return [];
+    return (properties || []).filter((property) => String(property.id) === requestedPropertyId);
+  }, [requestedPropertyId, properties, organizationId, loadedPropertiesOrganizationId]);
+  const storedProperty = useSelector(selectProperty);
+  const storedUnit = useSelector(selectUnit);
+  const selectedProperty = requestedPropertyId ? workspaceProperties[0] ?? null : storedProperty;
+  const selectedUnit = requestedPropertyId ? null : storedUnit;
   const allPayments = useSelector(selectAllPayments);
   const userSettings = useSelector(selectUserSettings);
   const theme = useTheme();
   const isXs = useMediaQuery(theme.breakpoints.down('sm'));
   
   // Fetch rent collection data for metrics and rent status (lifetime scope to get all data)
-  const { summary: rentSummary, rentRecords, loading: rentCollectionLoading } = useFetchRentCollection(null, true);
+  const { rentRecords, loading: rentCollectionLoading } = useFetchRentCollection(requestedPropertyId, true, Boolean(requestedPropertyId));
   
   // Get context to update leases page loading state
   const { setLeasesLoading } = useDashboardLoading();
@@ -586,6 +596,22 @@ export default function LeasesPage({ onEditLease }) {
   const [filters, setFilters] = useState({
     status: [initialView]
   });
+  const pendingViewFromUrl = useRef(null);
+
+  const updatePropertyFilter = (property, resetView = false) => {
+    dispatch(setProperty(property));
+    dispatch(setUnit(null));
+    if (!requestedPropertyId) return;
+
+    const next = new URLSearchParams(searchParams);
+    if (property) next.set('propertyId', String(property.id));
+    else next.delete('propertyId');
+    if (resetView) {
+      next.delete('view');
+      if (next.get('tab') === 'history') next.delete('tab');
+    }
+    setSearchParams(next);
+  };
 
   useEffect(() => {
     const viewParam = searchParams.get('view');
@@ -599,6 +625,7 @@ export default function LeasesPage({ onEditLease }) {
     } else if (viewParam === null || viewParam === 'current') {
       nextView = 'current';
     }
+    pendingViewFromUrl.current = nextView ?? null;
     if (nextView) {
       setView(nextView);
       setFilters(prev => prev.status?.length === 1 && prev.status[0] === nextView
@@ -611,6 +638,9 @@ export default function LeasesPage({ onEditLease }) {
   useEffect(() => {
     if (filters.status && filters.status.length > 0) {
       const firstStatus = filters.status[0];
+      // Navigation can change the URL before the filter state from that render has caught up.
+      if (pendingViewFromUrl.current !== null && firstStatus !== pendingViewFromUrl.current) return;
+      pendingViewFromUrl.current = null;
       setView(firstStatus);
       const newSearchParams = new URLSearchParams(searchParams);
       if (firstStatus === 'current') {
@@ -740,10 +770,10 @@ export default function LeasesPage({ onEditLease }) {
 
   // --- Only persisted leases belong in this workspace; vacant units do not. ---
   const allLeases = useMemo(() => {
-    if (!properties) return [];
+    if (!workspaceProperties) return [];
     const leases = [];
 
-    properties.forEach((p) => {
+    workspaceProperties.forEach((p) => {
       p.units?.forEach((u) => {
         const unitLease = u.lease || u.Lease;
         if (!isPersistedLease(unitLease)) return;
@@ -762,7 +792,7 @@ export default function LeasesPage({ onEditLease }) {
       });
     });
     return leases;
-  }, [properties]);
+  }, [workspaceProperties]);
 
   // --- Filter by selected property (like Rent Collection) ---
   const filteredByProperty = useMemo(() => {
@@ -776,7 +806,9 @@ export default function LeasesPage({ onEditLease }) {
     const hasHistory = statusFilters.includes('history');
     
     // If history filter is active, use lease history instead of allLeases
-    const sourceLeases = hasHistory ? leaseHistory : filteredByProperty;
+    const sourceLeases = hasHistory
+      ? leaseHistory.filter((lease) => !requestedPropertyId || (selectedProperty && String(lease.propertyId) === requestedPropertyId))
+      : filteredByProperty;
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -828,7 +860,7 @@ export default function LeasesPage({ onEditLease }) {
       
       return matchesStatus;
     });
-  }, [filters.status, filteredByProperty, leaseHistory, rentRecords]);
+  }, [filters.status, filteredByProperty, leaseHistory, rentRecords, requestedPropertyId, selectedProperty]);
 
   // Handle metric card filter
   const handleMetricFilter = (key) => {
@@ -1036,8 +1068,9 @@ export default function LeasesPage({ onEditLease }) {
     filtered = filtered.filter((la) => la.hasStartedAgreement === true);
 
     // Filter by property
-    if (selectedProperty?.id) {
-      filtered = filtered.filter((la) => la.propertyId === selectedProperty.id);
+    const propertyId = requestedPropertyId ?? selectedProperty?.id;
+    if (propertyId != null) {
+      filtered = filtered.filter((la) => String(la.propertyId) === String(propertyId));
     }
 
     // Filter by unit
@@ -1053,7 +1086,7 @@ export default function LeasesPage({ onEditLease }) {
       const bUnit = b.unitName || '';
       return aUnit.localeCompare(bUnit);
     });
-  }, [leaseAgreements, agreementsOrganizationId, organizationId, selectedProperty, selectedUnit]);
+  }, [leaseAgreements, agreementsOrganizationId, organizationId, requestedPropertyId, selectedProperty, selectedUnit]);
 
   // Calculate metrics for Lease Agreements tab
   const leaseAgreementsMetrics = useMemo(() => {
@@ -1245,7 +1278,7 @@ export default function LeasesPage({ onEditLease }) {
       return endDate >= today && endDate <= ninetyDaysFromNow;
     });
 
-    const occupancyByProperty = (properties || []).map((property) => getPropertyOccupancy(property));
+    const occupancyByProperty = (workspaceProperties || []).map((property) => getPropertyOccupancy(property));
     const totalUnits = occupancyByProperty.reduce((sum, property) => sum + property.totalUnits, 0);
     const occupiedUnits = occupancyByProperty.reduce((sum, property) => sum + property.occupiedUnits, 0);
     const occupancy = totalUnits ? Math.round((occupiedUnits / totalUnits) * 100) : 0;
@@ -1261,7 +1294,7 @@ export default function LeasesPage({ onEditLease }) {
       occupiedUnits,
       totalUnits
     };
-  }, [allLeases, properties, rentRecords]);
+  }, [allLeases, workspaceProperties, rentRecords]);
 
   const handleTabChange = (event, newValue) => {
     // Determine slide direction based on tab movement
@@ -1420,8 +1453,7 @@ export default function LeasesPage({ onEditLease }) {
                       value={selectedProperty?.id || 'all'}
                       onChange={(event) => {
                         const property = event.target.value === 'all' ? null : (properties || []).find((item) => Number(item.id) === Number(event.target.value));
-                        dispatch(setProperty(property || null));
-                        dispatch(setUnit(null));
+                        updatePropertyFilter(property || null);
                       }}
                       inputProps={{ 'aria-label': 'Filter leases by property' }}
                       sx={{ ...filterControlSx, maxWidth: { md: 220 } }}
@@ -1453,14 +1485,13 @@ export default function LeasesPage({ onEditLease }) {
                   <Typography variant="body2" color="text.secondary" aria-live="polite">
                     {displayLeases.length} matching {displayLeases.length === 1 ? 'lease' : 'leases'}
                   </Typography>
-                  {(leaseSearch || filters.status?.[0] !== 'current' || selectedProperty || sortField !== 'status' || sortOrder !== 'asc') && (
+                  {(leaseSearch || filters.status?.[0] !== 'current' || selectedProperty || requestedPropertyId || sortField !== 'status' || sortOrder !== 'asc') && (
                     <Button
                       size="small"
                       onClick={() => {
                         setLeaseSearch('');
                         setFilters({ status: ['current'] });
-                        dispatch(setProperty(null));
-                        dispatch(setUnit(null));
+                        updatePropertyFilter(null, true);
                         setSortField('status');
                         setSortOrder('asc');
                       }}

@@ -1022,6 +1022,7 @@ services.AddScoped<
 
 // Listing Services
 services.AddScoped<brownstone_hub_api.Services.ListingService.IListingService, brownstone_hub_api.Services.ListingService.ListingService>();
+services.AddScoped<brownstone_hub_api.Services.ListingService.ListingPublicationWorkflow>();
 services.AddScoped<brownstone_hub_api.Services.ListingAIService.IListingAIService, brownstone_hub_api.Services.ListingAIService.ListingAIService>();
 
 // Task Services

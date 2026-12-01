@@ -30,6 +30,15 @@ test('rent overview overdue links initialize the lease list with the same overdu
   assert.equal(call('leaseWorkspaceViewFromSearch', '?view=unknown'), 'current');
 });
 
+test('lease navigation keeps a valid property scope across the Leases and Agreements tabs', () => {
+  const overdue = '?view=overdue&propertyId=101';
+  assert.equal(call('leaseWorkspacePropertyIdFromSearch', overdue), '101');
+  assert.equal(call('leaseWorkspacePropertyIdFromSearch', '?propertyId=0'), null);
+  assert.equal(call('leaseWorkspacePropertyIdFromSearch', '?propertyId=101%26view%3Doverdue'), null);
+  assert.equal(call('leasesWorkspaceSearch', 'agreements', overdue), '?tab=agreements&propertyId=101');
+  assert.equal(call('leasesWorkspaceSearch', 'leases', '?tab=agreements&propertyId=101'), '?propertyId=101');
+});
+
 test('renter profile tab accepts only the six supported URL keys', () => {
   for (const key of ['profile', 'leases', 'transactions', 'insurance', 'applications', 'requests']) {
     assert.equal(call('renterProfileTabFromSearch', `?tab=${key}`), key);

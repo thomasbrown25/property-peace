@@ -35,6 +35,11 @@ const formatCurrency = (amount) => new Intl.NumberFormat('en-US', {
 export default function RecordPaymentDrawer({ onSuccess }) {
   const drawer = useDrawer();
 
+  if (drawer.paymentAddInitialSelection?.wrenPayment) {
+    return <WrenPaymentReview payment={drawer.paymentAddInitialSelection.wrenPayment}
+      open={drawer.isOpenPaymentAdd} onClose={drawer.closePaymentAddDrawer} />;
+  }
+
   return (
     <RecordPaymentOverlay
       open={drawer.isOpenPaymentAdd}
@@ -46,6 +51,53 @@ export default function RecordPaymentDrawer({ onSuccess }) {
 }
 
 RecordPaymentDrawer.propTypes = { onSuccess: PropTypes.func };
+
+function WrenPaymentReview({ payment, open, onClose }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState('');
+  const titleId = useId();
+  useEffect(() => { setMessage(''); }, [payment.confirmationId]);
+
+  const resolve = async (confirm) => {
+    if (!payment.onResolve || submitting) return;
+    setSubmitting(true);
+    try {
+      setMessage(await payment.onResolve(confirm) || '');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ThemeAdaptiveDrawer open={open} onClose={onClose} anchor="right" aria-labelledby={titleId}
+      ModalProps={{ disableEnforceFocus: true }}
+      PaperProps={{ sx: { width: { xs: '100%', sm: DRAWER_WIDTH }, bgcolor: 'background.paper' } }}>
+      <Toolbar sx={{ px: 2.5, justifyContent: 'space-between' }}>
+        <Typography id={titleId} variant="h6">Record Payment</Typography>
+        <IconButton aria-label="Close" onClick={onClose}><CloseOutlined /></IconButton>
+      </Toolbar>
+      <Divider />
+      <Stack spacing={2} sx={{ p: 3 }}>
+        <Typography variant="subtitle1">{payment.propertyName || 'Selected property'}{payment.unitName ? ` · ${payment.unitName}` : ''}</Typography>
+        <Typography>Lease {payment.leaseId}</Typography>
+        <Typography>Amount {payment.amount == null ? '—' : formatCurrency(payment.amount)}</Typography>
+        <Typography>Payment date {payment.paymentDate ? new Date(`${payment.paymentDate}T12:00:00`).toLocaleDateString() : '—'}</Typography>
+        {payment.reference && <Typography>Reference {payment.reference}</Typography>}
+        <Typography color="text.secondary">{payment.isReadyForConfirmation
+          ? 'Say “confirm the change” or select Confirm payment to record it.'
+          : 'Tell Wren the missing details to continue.'}</Typography>
+        {message && <Alert severity="info">{message}</Alert>}
+        <Stack direction="row" spacing={1}>
+          <Button variant="contained" disabled={!payment.isReadyForConfirmation || !payment.onResolve || submitting}
+            onClick={() => resolve(true)}>Confirm payment</Button>
+          <Button onClick={payment.onResolve ? () => resolve(false) : onClose} disabled={submitting}>Cancel</Button>
+        </Stack>
+      </Stack>
+    </ThemeAdaptiveDrawer>
+  );
+}
+
+WrenPaymentReview.propTypes = { payment: PropTypes.object.isRequired, open: PropTypes.bool, onClose: PropTypes.func };
 
 export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelection = null, presentation = 'drawer' }) {
   const theme = useTheme();

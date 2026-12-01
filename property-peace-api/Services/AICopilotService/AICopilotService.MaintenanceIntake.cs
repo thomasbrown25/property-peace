@@ -158,6 +158,8 @@ public partial class AICopilotService
         var unitLabel = draft.UnitId is long unitId
             ? SafeMaintenanceLabel(units.Single(unit => unit.Id == unitId).Name) ?? "Selected unit"
             : "Whole property";
+        var site = draft.UnitId.HasValue ? $"{unitLabel} at {propertyLabel}" : propertyLabel;
+        var issueLabel = SafeMaintenanceLabel(draft.Issue);
         var confirmation = new WrenActionConfirmation
         {
             OrganizationId = organizationId, UserId = userId, ConversationId = conversation.Id,
@@ -171,7 +173,9 @@ public partial class AICopilotService
         };
         return new WrenMaintenanceTurn(new WrenChatResponseDto
         {
-            Content = "I’ve drafted the request. Review the property, unit, and issue below, then confirm to create it.",
+            Content = issueLabel == null
+                ? $"I’ve drafted a maintenance request for {site}. Review the issue before confirming."
+                : $"Create a maintenance request for {site} about {issueLabel}?",
             ConversationTitle = "Maintenance request",
             Items = [new() { Title = "Property", Detail = propertyLabel }, new() { Title = "Unit", Detail = unitLabel },
                 new() { Title = "Issue", Detail = draft.Issue }]
