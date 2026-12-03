@@ -4,6 +4,16 @@ import { readFile } from 'node:fs/promises';
 
 const read = (name) => readFile(new URL(name, import.meta.url), 'utf8');
 
+test('the rent collection card uses the grace balance for its warning label and progress colors', async () => {
+  const header = await read('./PropertyHeader.jsx');
+  assert.match(header, /getPropertyRentBalance\(propertyId, rentRecords, !collectionAvailable\)/);
+  const graceLabel = header.match(/showingGrace && \(\s*<Typography[^\n]*palette\.warning\.[^\n]*>([\s\S]*?)<\/Typography>/);
+  assert.ok(graceLabel, 'the grace-period label uses the warning text color');
+  assert.match(graceLabel[1], /<Box component="span" sx=\{\{ color: 'error\.main' \}\}>Overdue<\/Box> · In grace period/);
+  assert.match(header, /showingGrace\s*\? alpha\(theme\.palette\.warning\.main, 0\.24\)/);
+  assert.match(header, /showingGrace \? 'warning\.light' : 'brand\.teal'/);
+});
+
 test('property breadcrumbs and Actions share a row above equal-height hero and rent cards', async () => {
   const header = await read('./PropertyHeader.jsx');
   const actions = await read('./PropertyActions.jsx');
@@ -18,7 +28,7 @@ test('property breadcrumbs and Actions share a row above equal-height hero and r
   assert.match(header, /<Grid size=\{\{ xs: 12, md: 5 \}\}>\s*<Stack[^>]*height: '100%'/);
 });
 
-test('property Actions shows all seven options with icons and descriptions in a right-side drawer', async () => {
+test('property Actions shows all eight options with icons and descriptions in a right-side drawer', async () => {
   const source = await read('./PropertyActions.jsx');
   const drawer = await read('../../../components/drawers/shared/ActionsDrawer.jsx');
   const overview = await read('./PropertyOverview.jsx');
@@ -29,6 +39,7 @@ test('property Actions shows all seven options with icons and descriptions in a 
     ['edit', 'Edit property'],
     ['leaseAdd', 'Create a lease'],
     ['leases', 'View leases'],
+    ['checklists', 'Checklists and condition reports'],
     ['dollarCircle', 'Record a payment'],
     ['maintenance', 'Create a maintenance ticket'],
     ['uploadDocument', 'Upload a document'],

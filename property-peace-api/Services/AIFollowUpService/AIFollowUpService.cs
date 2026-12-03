@@ -833,35 +833,19 @@ namespace brownstone_hub_api.Services.AIFollowUpService
             string organizationName)
         {
             var formattedMessage = NormalizeEmailBody(message, context, tenantName);
-            var encodedBody = WebUtility.HtmlEncode(formattedMessage).Replace("\n", "<br>");
+            var encodedBody = WebUtility.HtmlEncode(formattedMessage).ReplaceLineEndings("<br>");
             var encodedOrganizationName = WebUtility.HtmlEncode(organizationName);
 
-            return $@"
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset='utf-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-</head>
-<body style='font-family: -apple-system, BlinkMacSystemFont, ""Segoe UI"", Roboto, ""Helvetica Neue"", Arial, sans-serif; line-height: 1.6; color: #333333; background-color: #f5f5f5; margin: 0; padding: 20px;'>
-    <div style='max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1);'>
-        <div style='background-color: #ffffff; padding: 24px 30px; text-align: center; border-bottom: 1px solid #e8e8e8;'>
-            <img src='https://propertypeace.io/images/logos/property-peace-dark.png' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto;' />
-        </div>
-        <div style='padding: 36px 30px; background-color: #ffffff;'>
-            <div style='font-size: 15px; color: #4a4a4a; line-height: 1.6;'>{encodedBody}</div>
-            <div style='margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0e0e0; font-size: 15px; color: #4a4a4a;'>
-                <div>Best regards,</div>
-                <div style='font-weight: 600; color: #042238; margin-top: 4px;'>{encodedOrganizationName} Team</div>
-            </div>
-        </div>
-        <div style='background-color: #102C29; padding: 28px 30px; text-align: center;'>
-            <p style='color: #E1EFE8; font-size: 12px; margin: 0;'>This is an automated notification from Property Peace.</p>
-            <p style='color: #E1EFE8; font-size: 12px; margin: 8px 0 0;'>You can manage your notification preferences in your account settings.</p>
-        </div>
-    </div>
-</body>
-</html>";
+            var signature = $"""
+                <div style='margin-top: 24px; padding-top: 20px; border-top: 1px solid #D9E5DD;'>
+                    <div>Best regards,</div>
+                    <div style='font-weight: 600; color: #102C29; margin-top: 4px;'>{encodedOrganizationName} Team</div>
+                </div>
+                """;
+            var footer = PropertyPeaceEmailLayout.FooterNote("This is an automated notification from Property Peace.")
+                + PropertyPeaceEmailLayout.FooterNote("You can manage your notification preferences in your account settings.");
+
+            return PropertyPeaceEmailLayout.Render(PropertyPeaceEmailLayout.Paragraph(encodedBody) + signature, footer);
         }
 
         public async Task<ServiceResponse<object>> SendWithMessagesAsync(
@@ -902,7 +886,8 @@ namespace brownstone_hub_api.Services.AIFollowUpService
                 var organizationName = await GetOrganizationNameAsync(organizationId);
                 var emailHtml = context != null
                     ? BuildEmailHtml(emailMessage, context, tenantInfo.Name, organizationName)
-                    : emailMessage;
+                    : PropertyPeaceEmailLayout.Render(PropertyPeaceEmailLayout.Paragraph(
+                        WebUtility.HtmlEncode(emailMessage).ReplaceLineEndings("<br>")));
                 var emailPlainText = context != null
                     ? BuildEmailPlainText(emailMessage, context, tenantInfo.Name, organizationName)
                     : emailMessage;

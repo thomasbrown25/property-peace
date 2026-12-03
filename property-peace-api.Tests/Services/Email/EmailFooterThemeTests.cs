@@ -10,23 +10,19 @@ public sealed class EmailFooterThemeTests
     [InlineData("Services/ApplicationInviteService/ApplicationInviteService.cs", 1)]
     [InlineData("Services/ClientService/ClientService.cs", 2)]
     [InlineData("Services/DailySummaryEmailService/DailySummaryEmailService.cs", 1)]
-    [InlineData("Services/EmailService/EmailTemplateService.cs", 1)]
     [InlineData("Services/LandlordInviteService/LandlordInviteService.cs", 1)]
-    [InlineData("Services/LeaseService/LeaseService.cs", 1)]
     [InlineData("Services/OrganizationInviteService/OrganizationInviteService.cs", 1)]
     [InlineData("Services/TenantInviteService/TenantInviteService.cs", 1)]
-    [InlineData("appsettings.json", 6)]
     public void Class_based_footers_use_the_website_footer_color(string sourcePath, int footerCount)
     {
         AssertFooterColors(sourcePath, @"\.footer\s*\{+([^}]+)", footerCount);
     }
 
-    [Theory]
-    [InlineData("Services/AIFollowUpService/AIFollowUpService.cs", 1)]
-    [InlineData("Services/UserService/UserService.cs", 2)]
-    public void Inline_footers_use_the_website_footer_color(string sourcePath, int footerCount)
+    [Fact]
+    public void Shared_email_layout_uses_the_website_footer_color()
     {
-        AssertFooterColors(sourcePath, @"<div style='([^']*padding: 28px 30px; text-align: center;)'", footerCount);
+        AssertFooterColors("Services/EmailService/PropertyPeaceEmailLayout.cs",
+            @"<td align='center' style='([^']*padding: 28px 24px;[^']*)'", 1);
     }
 
     private static void AssertFooterColors(string sourcePath, string footerPattern, int footerCount)

@@ -549,21 +549,21 @@ namespace brownstone_hub_api.Services.DailySummaryEmailService
   <meta charset='utf-8'>
   <meta name='viewport' content='width=device-width, initial-scale=1.0'>
   <style>
-    body { margin:0; padding:0; background:#f4f4f3; color:#3f454d; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif; }
-    .outer { width:100%; background:#f4f4f3; padding:28px 0; }
+    body { margin:0; padding:0; background:#f5f5f5; color:#24343A; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif; }
+    .outer { width:100%; background:#f5f5f5; padding:28px 0; }
     .wrap { max-width:680px; margin:0 auto; background:#ffffff; border-radius:10px; overflow:hidden; }
-    .logo { padding:34px 28px 30px; text-align:center; background:#ffffff; border-bottom:1px solid #e8ecef; }
+    .logo { padding:24px 28px; text-align:center; background:#ffffff; border-bottom:1px solid #D9E5DD; }
     .logo img { width:190px; max-width:70%; height:auto; display:inline-block; }
     .content { padding:34px 42px 38px; font-size:16px; line-height:1.65; }
     .eyebrow { margin:0 0 8px; color:#64707c; font-size:13px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
-    h1 { margin:0 0 18px; color:#15212d; font-size:26px; line-height:1.25; font-weight:700; }
-    h2 { margin:30px 0 12px; color:#15212d; font-size:18px; line-height:1.35; }
+    h1 { margin:0 0 18px; color:#102C29; font-size:26px; line-height:1.25; font-weight:700; }
+    h2 { margin:30px 0 12px; color:#102C29; font-size:18px; line-height:1.35; }
     p { margin:0 0 18px; }
     .snapshot { margin:20px 0 26px; }
     .card { background:#f8faf9; border:1px solid #e5ebe8; border-radius:10px; padding:16px 18px; margin:0 0 10px; }
-    .card strong { display:block; color:#1464cc; font-size:24px; line-height:1; margin-bottom:8px; }
+    .card strong { display:block; color:#247568; font-size:24px; line-height:1; margin-bottom:8px; }
     .activity-card { border-radius:10px; padding:14px 16px; margin:0 0 10px; }
-    .activity-card strong { color:#15212d; }
+    .activity-card strong { color:#102C29; }
     .agenda-card { background:#f8faf9; border:1px solid #e5ebe8; }
     .payment-card { background:#f3faf5; border:1px solid #cfe8d6; }
     .lease-card.warning { background:#fff8e6; border:1px solid #f1d38a; color:#5f4508; }

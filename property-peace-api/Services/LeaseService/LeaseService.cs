@@ -1794,42 +1794,19 @@ namespace brownstone_hub_api.Services.LeaseService
 
                 // Create email subject and body
                 var subject = $"You've Been Added to a Lease - {propertyRef}";
-                var htmlBody = $@"
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset='utf-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-    <style>
-        body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-        .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-        .header {{ background-color: #4A90E2; color: white; padding: 20px; text-align: center; }}
-        .content {{ padding: 20px; background-color: #f9f9f9; }}
-        .button {{ display: inline-block; padding: 12px 24px; background-color: #4A90E2; color: white; text-decoration: none; border-radius: 4px; margin: 20px 0; }}
-        .footer {{ background-color: #102C29; text-align: center; padding: 20px; color: #E1EFE8; font-size: 12px; }}
-    </style>
-</head>
-<body>
-    <div class='container'>
-        <div class='header'>
-            <h2>New Lease Added</h2>
-        </div>
-        <div class='content'>
-            <p>Hello {tenantName},</p>
-            <p><strong>{landlordName}</strong>{(string.IsNullOrEmpty(landlordEmail) ? "" : $" ({landlordEmail})")} has added you to a lease for <strong>{propertyRef}</strong>.</p>
-            <p>Click the link below to view your lease details:</p>
-            <p style='text-align: center;'>
-                <a href='{viewLeaseUrl}' class='button'>View Lease</a>
-            </p>
-            <p>You can now access lease information, payment history, and submit maintenance requests for this property.</p>
-            <p>If you have any questions, please contact {landlordName}.</p>
-        </div>
-        <div class='footer'>
-            <p>This is an automated email from Property Peace. Please do not reply to this message.</p>
-        </div>
-    </div>
-</body>
-</html>";
+                var encodedTenantName = System.Net.WebUtility.HtmlEncode(tenantName);
+                var encodedLandlordName = System.Net.WebUtility.HtmlEncode(landlordName);
+                var encodedLandlordEmail = System.Net.WebUtility.HtmlEncode(landlordEmail);
+                var encodedPropertyRef = System.Net.WebUtility.HtmlEncode(propertyRef);
+                var htmlBody = PropertyPeaceEmailLayout.Render(
+                    PropertyPeaceEmailLayout.Heading("New Lease Added") +
+                    PropertyPeaceEmailLayout.Paragraph($"Hello {encodedTenantName},") +
+                    PropertyPeaceEmailLayout.Paragraph($"<strong>{encodedLandlordName}</strong>{(string.IsNullOrEmpty(landlordEmail) ? "" : $" ({encodedLandlordEmail})")} has added you to a lease for <strong>{encodedPropertyRef}</strong>.") +
+                    PropertyPeaceEmailLayout.Paragraph("Use the button below to view your lease details.") +
+                    PropertyPeaceEmailLayout.Button(viewLeaseUrl, "View Lease") +
+                    PropertyPeaceEmailLayout.Paragraph("You can now access lease information, payment history, and submit maintenance requests for this property.") +
+                    PropertyPeaceEmailLayout.Paragraph($"If you have any questions, please contact {encodedLandlordName}."),
+                    PropertyPeaceEmailLayout.FooterNote("This is an automated email from Property Peace. Please do not reply to this message."));
 
                 var plainTextBody = $@"
 Hello {tenantName},

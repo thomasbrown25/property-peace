@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getPropertyOverdueRent, getPropertyRentDueDate } from './ownerHome.js';
+import { getPropertyRentBalance } from './leaseHeaderSummary.js';
 
 test('property overdue rent aggregates canonical balances without double-counting current rent', () => {
   assert.equal(getPropertyOverdueRent('1', [
@@ -18,6 +19,26 @@ test('overdue status uses the collection fallback and excludes rent that is not 
   assert.equal(getPropertyOverdueRent(1, []), 0);
   assert.equal(getPropertyOverdueRent(1, [], true), null);
   assert.equal(getPropertyOverdueRent(1, null), null);
+});
+
+test('dashboard reports accrued rent still in grace separately from overdue rent', () => {
+  const december = { propertyId: 1, rentDue: 1200, overdueAmount: 0, currentMonthExpected: 1200, currentMonthCollected: 0 };
+  assert.deepEqual(getPropertyRentBalance(1, [december]), { overdue: 0, inGrace: 1200 });
+  assert.deepEqual(getPropertyRentBalance(1, [{ ...december, overdueAmount: 1200 }]), { overdue: 1200, inGrace: 0 });
+  assert.deepEqual(getPropertyRentBalance(1, [
+    december,
+    { PropertyId: 1, RentDue: 800, OverdueAmount: 500 },
+    { PropertyId: 2, RentDue: 900, OverdueAmount: 0 }
+  ]), { overdue: 500, inGrace: 1500 });
+});
+
+test('dashboard does not treat scheduled or already paid rent as in grace', () => {
+  assert.deepEqual(getPropertyRentBalance(1, [
+    { propertyId: 1, rentDue: 0, currentMonthExpected: 1200, currentMonthCollected: 0 },
+    { propertyId: 1, rentDue: 0, currentMonthExpected: 1200, currentMonthCollected: 1200 },
+    { propertyId: 1, rentAmount: 1200 }
+  ]), { overdue: 0, inGrace: 0 });
+  assert.equal(getPropertyRentBalance(1, [], true), null);
 });
 
 test('dashboard next rent due uses the earliest upcoming property date even when an older installment remains unpaid', () => {
@@ -39,4 +60,9 @@ test('home places due date after rent status and replaces operations', () => {
   assert.match(home, /getPropertyRentDueDate\(property\.id/);
   assert.doesNotMatch(home, /PropertyOperations/);
   assert.match(home, /Rent data unavailable/);
+});
+
+test('dashboard grace-period status uses the shorter label and warning text', () => {
+  const home = readFileSync(new URL('../sections/landlord/dashboard/OwnerTodayHome.jsx', import.meta.url), 'utf8');
+  assert.match(home, /inGrace > 0 && <Typography[^\n]*palette\.warning\.[^\n]*\$\{graceMoney\.format\(inGrace\)\} grace period/);
 });

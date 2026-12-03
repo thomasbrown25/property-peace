@@ -16,9 +16,11 @@ import OwnerQuickActions from './OwnerQuickActions';
 import OwnerRentOverview from './OwnerRentOverview';
 import OwnerSetupTodos from './OwnerSetupTodos';
 import { dashboardEntranceDelay, dashboardRaisedRowSx, dashboardRowLiftSx, dashboardRowLinkSx, dashboardSlideDownSx } from './dashboardEntrance.mjs';
-import { getOwnerAttentionItems, getOwnerProperties, getPropertyMonthRent, getPropertyOverdueRent, getPropertyRentDueDate } from 'utils/ownerHome';
+import { getOwnerAttentionItems, getOwnerProperties, getPropertyMonthRent, getPropertyRentDueDate } from 'utils/ownerHome';
+import { getPropertyRentBalance } from 'utils/leaseHeaderSummary';
 
 const money = (value) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value);
+const graceMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', trailingZeroDisplay: 'stripIfInteger' });
 const columns = 'minmax(190px, 1.3fr) minmax(220px, 1.75fr) minmax(110px, .8fr) minmax(150px, 1fr)';
 const propertyRowLimit = 8;
 
@@ -113,9 +115,11 @@ export default function OwnerTodayHome({
               </Box>
               {places.slice(0, propertyRowLimit).map((property, index) => {
                 const propertyIcon = property.isSingleUnit ? 'house' : 'properties';
-                const rent = getPropertyMonthRent(property.id, rentRecords, rentError || !rentReady);
-                const overdue = getPropertyOverdueRent(property.id, rentRecords, rentError || !rentReady);
-                const dueDate = getPropertyRentDueDate(property.id, rentRecords, rentError || !rentReady);
+                const rentUnavailable = rentError || !rentReady;
+                const rent = getPropertyMonthRent(property.id, rentRecords, rentUnavailable);
+                const rentBalance = getPropertyRentBalance(property.id, rentRecords, rentUnavailable);
+                const { overdue = 0, inGrace = 0 } = rentBalance ?? {};
+                const dueDate = getPropertyRentDueDate(property.id, rentRecords, rentUnavailable);
                 return (
                   <Box
                     component={RouterLink}
@@ -173,9 +177,13 @@ export default function OwnerTodayHome({
                     </Box>
                     <Box>
                       <Typography sx={{ display: { xs: 'block', xl: 'none' }, mb: 0.5, fontSize: '0.66rem', fontWeight: 750, textTransform: 'uppercase', color: 'text.secondary' }}>Rent status</Typography>
-                      <Typography sx={{ fontSize: '0.8rem', fontWeight: overdue > 0 ? 650 : 400, color: overdue > 0 ? 'error.main' : 'text.secondary' }}>
-                        {overdue === null ? (rentError ? 'Rent data unavailable' : 'Loading rent…') : overdue > 0 ? `${money(overdue)} overdue` : property.activeLeaseCount === 0 ? 'No lease' : 'Up to date'}
-                      </Typography>
+                      {overdue > 0 && <Typography sx={{ fontSize: '0.8rem', fontWeight: 650, color: 'error.main' }}>{`${money(overdue)} overdue`}</Typography>}
+                      {inGrace > 0 && <Typography sx={{ fontSize: '0.8rem', color: theme.palette.mode === 'dark' ? theme.palette.warning.light : theme.palette.warning.dark }}>{`${graceMoney.format(inGrace)} grace period`}</Typography>}
+                      {overdue === 0 && inGrace === 0 && (
+                        <Typography sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>
+                          {!rentBalance ? (rentError ? 'Rent data unavailable' : 'Loading rent…') : property.activeLeaseCount === 0 ? 'No lease' : 'Up to date'}
+                        </Typography>
+                      )}
                     </Box>
                     <Box>
                       <Typography sx={{ display: { xs: 'block', xl: 'none' }, mb: 0.5, fontSize: '0.66rem', fontWeight: 750, textTransform: 'uppercase', color: 'text.secondary' }}>Next rent due</Typography>

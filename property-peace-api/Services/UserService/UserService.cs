@@ -3605,7 +3605,6 @@ namespace brownstone_hub_api.Services.UserService
         private (string htmlBody, string plainTextBody) GenerateWelcomeEmailContent(string firstName, string signature, bool isPersonal)
         {
             string plainTextBody;
-            string htmlBody;
 
             if (isPersonal)
             {
@@ -3618,40 +3617,7 @@ I'm the founder. I built Property Peace after watching too many landlords manage
 
 If something isn't working right or you want to see a feature added, just reach out. I handle technical issues directly and I'm always listening on the product side. A lot of what's in the platform came from conversations with landlords just like you.
 
-Feel free to reach out using the contact details in the signature below — I read everything.
-
-{signature}";
-
-                htmlBody = $@"<!DOCTYPE html>
-<html>
-<head>
-    <meta charset='utf-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-</head>
-<body style='font-family: -apple-system, BlinkMacSystemFont, ""Segoe UI"", Roboto, ""Helvetica Neue"", Arial, sans-serif; line-height: 1.6; color: #333333; background-color: #f5f5f5; margin: 0; padding: 20px;'>
-    <div style='max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1);'>
-        <div style='background-color: #ffffff; padding: 24px 30px; text-align: center; border-bottom: 1px solid #e8e8e8;'>
-            <img src='https://propertypeace.io/images/logos/property-peace-dark.png' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto;' />
-        </div>
-        <div style='padding: 36px 30px; background-color: #ffffff;'>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>Hi {firstName},</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>Thanks for signing up — really glad you're here.</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>I'm the founder. I built Property Peace after watching too many landlords manage everything across spreadsheets, text threads, and sticky notes. It doesn't have to be that complicated.</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>If something isn't working right or you want to see a feature added, just reach out. I handle technical issues directly and I'm always listening on the product side. A lot of what's in the platform came from conversations with landlords just like you.</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>Feel free to reach out using the contact details in the signature below — I read everything.</p>
-            <div style='margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0e0e0; font-size: 14px; color: #666666; white-space: pre-line;'>{signature}</div>
-        </div>
-        <div style='background-color: #102C29; padding: 28px 30px; text-align: center;'>
-            <div style='margin-bottom: 14px;'>
-                <a href='https://propertypeace.io' style='color: #ffffff; text-decoration: none; font-size: 13px; margin: 0 12px; opacity: 0.9;'>Website</a>
-                <a href='https://x.com/BrownstoneHubCo' style='color: #ffffff; text-decoration: none; font-size: 13px; margin: 0 12px; opacity: 0.9;'>Twitter / X</a>
-                <a href='https://www.instagram.com/propertypeace.io/' style='color: #ffffff; text-decoration: none; font-size: 13px; margin: 0 12px; opacity: 0.9;'>Instagram</a>
-            </div>
-            <p style='color: #B9E4CB; font-size: 11px; margin: 0;'>© 2026 Property Peace. All rights reserved.</p>
-        </div>
-    </div>
-</body>
-</html>";
+Feel free to reach out using the contact details in the signature below — I read everything.";
             }
             else
             {
@@ -3664,43 +3630,20 @@ We built this for landlords who are tired of managing everything across spreadsh
 
 If something isn't working the way you expect, or you have an idea for something you'd like to see, let us know. We work directly with landlords on technical issues and take feature requests seriously. A lot of what's already in the platform started as a request from someone in your position.
 
-You can use the Feedback page inside the portal or reach out using the contact details in the signature below.
-
-{signature}";
-
-                htmlBody = $@"<!DOCTYPE html>
-<html>
-<head>
-    <meta charset='utf-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-</head>
-<body style='font-family: -apple-system, BlinkMacSystemFont, ""Segoe UI"", Roboto, ""Helvetica Neue"", Arial, sans-serif; line-height: 1.6; color: #333333; background-color: #f5f5f5; margin: 0; padding: 20px;'>
-    <div style='max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1);'>
-        <div style='background-color: #ffffff; padding: 24px 30px; text-align: center; border-bottom: 1px solid #e8e8e8;'>
-            <img src='https://propertypeace.io/images/logos/property-peace-dark.png' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto;' />
-        </div>
-        <div style='padding: 36px 30px; background-color: #ffffff;'>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>Hi {firstName},</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>Thanks for signing up for Property Peace.</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>We built this for landlords who are tired of managing everything across spreadsheets and group chats. The goal is to keep it simple — properties, tenants, leases, maintenance, and finances all in one place.</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>If something isn't working the way you expect, or you have an idea for something you'd like to see, let us know. We work directly with landlords on technical issues and take feature requests seriously. A lot of what's already in the platform started as a request from someone in your position.</p>
-            <p style='font-size: 15px; color: #4a4a4a; margin-bottom: 16px;'>You can use the <strong>Feedback</strong> page inside the portal or reach out using the contact details in the signature below.</p>
-            <div style='margin-top: 30px; padding-top: 20px; border-top: 1px solid #e0e0e0; font-size: 14px; color: #666666; white-space: pre-line;'>{signature}</div>
-        </div>
-        <div style='background-color: #102C29; padding: 28px 30px; text-align: center;'>
-            <div style='margin-bottom: 14px;'>
-                <a href='https://propertypeace.io' style='color: #ffffff; text-decoration: none; font-size: 13px; margin: 0 12px; opacity: 0.9;'>Website</a>
-                <a href='https://x.com/BrownstoneHubCo' style='color: #ffffff; text-decoration: none; font-size: 13px; margin: 0 12px; opacity: 0.9;'>Twitter / X</a>
-                <a href='https://www.instagram.com/propertypeace.io/' style='color: #ffffff; text-decoration: none; font-size: 13px; margin: 0 12px; opacity: 0.9;'>Instagram</a>
-            </div>
-            <p style='color: #B9E4CB; font-size: 11px; margin: 0;'>© 2026 Property Peace. All rights reserved.</p>
-        </div>
-    </div>
-</body>
-</html>";
+You can use the Feedback page inside the portal or reach out using the contact details in the signature below.";
             }
 
-            return (htmlBody, plainTextBody);
+            var welcomeHtml = string.Concat(plainTextBody.ReplaceLineEndings("\n")
+                .Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+                .Select(paragraph => PropertyPeaceEmailLayout.Paragraph(
+                    System.Net.WebUtility.HtmlEncode(paragraph).Replace("Feedback page", "<strong>Feedback</strong> page", StringComparison.Ordinal))));
+            var signatureHtml = $"<div style='margin-top: 24px; padding-top: 20px; border-top: 1px solid #D9E5DD; font-size: 14px; color: #24343A;'>{System.Net.WebUtility.HtmlEncode(signature).ReplaceLineEndings("<br>")}</div>";
+            var footer = PropertyPeaceEmailLayout.FooterLink(PropertyPeaceEmailLayout.WebsiteUrl, "Website")
+                + "&nbsp;&nbsp;&nbsp;" + PropertyPeaceEmailLayout.FooterLink("https://x.com/BrownstoneHubCo", "Twitter / X")
+                + "&nbsp;&nbsp;&nbsp;" + PropertyPeaceEmailLayout.FooterLink("https://www.instagram.com/propertypeace.io/", "Instagram")
+                + "<p style='color: #B9E4CB; font-size: 11px; margin: 14px 0 0;'>© 2026 Property Peace. All rights reserved.</p>";
+
+            return (PropertyPeaceEmailLayout.Render(welcomeHtml + signatureHtml, footer), plainTextBody + "\n\n" + signature);
         }
 
         private async Task SendWelcomeEmailAsync(LoadUserDto newUser)

@@ -263,10 +263,11 @@ Property Peace Team
             box-shadow: 0 2px 4px rgba(0,0,0,0.1);
         }}
         .header {{
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: #ffffff;
-            padding: 40px 30px;
+            background-color: #ffffff;
+            color: #102C29;
+            padding: 24px 30px;
             text-align: center;
+            border-bottom: 1px solid #D9E5DD;
         }}
         .header h1 {{
             font-size: 28px;
@@ -293,7 +294,7 @@ Property Peace Team
         .button {{
             display: inline-block;
             padding: 14px 32px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #247568 0%, #1B5D53 100%);
             color: #ffffff;
             text-decoration: none;
             border-radius: 6px;
@@ -316,7 +317,7 @@ Property Peace Team
         }}
         .features li:before {{
             content: '✓ ';
-            color: #667eea;
+            color: #247568;
             font-weight: bold;
             margin-right: 8px;
         }}
@@ -332,6 +333,7 @@ Property Peace Team
 <body>
     <div class='email-wrapper'>
         <div class='header'>
+            <img src='{PropertyPeaceEmailLayout.LogoUrl}' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto 16px;' />
             <h1>Welcome to Property Peace</h1>
         </div>
         <div class='content'>

@@ -1,49 +1,63 @@
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 
 // material-ui
-import { Grid } from '@mui/material';
+import { Box } from '@mui/material';
+import { Link } from '@mui/material';
 import { Stack } from '@mui/material';
 import { Typography } from '@mui/material';
-import { Button } from '@mui/material';
+import { alpha } from '@mui/material/styles';
+import { ArrowLeftOutlined, LockOutlined } from '@ant-design/icons';
 
 // project imports
+import { APP_AUTH, AuthProvider } from 'config';
 import useAuth from 'hooks/useAuth';
 import AuthWrapper from 'sections/auth/AuthWrapper';
 import AuthForgotPassword from 'sections/auth/jwt/AuthForgotPassword';
-import { authSecondaryButtonSx } from 'sections/auth/jwt/authFormStyles';
 
 // ================================|| JWT - FORGOT PASSWORD ||================================ //
 
 export default function ForgotPassword() {
   const { isLoggedIn } = useAuth();
-  const navigate = useNavigate();
-
-  const [searchParams] = useSearchParams();
-  const auth = searchParams.get('auth'); // get auth and set route based on that
-
-  const handleBackToLogin = () => {
-    const loginPath = isLoggedIn ? '/auth/login' : auth ? `/${auth}/login?auth=jwt` : '/login';
-    navigate(loginPath);
-  };
+  const loginPath = isLoggedIn ? '/auth/login' : APP_AUTH === AuthProvider.JWT ? '/login' : '/jwt/login?auth=jwt';
 
   return (
-    <AuthWrapper>
-      <Grid container spacing={3}>
-        <Grid size={12}>
-          <Stack
-            direction="row"
-            sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5, mb: { xs: -0.5, sm: 0.5 } }}
+    <AuthWrapper focused>
+      <Stack spacing={3} sx={{ width: '100%', maxWidth: 440, mx: 'auto' }}>
+        <Box>
+          <Box
+            aria-hidden="true"
+            sx={(theme) => ({
+              display: 'grid',
+              placeItems: 'center',
+              width: 52,
+              height: 52,
+              borderRadius: '14px',
+              bgcolor: alpha(theme.palette.primary.main, 0.12),
+              color: 'primary.main',
+              fontSize: 24,
+              mb: 2.5
+            })}
           >
-            <Typography variant="h3">Forgot Password</Typography>
-            <Button disableElevation size="large" variant="outlined" onClick={handleBackToLogin} sx={authSecondaryButtonSx}>
-              Back to login
-            </Button>
-          </Stack>
-        </Grid>
-        <Grid size={12}>
-          <AuthForgotPassword />
-        </Grid>
-      </Grid>
+            <LockOutlined />
+          </Box>
+          <Typography variant="h1" sx={{ fontSize: { xs: '1.875rem', sm: '2.375rem' }, letterSpacing: '-0.025em' }}>
+            Forgot your password?
+          </Typography>
+          <Typography color="text.secondary" sx={{ mt: 1.25, lineHeight: 1.6 }}>
+            Enter the email address you use for Property Peace to request a password reset link.
+          </Typography>
+        </Box>
+        <AuthForgotPassword />
+        <Link
+          component={RouterLink}
+          to={loginPath}
+          underline="hover"
+          sx={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'center', gap: 1, minHeight: 44, fontWeight: 600 }}
+        >
+          <ArrowLeftOutlined aria-hidden="true" />
+          Back to sign in
+        </Link>
+      </Stack>
     </AuthWrapper>
   );
 }

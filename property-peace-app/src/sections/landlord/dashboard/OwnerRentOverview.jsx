@@ -79,13 +79,13 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
                 to="/landlord/leases?view=overdue"
                 size="small"
                 color="error"
-                sx={(theme) => ({
+                sx={{
                   px: 0,
-                  color: theme.palette.mode === 'dark' ? 'error.light' : 'error.dark',
+                  color: 'error.main',
                   textDecoration: 'underline',
                   textUnderlineOffset: '0.15em',
                   textTransform: 'none'
-                })}
+                }}
               >
                 {formatCurrency(rent.overdue)} overdue
               </Button>

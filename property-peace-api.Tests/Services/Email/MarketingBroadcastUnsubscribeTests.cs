@@ -125,7 +125,8 @@ public sealed class MarketingBroadcastUnsubscribeTests
         GetResponseProperty<int>(result.Value!, "sentCount").Should().Be(1);
         GetResponseProperty<int>(result.Value!, "skippedUnsubscribedCount").Should().Be(1);
         GetResponseProperty<List<long>>(result.Value!, "submittedUserIds").Should().Equal(2);
-        html.Should().Contain("Unsubscribe from marketing emails");
+        html.Should().Contain("property-peace-dark.png").And.Contain("background-color: #102C29")
+            .And.Contain("Unsubscribe from marketing emails");
         text.Should().Contain("Unsubscribe from marketing emails");
         var unsubscribeUrl = ExtractUnsubscribeUrl(text!);
         html.Should().Contain(unsubscribeUrl);
@@ -133,8 +134,10 @@ public sealed class MarketingBroadcastUnsubscribeTests
         email.VerifyAll();
     }
 
-    [Fact]
-    public async Task SendBroadcastEmail_OperationalNoticeIgnoresMarketingOptOutAndOmitsUnsubscribeLink()
+    [Theory]
+    [InlineData("The service is unavailable tonight.", true)]
+    [InlineData("<!DOCTYPE html><html><head><title>Notice</title></head><body><p>The service is unavailable tonight.</p></body></html>", false)]
+    public async Task SendBroadcastEmail_OperationalNoticeRetainsCustomLayoutAndIgnoresMarketingOptOut(string body, bool usesSharedLayout)
     {
         await using var context = CreateContext();
         var unsubscribe = CreateService(context);
@@ -157,13 +160,19 @@ public sealed class MarketingBroadcastUnsubscribeTests
         var result = Assert.IsType<OkObjectResult>(await controller.SendBroadcastEmail(new AdminBroadcastEmailRequestDto
         {
             Subject = "Scheduled maintenance",
-            Body = "The service is unavailable tonight.",
+            Body = body,
             IsMarketing = false
         }));
 
         GetResponseProperty<int>(result.Value!, "sentCount").Should().Be(1);
         GetResponseProperty<int>(result.Value!, "skippedUnsubscribedCount").Should().Be(0);
         html.Should().NotContain("Unsubscribe from marketing emails");
+        html.Should().Contain("property-peace-dark.png").And.Contain("The service is unavailable tonight.");
+        if (usesSharedLayout)
+            html.Should().Contain("role='presentation'");
+        else
+            html.Should().StartWith("<!DOCTYPE html><html><head><title>Notice</title></head><body>")
+                .And.EndWith("</body></html>").And.NotContain("role='presentation'");
         text.Should().NotContain("Unsubscribe from marketing emails");
         email.VerifyAll();
     }

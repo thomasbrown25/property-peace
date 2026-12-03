@@ -134,7 +134,10 @@ public sealed class LeadNotificationDispatcher(
         };
         var management = $"Showing reference: {data.Showing.Id}. To manage it, open the same public {listingLabel} page, select “Manage a showing,” then enter this showing reference and the management code delivered separately. Never put the management code in a URL.";
         var text = $"{title}\n\nYour showing for {listingLabel} {action} {slot}.\n\n{management}";
-        var html = $"<h2>{WebUtility.HtmlEncode(title)}</h2><p>Your showing for {WebUtility.HtmlEncode(listingLabel)} {WebUtility.HtmlEncode(action)} <strong>{WebUtility.HtmlEncode(slot)}</strong>.</p><p>{WebUtility.HtmlEncode(management)}</p>";
+        var html = PropertyPeaceEmailLayout.Render(
+            PropertyPeaceEmailLayout.Heading(title) +
+            PropertyPeaceEmailLayout.Paragraph($"Your showing for {WebUtility.HtmlEncode(listingLabel)} {WebUtility.HtmlEncode(action)} <strong>{WebUtility.HtmlEncode(slot)}</strong>.") +
+            PropertyPeaceEmailLayout.Paragraph(WebUtility.HtmlEncode(management)));
         return new(data.Lead.Email, title, html, text);
     }
 

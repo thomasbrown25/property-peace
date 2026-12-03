@@ -560,7 +560,7 @@ Property Peace Team";
         h2 {{ margin:0 0 10px; color:#15212d; font-size:18px; line-height:1.35; }}
         p {{ margin:0 0 18px; }}
         .button-container {{ margin:26px 0 28px; }}
-        .button {{ display:inline-block; padding:14px 28px; background:#1464cc; color:#ffffff !important; text-decoration:none; border-radius:8px; font-size:16px; font-weight:700; }}
+        .button {{ display:inline-block; padding:14px 28px; background:#247568; color:#ffffff !important; text-decoration:none; border-radius:8px; font-size:16px; font-weight:700; }}
         .info-box {{ background:#f8faf9; border:1px solid #e5ebe8; border-radius:10px; padding:18px 20px; margin:0 0 18px; }}
         .info-box ul {{ padding-left:20px; margin:8px 0 0; }}
         .info-box li {{ margin:7px 0; }}

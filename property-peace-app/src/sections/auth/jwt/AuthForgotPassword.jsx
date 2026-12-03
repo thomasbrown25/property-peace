@@ -1,11 +1,13 @@
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 // material-ui
+import { Alert } from '@mui/material';
+import { Box } from '@mui/material';
 import { Button } from '@mui/material';
 import { FormHelperText } from '@mui/material';
-import { Grid } from '@mui/material';
 import { InputAdornment } from '@mui/material';
 import { OutlinedInput } from '@mui/material';
+import { Stack } from '@mui/material';
 import { Typography } from '@mui/material';
 
 // third-party
@@ -13,9 +15,9 @@ import * as Yup from 'yup';
 import { Formik } from 'formik';
 
 // project imports
+import { APP_AUTH, AuthProvider } from 'config';
 import useAuth from 'hooks/useAuth';
 import { MailOutlined } from '@ant-design/icons';
-import { openSnackbar } from 'api/snackbar';
 import { authFieldSx, authLabelSx, authPrimaryButtonSx } from './authFormStyles';
 
 // ============================|| JWT - FORGOT PASSWORD ||============================ //
@@ -25,105 +27,73 @@ export default function AuthForgotPassword() {
 
   const { isLoggedIn, resetPassword } = useAuth();
 
-  const [searchParams] = useSearchParams();
-  const auth = searchParams.get('auth'); // get auth and set route based on that
+  const checkMailPath = isLoggedIn ? '/auth/check-mail' : APP_AUTH === AuthProvider.JWT ? '/check-mail' : '/jwt/check-mail?auth=jwt';
 
   return (
-    <>
-      <Formik
-        initialValues={{
-          email: '',
-          submit: null
-        }}
-        validationSchema={Yup.object().shape({
-          email: Yup.string().email('Must be a valid email').max(255).required('Email is required')
-        })}
-        onSubmit={async (values, { setErrors, setStatus, setSubmitting }) => {
-          try {
-            await resetPassword?.(values.email).then(
-              () => {
-                setStatus({ success: true });
-                setSubmitting(false);
-                openSnackbar({
-                  open: true,
-                  message: 'Check mail for reset password link',
-                  variant: 'alert',
-
-                  alert: {
-                    color: 'success'
-                  }
-                });
-                setTimeout(() => {
-                  navigate(isLoggedIn ? '/auth/check-mail' : auth ? `/${auth}/check-mail?auth=jwt` : '/check-mail', { replace: true });
-                }, 1500);
-
-                // WARNING: do not set any formik state here as formik might be already destroyed here. You may get following error by doing so.
-                // Warning: Can't perform a React state update on an unmounted component. This is a no-op, but it indicates a memory leak in your application.
-                // To fix, cancel all subscriptions and asynchronous tasks in a useEffect cleanup function.
-                // github issue: https://github.com/formium/formik/issues/2430
-              },
-              (err) => {
-                setStatus({ success: false });
-                setErrors({ submit: err.message });
-                setSubmitting(false);
+    <Formik
+      initialValues={{ email: '' }}
+      validationSchema={Yup.object({
+        email: Yup.string().trim().email('Enter a valid email address.').max(255).required('Enter your email address.')
+      })}
+      onSubmit={async ({ email }, { setStatus }) => {
+        setStatus(undefined);
+        try {
+          await resetPassword(email.trim());
+          navigate(checkMailPath, { replace: true });
+        } catch (error) {
+          setStatus(
+            error?.status === 429
+              ? 'Too many reset requests. Please wait before trying again.'
+              : 'We couldn’t request a password reset right now. Please try again in a moment.'
+          );
+        }
+      }}
+    >
+      {({ errors, handleBlur, handleChange, handleSubmit, isSubmitting, status, touched, values }) => (
+        <Stack component="form" noValidate onSubmit={handleSubmit} spacing={2}>
+          <Box>
+            <Typography component="label" htmlFor="email-forgot" variant="body2" sx={authLabelSx}>
+              Email address
+            </Typography>
+            <OutlinedInput
+              fullWidth
+              required
+              error={Boolean(touched.email && errors.email)}
+              id="email-forgot"
+              type="email"
+              value={values.email}
+              name="email"
+              autoComplete="email"
+              aria-describedby={touched.email && errors.email ? 'helper-text-email-forgot' : undefined}
+              onBlur={handleBlur}
+              onChange={handleChange}
+              startAdornment={
+                <InputAdornment position="start" disablePointerEvents>
+                  <MailOutlined aria-hidden="true" style={{ fontSize: 17 }} />
+                </InputAdornment>
               }
-            );
-          } catch (err) {
-            console.error(err);
-            setStatus({ success: false });
-            setErrors({ submit: err.message });
-            setSubmitting(false);
-          }
-        }}
-      >
-        {({ errors, handleBlur, handleChange, handleSubmit, isSubmitting, touched, values }) => (
-          <form noValidate onSubmit={handleSubmit}>
-            <Grid container spacing={3}>
-              <Grid size={12}>
-                <Typography component="label" htmlFor="email-forgot" variant="body2" sx={authLabelSx}>
-                  Email address
-                </Typography>
-                <OutlinedInput
-                  fullWidth
-                  error={Boolean(touched.email && errors.email)}
-                  id="email-forgot"
-                  type="email"
-                  value={values.email}
-                  name="email"
-                  autoComplete="email"
-                  aria-describedby={touched.email && errors.email ? 'helper-text-email-forgot' : undefined}
-                  onBlur={handleBlur}
-                  onChange={handleChange}
-                  startAdornment={
-                    <InputAdornment position="start" disablePointerEvents>
-                      <MailOutlined aria-hidden="true" style={{ fontSize: 17 }} />
-                    </InputAdornment>
-                  }
-                  sx={authFieldSx}
-                />
-                {touched.email && errors.email && (
-                  <FormHelperText error id="helper-text-email-forgot">
-                    {errors.email}
-                  </FormHelperText>
-                )}
-              </Grid>
-              {errors.submit && (
-                <Grid size={12}>
-                  <FormHelperText error>{errors.submit}</FormHelperText>
-                </Grid>
-              )}
-              <Grid sx={{ mb: -2 }} size={12}>
-                <Typography variant="caption">Check your spam folder if the email doesn’t arrive.</Typography>
-              </Grid>
-              <Grid size={12}>
-                <Button disableElevation disabled={isSubmitting} fullWidth size="large" type="submit" variant="contained" sx={authPrimaryButtonSx}>
-                  Send password reset email
-                </Button>
-              </Grid>
-            </Grid>
-          </form>
-        )}
-      </Formik>
-    </>
+              sx={authFieldSx}
+            />
+            {touched.email && errors.email && (
+              <FormHelperText error id="helper-text-email-forgot">
+                {errors.email}
+              </FormHelperText>
+            )}
+          </Box>
+          {status && <Alert severity="error">{status}</Alert>}
+          <Button
+            disableElevation
+            disabled={isSubmitting}
+            fullWidth
+            size="large"
+            type="submit"
+            variant="contained"
+            sx={authPrimaryButtonSx}
+          >
+            {isSubmitting ? 'Sending…' : 'Send reset link'}
+          </Button>
+        </Stack>
+      )}
+    </Formik>
   );
 }

@@ -55,7 +55,11 @@ public sealed class LeadTokenDispatcher(
                     ? "Enter this one-time verification code in the listing contact-verification form:"
                     : "This is your private showing management code. Keep it separate from your showing reference. To manage a showing, open the same public listing page, select “Manage a showing,” then enter the showing reference from your confirmation and this code:";
                 var ok = await email.SendEmailAsync(delivery.Destination, purpose,
-                    $"<p>{explanation}</p><p><code>{token}</code></p><p>Do not share this token.</p>",
+                    PropertyPeaceEmailLayout.Render(
+                        PropertyPeaceEmailLayout.Heading(purpose) +
+                        PropertyPeaceEmailLayout.Paragraph(explanation) +
+                        PropertyPeaceEmailLayout.Paragraph($"<code style='font-size: 18px; color: #247568;'>{token}</code>") +
+                        PropertyPeaceEmailLayout.Paragraph("Do not share this token.")),
                     $"{explanation}\n\n{payload.Token}\n\nDo not share this token.", ct);
                 if (!ok)
                 {
