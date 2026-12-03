@@ -465,7 +465,16 @@ Best regards,
 The Property Peace Team
 ";
 
-            await _emailService.SendEmailAsync(invite.Email, subject, body);
+            var htmlContent = PropertyPeaceEmailLayout.Render(
+                PropertyPeaceEmailLayout.Heading("You've been invited to join the team") +
+                PropertyPeaceEmailLayout.Paragraph($"Hello {System.Net.WebUtility.HtmlEncode(staffMemberName)},") +
+                PropertyPeaceEmailLayout.Paragraph($"<strong>{System.Net.WebUtility.HtmlEncode(landlordName)}</strong> has invited you to join <strong>{System.Net.WebUtility.HtmlEncode(organizationName)}</strong> as a staff member on Property Peace.") +
+                PropertyPeaceEmailLayout.Button(inviteUrl, "Accept Invitation") +
+                PropertyPeaceEmailLayout.Paragraph($"This invitation expires on <strong>{invite.ExpiresAt:MMMM dd, yyyy}</strong>.") +
+                PropertyPeaceEmailLayout.Paragraph("If you did not expect this invitation, please ignore this email.") +
+                PropertyPeaceEmailLayout.Paragraph("Best regards,<br><strong>Property Peace Team</strong>"));
+
+            await _emailService.SendEmailAsync(invite.Email, subject, htmlContent, body);
         }
 
         private static string GenerateSecureToken()

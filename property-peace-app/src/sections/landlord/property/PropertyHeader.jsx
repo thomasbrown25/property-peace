@@ -8,6 +8,7 @@ import AppIcon from 'components/AppIcon';
 import { getPropertyTypeLabel, formatCurrency } from 'utils/formatters';
 import { calculateNextPaymentDate, getNextDueDate } from 'utils/helper-methods';
 import { isDetachedSingleUnitType } from 'utils/propertyType';
+import { getPropertyRentBalance } from 'utils/leaseHeaderSummary';
 import { useDrawer } from 'contexts/DrawerContext';
 import usePropertyRentCharges from 'hooks/usePropertyRentCharges';
 import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getNextBillingDueDate, getPropertyBillingDueByLease, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyRentCollectionState, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
@@ -117,6 +118,8 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
   const rentPaid = collectionAvailable && rentState === 'paid';
   const showPeriodRemaining = collectionAvailable && displayedExpected > 0 && displayedRemaining !== balance;
   const showingOverdue = collectionAvailable && !billingProgress && overduePercent < 0;
+  const rentBalance = getPropertyRentBalance(propertyId, rentRecords, !collectionAvailable);
+  const showingGrace = !showingOverdue && rentBalance?.overdue === 0 && rentBalance.inGrace > 0;
   const progressPercent = showingOverdue ? overduePercent : displayedPercent;
   const collectionValue = (value) => (collectionAvailable && Number.isFinite(value) ? formatCurrency(value) : '—');
   const title = property?.name?.trim() || property?.streetAddress || 'Property';
@@ -276,8 +279,10 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
                 sx={{
                   height: 6,
                   borderRadius: 999,
-                  bgcolor: showingOverdue ? (theme) => alpha(theme.palette.error.main, 0.16) : 'brand.mint',
-                  '& .MuiLinearProgress-bar': { borderRadius: 999, bgcolor: showingOverdue ? 'error.main' : 'brand.teal' }
+                  bgcolor: (theme) => showingOverdue
+                    ? alpha(theme.palette.error.main, 0.16)
+                    : showingGrace ? alpha(theme.palette.warning.main, 0.24) : theme.palette.brand.mint,
+                  '& .MuiLinearProgress-bar': { borderRadius: 999, bgcolor: showingOverdue ? 'error.main' : showingGrace ? 'warning.light' : 'brand.teal' }
                 }}
               />
               <Stack direction="row" justifyContent="space-between" gap={0.5} flexWrap="wrap">
@@ -301,6 +306,11 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
                 {showPeriodRemaining && (
                   <Typography variant="caption" color="text.secondary">
                     {formatCurrency(displayedRemaining)} remaining this {period}
+                  </Typography>
+                )}
+                {showingGrace && (
+                  <Typography variant="caption" fontWeight={700} sx={{ color: (theme) => theme.palette.mode === 'dark' ? theme.palette.warning.light : theme.palette.warning.dark }}>
+                    <Box component="span" sx={{ color: 'error.main' }}>Overdue</Box> · In grace period
                   </Typography>
                 )}
               </Stack>

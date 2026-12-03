@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using brownstone_hub_api.Data;
@@ -62,9 +61,12 @@ public class PasswordResetService(
 
         var frontendBaseUrl = (configuration["FrontendBaseUrl"] ?? "https://app.propertypeace.io").TrimEnd('/');
         var resetUrl = $"{frontendBaseUrl}/reset-password?token={Uri.EscapeDataString(rawToken)}";
-        var encodedUrl = WebUtility.HtmlEncode(resetUrl);
         var subject = "Reset your Property Peace password";
-        var html = $"<p>Use the link below to reset your Property Peace password. This link expires in 30 minutes.</p><p><a href=\"{encodedUrl}\">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>";
+        var html = PropertyPeaceEmailLayout.Render(
+            PropertyPeaceEmailLayout.Heading("Reset your password") +
+            PropertyPeaceEmailLayout.Paragraph("Use the button below to reset your Property Peace password. This link expires in 30 minutes.") +
+            PropertyPeaceEmailLayout.Button(resetUrl, "Reset password") +
+            PropertyPeaceEmailLayout.Paragraph("If you did not request this, you can ignore this email."));
         var plainText = $"Use this link to reset your Property Peace password. It expires in 30 minutes.\n\n{resetUrl}\n\nIf you did not request this, you can ignore this email.";
         try
         {

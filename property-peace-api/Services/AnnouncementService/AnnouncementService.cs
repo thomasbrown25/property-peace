@@ -1,3 +1,4 @@
+using System.Net;
 using Anthropic.SDK;
 using Anthropic.SDK.Common;
 using Anthropic.SDK.Messaging;
@@ -618,7 +619,9 @@ Subject line only (no quotes, no 'Subject:' prefix):";
                         bulkEmailSuccess = await _emailService.SendBulkEmailAsync(
                             to: emailRecipients,
                             subject: emailSubject,
-                            htmlContent: $"<p>{messageWithSignature.Replace("\n", "<br/>")}</p>",
+                            htmlContent: PropertyPeaceEmailLayout.Render(
+                                PropertyPeaceEmailLayout.Heading(emailSubject) +
+                                PropertyPeaceEmailLayout.Paragraph(WebUtility.HtmlEncode(messageWithSignature).ReplaceLineEndings("<br/>"))),
                             plainTextContent: messageWithSignature
                         );
 
@@ -1239,7 +1242,9 @@ Subject line only (no quotes, no 'Subject:' prefix):";
                         bulkEmailSuccess = await _emailService.SendBulkEmailAsync(
                             to: emailRecipients,
                             subject: emailSubject,
-                            htmlContent: $"<p>{announcement.Message.Replace("\n", "<br/>")}</p>",
+                            htmlContent: PropertyPeaceEmailLayout.Render(
+                                PropertyPeaceEmailLayout.Heading(emailSubject) +
+                                PropertyPeaceEmailLayout.Paragraph(WebUtility.HtmlEncode(announcement.Message).ReplaceLineEndings("<br/>"))),
                             plainTextContent: announcement.Message
                         );
 

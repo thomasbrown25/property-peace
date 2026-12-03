@@ -61,7 +61,8 @@ public sealed class MessageDeliveryProcessorTests
             .ReturnsAsync(row);
         service.Setup(x => x.RecordSubmissionStartedAsync(10, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(row);
         var email = new Mock<IEmailService>();
-        email.Setup(x => x.SubmitEmailAsync("tenant@example.test", "subject", "<p>plain</p>", "plain", null,
+        email.Setup(x => x.SubmitEmailAsync("tenant@example.test", "subject",
+                It.Is<string>(html => html.Contains("<p>plain</p>") && html.Contains("property-peace-dark.png")), "plain", null,
                 It.IsAny<CancellationToken>(), "stable-email-token"))
             .ReturnsAsync(new EmailSubmissionResult(true, "legacy-email", null));
         var processor = new MessageDeliveryProcessor(service.Object, new Protector(), Mock.Of<ISmsService>(),

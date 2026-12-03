@@ -35,17 +35,11 @@ namespace brownstone_hub_api.Controllers
 
         private const string SignaturePlainText = "\n\nBest regards,\n\nThe Property Peace Team";
 
-        private string GetPropertyPeaceSignatureHtml()
-        {
-            const string logoUrl = "https://propertypeace.io/images/logos/property-peace-dark.png";
-            var logoHtml = $"<div style='margin-bottom: 16px;'><img src='{logoUrl}' alt='Property Peace' style='max-width: 180px; height: auto; display: block;' /></div>";
-
-            return "<div style='margin-top: 24px;'>"
-                + logoHtml
-                + "<p style='margin: 4px 0; color: #4a4a4a;'>Best regards,</p>"
-                + "<p style='margin: 4px 0; font-weight: 600; color: #1976d2;'>The Property Peace Team</p>"
-                + "</div>";
-        }
+        private const string SignatureHtml =
+            "<div style='margin-top: 24px; padding-top: 20px; border-top: 1px solid #D9E5DD;'>"
+            + "<p style='margin: 4px 0; color: #24343A;'>Best regards,</p>"
+            + "<p style='margin: 4px 0; font-weight: 600; color: #102C29;'>The Property Peace Team</p>"
+            + "</div>";
 
         /// <summary>
         /// Send a broadcast email to all users or to selected user IDs (admin only).
@@ -85,9 +79,8 @@ namespace brownstone_hub_api.Controllers
                 var bodyBase = request.Body;
                 var htmlBase = bodyBase.TrimStart().StartsWith("<", StringComparison.Ordinal)
                     ? bodyBase
-                    : "<div style=\"font-family: sans-serif; white-space: pre-wrap;\">" + WebUtility.HtmlEncode(bodyBase) + "</div>";
+                    : PropertyPeaceEmailLayout.Paragraph(WebUtility.HtmlEncode(bodyBase).ReplaceLineEndings("<br>"));
                 var plainBase = bodyBase;
-                var signatureHtml = GetPropertyPeaceSignatureHtml();
 
                 var submittedUserIds = new List<long>();
                 int skippedUnsubscribedCount = 0;
@@ -105,18 +98,29 @@ namespace brownstone_hub_api.Controllers
                     var subject = subjectBase.Replace("{{FirstName}}", firstName).Replace("{{LastName}}", lastName);
                     var htmlContent = htmlBase.Replace("{{FirstName}}", WebUtility.HtmlEncode(firstName)).Replace("{{LastName}}", WebUtility.HtmlEncode(lastName));
                     var plainText = plainBase.Replace("{{FirstName}}", firstName).Replace("{{LastName}}", lastName) + SignaturePlainText;
-                    var footer = signatureHtml;
+                    string? footer = null;
                     if (request.IsMarketing)
                     {
                         var unsubscribeUrl = _marketingUnsubscribe.BuildUnsubscribeUrl(r.Email, HttpContext?.Request.Host.Host);
-                        footer += "<div style='margin-top: 24px; padding: 20px; background-color: #102C29; text-align: center;'>"
-                            + $"<a href='{WebUtility.HtmlEncode(unsubscribeUrl)}' style='color: #ffffff; text-decoration: underline;'>Unsubscribe from marketing emails</a>"
-                            + "</div>";
+                        footer = PropertyPeaceEmailLayout.FooterLink(unsubscribeUrl, "Unsubscribe from marketing emails");
                         plainText += $"\n\nUnsubscribe from marketing emails: {unsubscribeUrl}";
                     }
 
                     var bodyEnd = htmlContent.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
-                    htmlContent = bodyEnd >= 0 ? htmlContent.Insert(bodyEnd, footer) : htmlContent + footer;
+                    var documentEnd = bodyEnd >= 0 ? bodyEnd : htmlContent.LastIndexOf("</html>", StringComparison.OrdinalIgnoreCase);
+                    if (documentEnd >= 0)
+                    {
+                        // Admins may supply a complete document with its own layout and styles.
+                        var brandedSignature = $"<img src='{PropertyPeaceEmailLayout.LogoUrl}' alt='Property Peace' height='44' style='display: block; margin-top: 24px;' />" + SignatureHtml;
+                        if (footer is not null)
+                            brandedSignature += $"<div style='margin-top: 24px; padding: 20px; background-color: #102C29; text-align: center;'>{footer}</div>";
+
+                        htmlContent = htmlContent.Insert(documentEnd, brandedSignature);
+                    }
+                    else
+                    {
+                        htmlContent = PropertyPeaceEmailLayout.Render(htmlContent + SignatureHtml, footer);
+                    }
 
                     if (await _emailService.SendEmailAsync(r.Email, subject, htmlContent, plainText, cancellationToken))
                     {

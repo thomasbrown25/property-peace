@@ -1,3 +1,4 @@
+using System.Net;
 using brownstone_hub_api.Config;
 using brownstone_hub_api.Enums;
 using Microsoft.Extensions.Logging;
@@ -10,6 +11,24 @@ namespace brownstone_hub_api.Services.EmailService
     /// </summary>
     public class EmailTemplateService
     {
+        private static readonly string DefaultHtmlBody = RenderNotification("{Title}", "{Message}");
+
+        // Older deployments and gitignored development settings can still supply these stock HTML templates.
+        private const string LegacyHtmlBeforeFooter = "<!DOCTYPE html><html><head><meta charset='utf-8'><style>"
+            + "body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; } "
+            + ".container { max-width: 600px; margin: 0 auto; padding: 20px; } "
+            + ".header { background-color: #1976d2; color: white; padding: 20px; text-align: center; } "
+            + ".content { background-color: #f9f9f9; padding: 20px; margin-top: 20px; } ";
+        private const string LegacyHtmlAfterFooter = "</style></head><body><div class='container'><div class='header'><h1>Property Peace</h1></div>"
+            + "<div class='content'><h2>{Title}</h2><p>{Message}</p></div><div class='footer'><p>This is an automated notification from Property Peace.</p>"
+            + "<p>You can manage your notification preferences in your account settings.</p></div></div></body></html>";
+        private const string LegacyDefaultHtmlBody = LegacyHtmlBeforeFooter
+            + ".footer { margin-top: 20px; padding: 10px; background-color: #102C29; text-align: center; color: #E1EFE8; font-size: 12px; }"
+            + LegacyHtmlAfterFooter;
+        private const string LegacyDevelopmentHtmlBody = LegacyHtmlBeforeFooter
+            + ".footer { margin-top: 20px; padding: 10px; text-align: center; color: #666; font-size: 12px; }"
+            + LegacyHtmlAfterFooter;
+
         private readonly ILogger<EmailTemplateService> _logger;
         private readonly Dictionary<ENotificationType, EmailTemplate> _templates;
         private readonly IConfiguration? _configuration;
@@ -41,13 +60,11 @@ namespace brownstone_hub_api.Services.EmailService
                     template = GetDefaultTemplate();
                 }
 
-                // Use the public, email-safe dark Property Peace logo so it stays visible on the light header.
-                var logoUrl = "https://propertypeace.io/images/logos/property-peace-dark.png";
-
-                // Replace template variables
                 var subject = ReplaceVariables(template.Subject ?? "{Title}", title, message, additionalData);
-                var htmlBody = ReplaceVariables(template.HtmlBody ?? GetDefaultHtmlBody(), title, message, additionalData);
-                htmlBody = htmlBody.Replace("{LogoUrl}", logoUrl);
+                var htmlBody = template.HtmlBody is null or LegacyDefaultHtmlBody or LegacyDevelopmentHtmlBody || template.HtmlBody == DefaultHtmlBody
+                    ? RenderNotification(title, message)
+                    : ReplaceVariables(template.HtmlBody, title, message, additionalData)
+                        .Replace("{LogoUrl}", PropertyPeaceEmailLayout.LogoUrl);
                 var plainTextBody = ReplaceVariables(template.PlainTextBody ?? message, title, message, additionalData);
 
                 return (subject, htmlBody, plainTextBody);
@@ -55,10 +72,7 @@ namespace brownstone_hub_api.Services.EmailService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error formatting email message for type {Type}", type);
-                // Fallback to simple format
-                var logoUrl = "https://propertypeace.io/images/logos/property-peace-dark.png";
-                var fallbackHtml = GetDefaultHtmlBody().Replace("{Title}", title ?? "").Replace("{Message}", message ?? "").Replace("{LogoUrl}", logoUrl);
-                return (title ?? "Notification", fallbackHtml, message ?? "");
+                return (title ?? "Notification", RenderNotification(title ?? "", message ?? ""), message ?? "");
             }
         }
 
@@ -112,111 +126,19 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "{Title}",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "{Message}"
             };
         }
 
-        /// <summary>
-        /// Gets the default HTML body template
-        /// </summary>
-        private string GetDefaultHtmlBody()
+        private static string RenderNotification(string title, string message)
         {
-            return @"<!DOCTYPE html>
-<html>
-<head>
-    <meta charset='utf-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            line-height: 1.6;
-            color: #333333;
-            background-color: #f4f4f3;
-            padding: 20px;
-        }
-        .email-wrapper {
-            max-width: 600px;
-            margin: 0 auto;
-            background-color: #ffffff;
-            border-radius: 8px;
-            overflow: hidden;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-        }
-        .header {
-            background-color: #ffffff;
-            padding: 24px 30px;
-            text-align: center;
-            border-bottom: 1px solid #e8e8e8;
-        }
-        .content {
-            padding: 40px 30px;
-            background-color: #ffffff;
-        }
-        .content h2 {
-            font-size: 22px;
-            font-weight: 600;
-            color: #1a1a1a;
-            margin-bottom: 20px;
-        }
-        .content p {
-            font-size: 15px;
-            color: #4a4a4a;
-            margin-bottom: 16px;
-            line-height: 1.6;
-        }
-        .signature {
-            margin-top: 32px;
-            padding-top: 24px;
-            border-top: 1px solid #e0e0e0;
-        }
-        .signature p {
-            margin: 4px 0;
-            color: #4a4a4a;
-            font-size: 15px;
-        }
-        .signature .team-name {
-            font-weight: 600;
-            color: #1976d2;
-        }
-        .footer {
-            background-color: #102C29;
-            padding: 28px 30px;
-            text-align: center;
-        }
-        .footer p {
-            font-size: 12px;
-            color: #E1EFE8;
-            margin: 0;
-        }
-        @media only screen and (max-width: 600px) {
-            body { padding: 10px; }
-            .header { padding: 24px 20px; }
-            .content { padding: 30px 20px; }
-        }
-    </style>
-</head>
-<body>
-    <div class='email-wrapper'>
-        <div class='header'>
-            <img src='{LogoUrl}' alt='Property Peace' style='max-width: 180px; height: auto; display: block; margin: 0 auto;' />
-        </div>
-        <div class='content'>
-            <h2>{Title}</h2>
-            <p>{Message}</p>
-            <div class='signature'>
-                <p>Best regards,</p>
-                <p class='team-name'>Property Peace Team</p>
-            </div>
-        </div>
-        <div class='footer'>
-            <p>This is an automated email from Property Peace. Please do not reply to this message.</p>
-            <p style='margin-top: 12px;'><a href='https://propertypeace.io' style='color:#ffffff; text-decoration:none;'>Website</a></p>
-        </div>
-    </div>
-</body>
-</html>";
+            var content = PropertyPeaceEmailLayout.Heading(title)
+                + PropertyPeaceEmailLayout.Paragraph(WebUtility.HtmlEncode(message ?? "").ReplaceLineEndings("<br>"));
+            var footer = PropertyPeaceEmailLayout.FooterNote("This is an automated notification from Property Peace.")
+                + PropertyPeaceEmailLayout.FooterNote("You can manage your notification preferences in your account settings.")
+                + PropertyPeaceEmailLayout.FooterLink(PropertyPeaceEmailLayout.WebsiteUrl, "Website");
+            return PropertyPeaceEmailLayout.Render(content, footer);
         }
 
         /// <summary>
@@ -227,7 +149,7 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "Payment Received",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "Payment Received: {Message}"
             };
         }
@@ -240,7 +162,7 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "{Title}",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "{Title}: {Message}"
             };
         }
@@ -253,7 +175,7 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "New Maintenance Request - Property Peace",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "New Maintenance Request: {Message}"
             };
         }
@@ -266,7 +188,7 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "Lease Alert - Property Peace",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "Lease Alert: {Message}"
             };
         }
@@ -279,7 +201,7 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "{Title} - Property Peace",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "{Title}: {Message}"
             };
         }
@@ -292,7 +214,7 @@ namespace brownstone_hub_api.Services.EmailService
             return new EmailTemplate
             {
                 Subject = "Expense Alert - Property Peace",
-                HtmlBody = GetDefaultHtmlBody(),
+                HtmlBody = DefaultHtmlBody,
                 PlainTextBody = "Expense Alert: {Message}"
             };
         }

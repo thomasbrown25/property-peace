@@ -145,12 +145,12 @@ public sealed class RentPaymentAccessNotificationService(
         var encodedOrganization = WebUtility.HtmlEncode(request.OrganizationName);
         var encodedRequester = WebUtility.HtmlEncode(request.RequestedBy);
         var encodedRequestedAt = WebUtility.HtmlEncode(FormatUtc(request.RequestedAtUtc));
-        var encodedReviewUrl = WebUtility.HtmlEncode(reviewUrl);
-        var html = $"<h2>{Subject}</h2>" +
-                   $"<p><strong>Organization:</strong> {encodedOrganization}</p>" +
-                   $"<p><strong>Requested by:</strong> {encodedRequester}</p>" +
-                   $"<p><strong>Requested at:</strong> {encodedRequestedAt}</p>" +
-                   $"<p><a href=\"{encodedReviewUrl}\">{ButtonLabel}</a></p>";
+        var html = PropertyPeaceEmailLayout.Render(
+            PropertyPeaceEmailLayout.Heading(Subject) +
+            PropertyPeaceEmailLayout.Paragraph($"<strong>Organization:</strong> {encodedOrganization}") +
+            PropertyPeaceEmailLayout.Paragraph($"<strong>Requested by:</strong> {encodedRequester}") +
+            PropertyPeaceEmailLayout.Paragraph($"<strong>Requested at:</strong> {encodedRequestedAt}") +
+            PropertyPeaceEmailLayout.Button(reviewUrl, ButtonLabel));
         var text = $"{Subject}\n\n" +
                    $"Organization: {request.OrganizationName}\n" +
                    $"Requested by: {request.RequestedBy}\n" +

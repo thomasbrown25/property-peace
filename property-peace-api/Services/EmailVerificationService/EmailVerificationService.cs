@@ -60,15 +60,11 @@ namespace brownstone_hub_api.Services.EmailVerificationService
 
                 // Send email
                 var subject = "Verify Your Email - Property Peace";
-                var htmlContent = $@"
-                    <html>
-                    <body style='font-family: Arial, sans-serif;'>
-                        <h2>Email Verification Code</h2>
-                        <p>Your verification code is: <strong style='font-size: 24px; color: #1976d2;'>{code}</strong></p>
-                        <p>This code will expire in 10 minutes.</p>
-                        <p>If you didn't request this code, please ignore this email.</p>
-                    </body>
-                    </html>";
+                var htmlContent = PropertyPeaceEmailLayout.Render(
+                    PropertyPeaceEmailLayout.Heading("Email verification code") +
+                    PropertyPeaceEmailLayout.Paragraph($"Your verification code is <strong style='font-size: 24px; color: #247568;'>{code}</strong>.") +
+                    PropertyPeaceEmailLayout.Paragraph("This code will expire in 10 minutes.") +
+                    PropertyPeaceEmailLayout.Paragraph("If you didn't request this code, please ignore this email."));
                 var plainTextContent = $"Your verification code is: {code}. This code will expire in 10 minutes.";
 
                 var emailSent = await _emailService.SendEmailAsync(email, subject, htmlContent, plainTextContent);

@@ -257,7 +257,9 @@ namespace brownstone_hub_api.Services.LeaseTransitionChecklistService
             var pickup = $"{localTime.ToString("dddd, MMMM d, yyyy 'at' h:mm tt", CultureInfo.InvariantCulture)} ({schedule.TimeZone})";
             var body = new List<string> { $"Your move-in key pickup for {rental} is scheduled for {pickup}.", $"Pickup location: {schedule.Location}" };
             if (!string.IsNullOrWhiteSpace(schedule.Instructions)) body.Add($"Instructions: {schedule.Instructions}");
-            return (string.Concat(body.Select(line => $"<p>{WebUtility.HtmlEncode(line).ReplaceLineEndings("<br>")}</p>")), string.Join("\n\n", body));
+            var content = PropertyPeaceEmailLayout.Heading("Your move-in key pickup") +
+                string.Concat(body.Select(line => PropertyPeaceEmailLayout.Paragraph(WebUtility.HtmlEncode(line).ReplaceLineEndings("<br>"))));
+            return (PropertyPeaceEmailLayout.Render(content), string.Join("\n\n", body));
         }
     }
 }

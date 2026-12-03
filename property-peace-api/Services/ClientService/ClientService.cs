@@ -374,16 +374,16 @@ Property Peace Team
     <style>
         body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; background-color: #f4f4f4; }}
         .email-wrapper {{ max-width: 600px; margin: 0 auto; background-color: #ffffff; }}
-        .header {{ background-color: #1890ff; color: white; padding: 20px; text-align: center; }}
+        .header {{ background-color: #ffffff; color: #102C29; padding: 24px 30px; text-align: center; border-bottom: 1px solid #D9E5DD; }}
         .content {{ padding: 30px; }}
-        .button {{ display: inline-block; padding: 12px 30px; background-color: #1890ff; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }}
+        .button {{ display: inline-block; padding: 12px 30px; background-color: #247568; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }}
         .footer {{ background-color: #102C29; padding: 20px; text-align: center; font-size: 12px; color: #E1EFE8; }}
     </style>
 </head>
 <body>
     <div class='email-wrapper'>
         <div class='header'>
-            <h1>Property Peace</h1>
+            <img src='{PropertyPeaceEmailLayout.LogoUrl}' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto;' />
         </div>
         <div class='content'>
             <h2>Client Portal Invitation</h2>
@@ -576,16 +576,16 @@ Property Peace Team
     <style>
         body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; background-color: #f4f4f4; }}
         .email-wrapper {{ max-width: 600px; margin: 0 auto; background-color: #ffffff; }}
-        .header {{ background-color: #1890ff; color: white; padding: 20px; text-align: center; }}
+        .header {{ background-color: #ffffff; color: #102C29; padding: 24px 30px; text-align: center; border-bottom: 1px solid #D9E5DD; }}
         .content {{ padding: 30px; }}
-        .button {{ display: inline-block; padding: 12px 30px; background-color: #1890ff; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }}
+        .button {{ display: inline-block; padding: 12px 30px; background-color: #247568; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }}
         .footer {{ background-color: #102C29; padding: 20px; text-align: center; font-size: 12px; color: #E1EFE8; }}
     </style>
 </head>
 <body>
     <div class='email-wrapper'>
         <div class='header'>
-            <h1>Property Peace</h1>
+            <img src='{PropertyPeaceEmailLayout.LogoUrl}' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto;' />
         </div>
         <div class='content'>
             <h2>Client Portal Invitation</h2>

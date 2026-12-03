@@ -1,6 +1,6 @@
 import { rentalMode } from './rentalMode.js';
 import { getPropertyOccupancy, getUnitActiveLease, isActiveOccupancyLease } from './occupancy.mjs';
-import { getLeaseHeaderBalance } from './leaseHeaderSummary.js';
+import { getPropertyRentBalance } from './leaseHeaderSummary.js';
 import { isHighPriorityMaintenanceRequest } from './maintenanceStatus.js';
 import { normalizeRentCollectionMetrics } from './rentCollectionMetrics.js';
 import { isDetachedSingleUnitType } from './propertyType.js';
@@ -9,9 +9,7 @@ const formatDollars = new Intl.NumberFormat('en-US', { style: 'currency', curren
 const LEASE_EXPIRATION_WINDOW_DAYS = 90;
 
 export function getPropertyOverdueRent(propertyId, records = [], unavailable = false) {
-  if (unavailable || !Array.isArray(records)) return null;
-  return records.filter((record) => String(read(record, 'propertyId', 'PropertyId')) === String(propertyId))
-    .reduce((total, record) => total + getLeaseHeaderBalance(record).overdueAmount, 0);
+  return getPropertyRentBalance(propertyId, records, unavailable)?.overdue ?? null;
 }
 
 const read = (item, camel, pascal) => item?.[camel] ?? item?.[pascal];

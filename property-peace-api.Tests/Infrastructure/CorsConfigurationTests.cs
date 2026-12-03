@@ -11,6 +11,24 @@ namespace brownstone_hub_api.Tests.Infrastructure;
 public sealed class CorsConfigurationTests
 {
     [Fact]
+    public void ProductionPipeline_AppliesCorsBeforeRejectingRateLimitedRequests()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "property-peace-api", "Program.cs")))
+        {
+            directory = directory.Parent;
+        }
+
+        directory.Should().NotBeNull("the test runs from the Property Peace repository");
+        var program = File.ReadAllText(Path.Combine(directory!.FullName, "property-peace-api", "Program.cs"));
+        var cors = program.IndexOf("app.UseCors(", StringComparison.Ordinal);
+        var rateLimiting = program.IndexOf("app.UseIpRateLimiting(", StringComparison.Ordinal);
+
+        cors.Should().BeGreaterThanOrEqualTo(0);
+        rateLimiting.Should().BeGreaterThan(cors, "browsers must be able to read the 429 response");
+    }
+
+    [Fact]
     public void AllowedHeaders_IncludeMaintenanceIdempotencyKey()
     {
         CorsConfiguration.AllowedHeaders.Should().Contain("Idempotency-Key");

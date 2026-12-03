@@ -1,3 +1,4 @@
+using System.Net;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.EmailService;
 using brownstone_hub_api.Services.SmsService;
@@ -68,8 +69,10 @@ public sealed class MessageDeliveryProcessor(
             }
             else if (delivery.Channel == MessageDeliveryChannel.Email)
             {
+                var content = delivery.HtmlBodySnapshot ?? PropertyPeaceEmailLayout.Paragraph(
+                    WebUtility.HtmlEncode(delivery.BodySnapshot).ReplaceLineEndings("<br>"));
                 var result = await email.SubmitEmailAsync(destination, delivery.SubjectSnapshot ?? "Property Peace message",
-                    delivery.HtmlBodySnapshot ?? delivery.BodySnapshot, delivery.BodySnapshot, from, ct, delivery.IdempotencyKey);
+                    PropertyPeaceEmailLayout.Render(content), delivery.BodySnapshot, from, ct, delivery.IdempotencyKey);
                 await RecordAsync(delivery, leaseId, result.Accepted, result.Provider, result.ProviderMessageId,
                     result.ErrorCode, result.ErrorDetail, result.Retryable, ct);
             }

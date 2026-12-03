@@ -408,10 +408,11 @@ namespace brownstone_hub_api.Controllers
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
         }}
         .header {{
-            background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
-            color: #ffffff;
-            padding: 30px 30px;
+            background-color: #ffffff;
+            color: #102C29;
+            padding: 24px 30px;
             text-align: center;
+            border-bottom: 1px solid #D9E5DD;
         }}
         .content {{
             padding: 40px 30px;
@@ -443,21 +444,21 @@ namespace brownstone_hub_api.Controllers
         .button {{
             display: inline-block;
             padding: 16px 40px;
-            background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
+            background: linear-gradient(135deg, #247568 0%, #1B5D53 100%);
             color: #ffffff !important;
             text-decoration: none;
             border-radius: 6px;
             font-size: 16px;
             font-weight: 600;
             letter-spacing: 0.5px;
-            box-shadow: 0 4px 12px rgba(25, 118, 210, 0.3);
+            box-shadow: 0 4px 12px rgba(36, 117, 104, 0.3);
         }}
         .button:hover {{
-            background: linear-gradient(135deg, #1565c0 0%, #0d47a1 100%);
+            background: linear-gradient(135deg, #1B5D53 0%, #102C29 100%);
         }}
         .info-box {{
             background-color: #f8f9fa;
-            border-left: 4px solid #1976d2;
+            border-left: 4px solid #247568;
             padding: 16px 20px;
             margin: 24px 0;
             border-radius: 4px;
@@ -473,7 +474,7 @@ namespace brownstone_hub_api.Controllers
         }}
         .signature .team-name {{
             font-weight: 600;
-            color: #1976d2;
+            color: #247568;
         }}
         .footer {{
             background-color: #102C29;
@@ -491,7 +492,7 @@ namespace brownstone_hub_api.Controllers
 <body>
     <div class='email-wrapper'>
         <div class='header'>
-            <h1>Property Peace</h1>
+            <img src='{PropertyPeaceEmailLayout.LogoUrl}' alt='Property Peace' style='height: 44px; width: auto; display: block; margin: 0 auto;' />
         </div>
         <div class='content'>
             <h2>Your Tenant Invited You to Join</h2>
@@ -986,18 +987,18 @@ This is an automated email from Property Peace. Please do not reply to this mess
                                 }
 
                                 var emailSubject = $"{feedbackTypeLabel}: {request.Subject}";
-                                var emailBody = $@"
-<html>
-<body>
-    <h2>New {feedbackTypeLabel}</h2>
-    <p><strong>From:</strong> {user.Data.Firstname} {user.Data.Lastname} ({user.Data.Email})</p>
-    <p><strong>Subject:</strong> {request.Subject}</p>
-    <p><strong>Message:</strong></p>
-    <p>{request.Message.Replace("\n", "<br>")}</p>
-    <hr>
-    <p><small>This feedback has been added to your admin inbox. You can view and respond to it there.</small></p>
-</body>
-</html>";
+                                var encodedSender = System.Net.WebUtility.HtmlEncode($"{user.Data.Firstname} {user.Data.Lastname} ({user.Data.Email})");
+                                var encodedSubject = System.Net.WebUtility.HtmlEncode(request.Subject);
+                                var encodedMessage = System.Net.WebUtility.HtmlEncode(request.Message).ReplaceLineEndings("<br>");
+                                var feedbackContent =
+                                    PropertyPeaceEmailLayout.Heading($"New {feedbackTypeLabel}") +
+                                    PropertyPeaceEmailLayout.Paragraph($"<strong>From:</strong> {encodedSender}") +
+                                    PropertyPeaceEmailLayout.Paragraph($"<strong>Subject:</strong> {encodedSubject}") +
+                                    PropertyPeaceEmailLayout.Paragraph("<strong>Message:</strong>") +
+                                    PropertyPeaceEmailLayout.Paragraph(encodedMessage);
+                                var emailBody = PropertyPeaceEmailLayout.Render(
+                                    feedbackContent,
+                                    PropertyPeaceEmailLayout.FooterNote("This feedback has been added to your admin inbox. You can view and respond to it there."));
 
                                 var plainTextContent = $@"New {feedbackTypeLabel}
 

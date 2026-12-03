@@ -645,25 +645,25 @@ Property Peace Team
         .button {{
             display: inline-block;
             padding: 16px 40px;
-            background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
+            background: linear-gradient(135deg, #247568 0%, #1B5D53 100%);
             color: #ffffff !important;
             text-decoration: none;
             border-radius: 6px;
             font-size: 16px;
             font-weight: 600;
             letter-spacing: 0.5px;
-            box-shadow: 0 4px 12px rgba(25, 118, 210, 0.3);
+            box-shadow: 0 4px 12px rgba(36, 117, 104, 0.3);
             transition: all 0.3s ease;
             text-align: center;
         }}
         .button:hover {{
-            background: linear-gradient(135deg, #1565c0 0%, #0d47a1 100%);
-            box-shadow: 0 6px 16px rgba(25, 118, 210, 0.4);
+            background: linear-gradient(135deg, #1B5D53 0%, #102C29 100%);
+            box-shadow: 0 6px 16px rgba(36, 117, 104, 0.4);
             transform: translateY(-2px);
         }}
         .info-box {{
             background-color: #f8f9fa;
-            border-left: 4px solid #1976d2;
+            border-left: 4px solid #247568;
             padding: 16px 20px;
             margin: 24px 0;
             border-radius: 4px;
@@ -697,7 +697,7 @@ Property Peace Team
         }}
         .signature .team-name {{
             font-weight: 600;
-            color: #1976d2;
+            color: #247568;
         }}
         .footer {{
             background-color: #102C29;

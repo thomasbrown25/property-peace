@@ -1330,12 +1330,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
 // Security headers - add early in pipeline
 app.UseSecurityHeaders();
 
-// Rate limiting - should be early in pipeline, after security headers
-app.UseIpRateLimiting();
-
-// CORS must be BEFORE UseAuthentication/UseAuthorization for SignalR
-// This handles preflight OPTIONS requests for SignalR negotiation
+// Run CORS before rate limiting so browsers can read 429 responses.
+// CORS also handles preflight before authentication, including SignalR negotiation.
 app.UseCors(allowMyOrigins);
+
+app.UseIpRateLimiting();
 
 // HTTPS redirection - redirect HTTP to HTTPS
 app.UseHttpsRedirection();
