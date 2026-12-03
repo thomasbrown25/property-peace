@@ -29,14 +29,15 @@ public class PasswordResetService(
     public async Task RequestResetAsync(string email, CancellationToken cancellationToken = default)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
+        // EF Core rewrites byte-array Length > 0 to Any(), which SQL Server cannot translate for varbinary columns.
         var user = await db.Users.FirstOrDefaultAsync(
             candidate => candidate.Email.ToLower() == normalizedEmail &&
                          !candidate.IsDeleted &&
                          !candidate.IsSuspended &&
                          candidate.PasswordHash != null &&
-                         candidate.PasswordHash.Length > 0 &&
+                         candidate.PasswordHash.Length >= 1 &&
                          candidate.PasswordSalt != null &&
-                         candidate.PasswordSalt.Length > 0,
+                         candidate.PasswordSalt.Length >= 1,
             cancellationToken);
         if (user == null) return;
 

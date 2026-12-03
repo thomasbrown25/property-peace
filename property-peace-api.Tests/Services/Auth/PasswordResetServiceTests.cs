@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using brownstone_hub_api.Data;
@@ -6,6 +7,7 @@ using brownstone_hub_api.Services.EmailService;
 using brownstone_hub_api.Services.PasswordReset;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -22,6 +24,22 @@ public sealed class PasswordResetServiceTests : IAsyncLifetime
             .UseInMemoryDatabase($"password-reset-{Guid.NewGuid()}")
             .Options;
         _db = new DataContext(options);
+    }
+
+    [Fact]
+    public async Task RequestResetAsync_AccountLookupTranslatesOnSqlServer()
+    {
+        var options = new DbContextOptionsBuilder<DataContext>()
+            .UseSqlServer("Server=192.0.2.1;Database=PasswordResetTranslation;Connect Timeout=1")
+            .AddInterceptors(new StopBeforeSqlConnection())
+            .Options;
+        await using var sqlServerDb = new DataContext(options);
+        var service = CreateService(new RecordingEmailService(), DateTimeOffset.UtcNow, sqlServerDb);
+
+        // SQL Server must translate the account lookup before attempting to open a connection.
+        Func<Task> request = () => service.RequestResetAsync("user@example.com");
+
+        await request.Should().ThrowAsync<SqlConnectionInterceptedException>();
     }
 
     [Fact]
@@ -48,10 +66,42 @@ public sealed class PasswordResetServiceTests : IAsyncLifetime
         email.Messages.Should().ContainSingle();
         var message = email.Messages.Single();
         message.To.Should().Be("user@example.com");
+        message.Subject.Should().Be("Reset your Property Peace password");
         var token = ExtractToken(message.PlainText);
         stored.TokenHash.Should().Be(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))));
-        message.PlainText.Should().Contain("https://app.propertypeace.io/reset-password?token=");
+        var resetLink = $"https://app.propertypeace.io/reset-password?token={token}";
+        message.Html.Should().Contain(resetLink);
+        message.PlainText.Should().Contain(resetLink);
         message.PlainText.Should().NotContain(stored.TokenHash);
+    }
+
+    [Theory]
+    [InlineData(null, 1, false, false)]
+    [InlineData(0, 1, false, false)]
+    [InlineData(1, null, false, false)]
+    [InlineData(1, 0, false, false)]
+    [InlineData(1, 1, true, false)]
+    [InlineData(1, 1, false, true)]
+    public async Task RequestResetAsync_IneligibleAccountDoesNotCreateTokenOrSendEmail(
+        int? hashLength, int? saltLength, bool isDeleted, bool isSuspended)
+    {
+        const string address = "user@example.com";
+        _db.Users.Add(new User
+        {
+            Email = address,
+            PasswordHash = hashLength.HasValue ? new byte[hashLength.Value] : null,
+            PasswordSalt = saltLength.HasValue ? new byte[saltLength.Value] : null,
+            IsDeleted = isDeleted,
+            IsSuspended = isSuspended
+        });
+        await _db.SaveChangesAsync();
+        var email = new RecordingEmailService();
+        var service = CreateService(email, DateTimeOffset.UtcNow);
+
+        await service.RequestResetAsync(address);
+
+        (await _db.PasswordResetTokens.AnyAsync()).Should().BeFalse();
+        email.Messages.Should().BeEmpty();
     }
 
     [Fact]
@@ -133,7 +183,7 @@ public sealed class PasswordResetServiceTests : IAsyncLifetime
         user.PasswordHash.Should().Equal(1);
     }
 
-    private PasswordResetService CreateService(RecordingEmailService email, DateTimeOffset now)
+    private PasswordResetService CreateService(RecordingEmailService email, DateTimeOffset now, DataContext? db = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -142,7 +192,7 @@ public sealed class PasswordResetServiceTests : IAsyncLifetime
             })
             .Build();
         return new PasswordResetService(
-            _db,
+            db ?? _db,
             email,
             configuration,
             new FixedTimeProvider(now),
@@ -168,6 +218,15 @@ public sealed class PasswordResetServiceTests : IAsyncLifetime
     {
         public override DateTimeOffset GetUtcNow() => now;
     }
+
+    private sealed class StopBeforeSqlConnection : DbConnectionInterceptor
+    {
+        public override ValueTask<InterceptionResult> ConnectionOpeningAsync(
+            DbConnection connection, ConnectionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default) => throw new SqlConnectionInterceptedException();
+    }
+
+    private sealed class SqlConnectionInterceptedException : Exception;
 
     private sealed class RecordingEmailService : IEmailService
     {
