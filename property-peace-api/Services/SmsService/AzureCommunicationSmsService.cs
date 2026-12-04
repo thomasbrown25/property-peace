@@ -103,13 +103,15 @@ namespace brownstone_hub_api.Services.SmsService
             {
                 _logger.LogError("Azure SMS submission failed for {To} from {From}. Status: {Status}; ErrorCode: {ErrorCode}",
                     maskedTo, maskedFrom, ex.Status, ex.ErrorCode);
-                return false;
+                var errorCode = ex.Status <= 0 || ex.Status == 408 || ex.Status >= 500
+                    ? SmsSubmissionResult.UnknownOutcomeErrorCode : "submission_failed";
+                return new SmsSubmissionResult(false, "azure-sms", null, errorCode);
             }
             catch (Exception ex)
             {
                 _logger.LogError("Unexpected {ExceptionType} sending SMS to {To} from {From}",
                     ex.GetType().Name, maskedTo, maskedFrom);
-                return false;
+                return new SmsSubmissionResult(false, "azure-sms", null, SmsSubmissionResult.UnknownOutcomeErrorCode);
             }
         }
 

@@ -84,6 +84,23 @@ public sealed class WrenVoiceReplyTests
     }
 
     [Fact]
+    public void ReadsTheTenantMessagePreviewBeforeAskingToSend()
+    {
+        var response = new WrenChatResponseDto
+        {
+            Content = "To Casey Example by SMS. The plumber is running late.",
+            PendingConfirmation = new() { Status = "pending", Prompt = "Send it?" }
+        };
+
+        Assert.Equal("To Casey Example by SMS. The plumber is running late. Send it?",
+            WrenVoiceReply.Build(response, ["Casey Example"], ["Casey Example"]));
+
+        response.Content += " " + new string('x', 900);
+        Assert.Equal("Review the full message, recipient, and channel in the chat before deciding whether to send it.",
+            WrenVoiceReply.Build(response, ["Casey Example"], ["Casey Example"]));
+    }
+
+    [Fact]
     public void KeepsTheLeadingAnswerAndTheFollowUpInALongResponse()
     {
         var response = new WrenChatResponseDto

@@ -23,6 +23,36 @@ namespace brownstone_hub_api.Tests.Services.WrenActions;
 
 public sealed class WrenPaymentDraftTests
 {
+    [Fact]
+    public async Task RentFollowUpDraftCanBeRevisedWithoutAConfirmationOrDeliveryCall()
+    {
+        await using var fixture = new WrenTenantMessagePreviewTests.Fixture();
+        var result = await fixture.Chat("Follow up with the Edgemont tenant about rent. Be nice about it, they’re usually on time.");
+        var draft = Assert.IsType<WrenTenantMessageDraftDto>(result.TenantMessageDraft);
+        Assert.Contains("usually on time", draft.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(result.PendingConfirmation);
+        Assert.Contains(result.Sources, source => source.Kind == "rent-collection");
+
+        const string edited = "Hi Casey,\n\nCould we check in about rent when you have a chance?\n\nThank you.";
+        var revision = await fixture.Chat($"Replace the draft with:\n{edited}", result.ConversationId);
+        Assert.Equal(edited, revision.TenantMessageDraft?.Message);
+        Assert.Null(revision.PendingConfirmation);
+        Assert.Contains("Nothing was sent", revision.Content, StringComparison.OrdinalIgnoreCase);
+        fixture.Sender.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RentFollowUpWithAnUnclearBalanceDoesNotDraftOrSend()
+    {
+        await using var fixture = new WrenTenantMessagePreviewTests.Fixture { OverdueAmount = 0m };
+        var result = await fixture.Chat("Follow up with the Edgemont tenant about rent.");
+
+        Assert.Contains("couldn’t verify an overdue rent balance", result.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(result.TenantMessageDraft);
+        Assert.Null(result.PendingConfirmation);
+        fixture.Sender.VerifyNoOtherCalls();
+    }
+
     [Theory]
     [InlineData("Yesterday", -1)]
     [InlineData("Today", 0)]

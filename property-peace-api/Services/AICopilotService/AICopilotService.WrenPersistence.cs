@@ -94,9 +94,17 @@ namespace brownstone_hub_api.Services.AICopilotService
                 visibleMaintenance.RequestIds, cancellationToken);
             var canReadVendorHistory = await CanReadVendorHistoryAsync(organizationId, userId,
                 storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
+            var hasTenantDrafts = storedMetadata.Any(stored => ReadTenantMessageDraft(stored.ResponseJson) != null);
+            var canReadTenantDrafts = !hasTenantDrafts || (await AuthorizeWrenActionAsync(
+                WrenActionTypes.DraftLeaseOutreach, organizationId, userId, cancellationToken)).IsAvailable;
             foreach (var stored in storedMetadata)
             {
                 var message = conversation.Messages.Single(m => m.Id == stored.Id);
+                if (!canReadTenantDrafts && ReadTenantMessageDraft(stored.ResponseJson) != null)
+                {
+                    message.Content = "This tenant message draft is no longer available to you.";
+                    continue;
+                }
                 if (!canReadVendorHistory && IsVendorReadReceipt(stored.ResponseJson))
                 {
                     message.Content = "Vendor details are no longer available to you.";
@@ -125,6 +133,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             {
                 IEnumerable<string?>? allowedDisplayValues = maintenanceEvidence.GetValueOrDefault(message.Id) != null
                     ? maintenanceDisplayValues : null;
+                if (message.TenantMessageDraft is { } tenantDraft)
+                    allowedDisplayValues = (allowedDisplayValues ?? []).Append(tenantDraft.RecipientName);
                 if (message.PendingConfirmation is { } draft && draftDisplays.TryGetValue(draft.Id, out var display))
                 {
                     foreach (var item in message.Items)
@@ -143,6 +153,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                 }
                 pending.Status = current.Status;
                 pending.ResultRoute = confirmationRoutes.GetValueOrDefault(current.Id);
+                if (current.ActionType == WrenActionTypes.SendTenantMessage && current.Status != "pending" &&
+                    current.ResolutionMessage is { } sendOutcome)
+                    message.Content = ToConfirmationResult(current, sendOutcome, sensitiveValues).Message;
             }
 
             return ServiceResponse<WrenConversationDto>.CreateSuccess(conversation);
@@ -227,6 +240,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                 return ServiceResponse<WrenConfirmationResultDto>.CreateSuccess(await BuildConfirmationResultAsync(confirmation,
                     confirmation.ResolutionMessage ?? "This request has already been resolved.", sensitiveValues, cancellationToken));
             }
+
+            if (confirmation.ActionType == WrenActionTypes.SendTenantMessage)
+                return await ResolveTenantMessageAsync(confirmation, confirm, sensitiveValues, cancellationToken);
 
             var authorization = await AuthorizeWrenActionAsync(
                 confirmation.ActionType, organizationId, userId, cancellationToken);
@@ -447,6 +463,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             target.Sources = response.Sources;
             target.PendingConfirmation = response.PendingConfirmation;
             target.ChecklistPhoto = response.ChecklistPhoto;
+            target.TenantMessageDraft = response.TenantMessageDraft;
         }
 
         private static WrenChatResponseDto? ReadResponseMetadata(string? json)
@@ -478,6 +495,12 @@ namespace brownstone_hub_api.Services.AICopilotService
                 PendingConfirmation = target.PendingConfirmation
             };
             WrenDataBoundary.SanitizeResponse(response, exactSensitiveValues, exactAllowedDisplayValues);
+            if (target.TenantMessageDraft is { } draft)
+            {
+                var editable = new WrenChatResponseDto { Content = draft.Message };
+                WrenDataBoundary.SanitizeResponse(editable, exactSensitiveValues, exactAllowedDisplayValues);
+                target.TenantMessageDraft = draft with { Message = editable.Content };
+            }
             target.Content = response.Content;
             target.FollowUpQuestion = response.FollowUpQuestion;
             target.ActivityLabel = response.ActivityLabel;

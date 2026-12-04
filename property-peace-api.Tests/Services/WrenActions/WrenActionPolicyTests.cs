@@ -29,6 +29,7 @@ public sealed class WrenActionPolicyTests
         { WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, WrenActionCategory.ReversibleMutation, true, false },
         { WrenActionTypes.DraftLeadFollowUp, WrenActionCategory.Draft, false, true },
         { WrenActionTypes.DraftLeaseOutreach, WrenActionCategory.Draft, false, true },
+        { WrenActionTypes.SendTenantMessage, WrenActionCategory.ExternalCommunication, true, true },
         { WrenActionTypes.CollectionsForceFollowUp, WrenActionCategory.ReversibleMutation, true, false },
         { WrenActionTypes.CollectionsOrganizationFollowUp, WrenActionCategory.ReversibleMutation, true, false },
         { WrenActionTypes.ScreeningDecision, WrenActionCategory.LegalSensitive, true, false },
@@ -93,6 +94,7 @@ public sealed class WrenActionPolicyTests
     [InlineData(WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance)]
     [InlineData(WrenActionTypes.DraftLeadFollowUp, OrganizationRole.Manager, OrganizationPermission.ManageTenants)]
     [InlineData(WrenActionTypes.DraftLeaseOutreach, OrganizationRole.Manager, OrganizationPermission.ManageLeases)]
+    [InlineData(WrenActionTypes.SendTenantMessage, OrganizationRole.Manager, OrganizationPermission.ManageTenants)]
     [InlineData(WrenActionTypes.CollectionsForceFollowUp, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
     [InlineData(WrenActionTypes.CollectionsOrganizationFollowUp, OrganizationRole.Manager, OrganizationPermission.ManageBilling)]
     [InlineData(WrenActionTypes.ScreeningDecision, OrganizationRole.Owner, OrganizationPermission.ManageTenants)]

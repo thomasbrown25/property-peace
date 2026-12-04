@@ -1,201 +1,144 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-
-// material-ui
+import PropTypes from 'prop-types';
+import { useState } from 'react';
+import { Alert } from '@mui/material';
+import { Box } from '@mui/material';
 import { Button } from '@mui/material';
-import { FormControl } from '@mui/material';
 import { FormHelperText } from '@mui/material';
-import { Grid } from '@mui/material';
+import { IconButton } from '@mui/material';
 import { InputAdornment } from '@mui/material';
-import { InputLabel } from '@mui/material';
 import { OutlinedInput } from '@mui/material';
 import { Stack } from '@mui/material';
 import { Typography } from '@mui/material';
-import { Box } from '@mui/material';
-
-// third-party
+import { EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons';
+import { Formik, useField } from 'formik';
 import * as Yup from 'yup';
-import { Formik } from 'formik';
 
-// project imports
+import { isInvalidPasswordResetLink } from 'api/passwordReset';
 import useAuth from 'hooks/useAuth';
-import IconButton from 'components/@extended/IconButton';
-import AnimateButton from 'components/@extended/AnimateButton';
+import { PASSWORD_REQUIREMENTS_TEXT, validatePassword } from 'utils/password-validation';
+import { authFieldSx, authLabelSx, authPasswordAdornmentSx, authPasswordToggleSx, authPrimaryButtonSx } from './authFormStyles';
 
-import { strengthColor, strengthIndicator } from 'utils/password-strength';
-import { validatePassword } from 'utils/password-validation';
-import { openSnackbar } from 'api/snackbar';
+const passwordResetSchema = Yup.object({
+  password: Yup.string()
+    .required('Enter your new password.')
+    .test('password-policy', (password, context) => {
+      const message = password && validatePassword(password);
+      return message ? context.createError({ message }) : true;
+    }),
+  confirmPassword: Yup.string()
+    .required('Re-enter your new password.')
+    .oneOf([Yup.ref('password')], 'Passwords must match.')
+});
 
-// assets
-import EyeOutlined from '@ant-design/icons/EyeOutlined';
-import EyeInvisibleOutlined from '@ant-design/icons/EyeInvisibleOutlined';
+function ResetPasswordField({ name, label, hint, visibilityLabel = label.toLowerCase() }) {
+  const [field, { error, touched }] = useField(name);
+  const [visible, setVisible] = useState(false);
+  const id = `${name}-reset`;
+  const fieldError = touched && error;
+  const describedBy = [hint && `${id}-hint`, fieldError && `${id}-error`].filter(Boolean).join(' ') || undefined;
 
-// ============================|| JWT - RESET PASSWORD ||============================ //
+  return (
+    <Box>
+      <Typography component="label" htmlFor={id} variant="body2" sx={authLabelSx}>
+        {label}
+      </Typography>
+      <OutlinedInput
+        {...field}
+        fullWidth
+        required
+        id={id}
+        type={visible ? 'text' : 'password'}
+        autoComplete="new-password"
+        error={Boolean(fieldError)}
+        aria-describedby={describedBy}
+        endAdornment={
+          <InputAdornment position="end" sx={authPasswordAdornmentSx}>
+            <IconButton
+              aria-label={`${visible ? 'Hide' : 'Show'} ${visibilityLabel}`}
+              type="button"
+              onClick={() => setVisible(!visible)}
+              onMouseDown={(event) => event.preventDefault()}
+              sx={authPasswordToggleSx}
+            >
+              {visible ? <EyeInvisibleOutlined aria-hidden="true" /> : <EyeOutlined aria-hidden="true" />}
+            </IconButton>
+          </InputAdornment>
+        }
+        sx={authFieldSx}
+      />
+      {fieldError && (
+        <FormHelperText error id={`${id}-error`}>
+          {fieldError}
+        </FormHelperText>
+      )}
+      {hint && (
+        <Typography id={`${id}-hint`} variant="body2" color="text.secondary" sx={{ mt: 0.75, lineHeight: 1.5 }}>
+          {hint}
+        </Typography>
+      )}
+    </Box>
+  );
+}
 
-export default function AuthResetPassword() {
-  const navigate = useNavigate();
+ResetPasswordField.propTypes = {
+  name: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  hint: PropTypes.string,
+  visibilityLabel: PropTypes.string
+};
 
-  const { isLoggedIn, completePasswordReset } = useAuth();
-
-  const [level, setLevel] = useState();
-  const [showPassword, setShowPassword] = useState(false);
-  const handleClickShowPassword = () => {
-    setShowPassword(!showPassword);
-  };
-
-  const handleMouseDownPassword = (event) => {
-    event.preventDefault();
-  };
-
-  const changePassword = (value) => {
-    const temp = strengthIndicator(value);
-    setLevel(strengthColor(temp));
-  };
-
-  const [searchParams] = useSearchParams();
-  const auth = searchParams.get('auth'); // get auth and set route based on that
-  const token = searchParams.get('token');
-
-  useEffect(() => {
-    changePassword('');
-  }, []);
+export default function AuthResetPassword({ token, onSuccess, onInvalidLink }) {
+  const { completePasswordReset } = useAuth();
 
   return (
     <Formik
-      initialValues={{
-        password: '',
-        confirmPassword: '',
-        submit: null
-      }}
-      validationSchema={Yup.object().shape({
-        password: Yup.string()
-          .required('Password is required')
-          .test('password-policy', 'Password does not meet requirements', (password, context) => {
-            const error = validatePassword(password);
-            return error ? context.createError({ message: error }) : true;
-          }),
-        confirmPassword: Yup.string()
-          .required('Confirm Password is required')
-          .test('confirmPassword', 'Both Password must be match!', (confirmPassword, yup) => yup.parent.password === confirmPassword)
-      })}
-      onSubmit={async (values, { setErrors, setStatus, setSubmitting }) => {
+      initialValues={{ password: '', confirmPassword: '' }}
+      validationSchema={passwordResetSchema}
+      onSubmit={async ({ password }, { setStatus }) => {
+        setStatus(undefined);
         try {
-          if (!token) {
-            throw new Error('This password reset link is invalid or has expired.');
+          await completePasswordReset(token, password);
+        } catch (error) {
+          if (isInvalidPasswordResetLink(error)) {
+            onInvalidLink();
+            return;
           }
-          await completePasswordReset(token, values.password);
-          setStatus({ success: true });
-          setSubmitting(false);
-          openSnackbar({
-            open: true,
-            message: 'Successfully reset password.',
-            variant: 'alert',
-
-            alert: {
-              color: 'success'
-            }
-          });
-
-          setTimeout(() => {
-            navigate(isLoggedIn ? '/auth/login' : auth ? `/${auth}/login?auth=jwt` : '/login', { replace: true });
-          }, 1500);
-        } catch (err) {
-          console.error(err);
-          setStatus({ success: false });
-          setErrors({ submit: err.message });
-          setSubmitting(false);
+          if (error?.status === 400 && error.message) {
+            setStatus(error.message);
+          } else if (error?.status === 429) {
+            setStatus('Too many reset attempts. Please wait before trying again.');
+          } else {
+            setStatus('We couldn’t reset your password right now. Please try again in a moment.');
+          }
+          return;
         }
+        onSuccess();
       }}
     >
-      {({ errors, handleBlur, handleChange, handleSubmit, isSubmitting, touched, values }) => (
-        <form noValidate onSubmit={handleSubmit}>
-          <Grid container spacing={3}>
-            <Grid size={12}>
-              <Stack sx={{ gap: 1 }}>
-                <InputLabel htmlFor="password-reset">Password</InputLabel>
-                <OutlinedInput
-                  fullWidth
-                  error={Boolean(touched.password && errors.password)}
-                  id="password-reset"
-                  type={showPassword ? 'text' : 'password'}
-                  value={values.password}
-                  name="password"
-                  onBlur={handleBlur}
-                  onChange={(e) => {
-                    handleChange(e);
-                    changePassword(e.target.value);
-                  }}
-                  endAdornment={
-                    <InputAdornment position="end">
-                      <IconButton
-                        aria-label="toggle password visibility"
-                        onClick={handleClickShowPassword}
-                        onMouseDown={handleMouseDownPassword}
-                        edge="end"
-                        color="secondary"
-                      >
-                        {showPassword ? <EyeOutlined /> : <EyeInvisibleOutlined />}
-                      </IconButton>
-                    </InputAdornment>
-                  }
-                  placeholder="Enter password"
-                />
-              </Stack>
-              {touched.password && errors.password && (
-                <FormHelperText error id="helper-text-password-reset">
-                  {errors.password}
-                </FormHelperText>
-              )}
-              <FormControl fullWidth sx={{ mt: 2 }}>
-                <Grid container spacing={2} alignItems="center">
-                  <Grid>
-                    <Box sx={{ bgcolor: level?.color, width: 85, height: 8 }} />
-                  </Grid>
-                  <Grid>
-                    <Typography variant="subtitle1" fontSize="0.75rem">
-                      {level?.label}
-                    </Typography>
-                  </Grid>
-                </Grid>
-              </FormControl>
-            </Grid>
-            <Grid size={12}>
-              <Stack sx={{ gap: 1 }}>
-                <InputLabel htmlFor="confirm-password-reset">Confirm Password</InputLabel>
-                <OutlinedInput
-                  fullWidth
-                  error={Boolean(touched.confirmPassword && errors.confirmPassword)}
-                  id="confirm-password-reset"
-                  type="password"
-                  value={values.confirmPassword}
-                  name="confirmPassword"
-                  onBlur={handleBlur}
-                  onChange={handleChange}
-                  placeholder="Enter confirm password"
-                />
-              </Stack>
-              {touched.confirmPassword && errors.confirmPassword && (
-                <FormHelperText error id="helper-text-confirm-password-reset">
-                  {errors.confirmPassword}
-                </FormHelperText>
-              )}
-            </Grid>
-
-            {errors.submit && (
-              <Grid size={12}>
-                <FormHelperText error>{errors.submit}</FormHelperText>
-              </Grid>
-            )}
-            <Grid size={12}>
-              <AnimateButton>
-                <Button disableElevation disabled={isSubmitting} fullWidth size="large" type="submit" variant="contained" color="primary">
-                  Reset Password
-                </Button>
-              </AnimateButton>
-            </Grid>
-          </Grid>
-        </form>
+      {({ handleSubmit, isSubmitting, status }) => (
+        <Stack component="form" noValidate onSubmit={handleSubmit} spacing={2}>
+          <ResetPasswordField name="password" label="New password" hint={PASSWORD_REQUIREMENTS_TEXT} />
+          <ResetPasswordField name="confirmPassword" label="Confirm new password" visibilityLabel="password confirmation" />
+          {status && <Alert severity="error">{status}</Alert>}
+          <Button
+            disableElevation
+            disabled={isSubmitting}
+            fullWidth
+            size="large"
+            type="submit"
+            variant="contained"
+            sx={authPrimaryButtonSx}
+          >
+            {isSubmitting ? 'Resetting password…' : 'Reset password'}
+          </Button>
+        </Stack>
       )}
     </Formik>
   );
 }
+
+AuthResetPassword.propTypes = {
+  token: PropTypes.string.isRequired,
+  onSuccess: PropTypes.func.isRequired,
+  onInvalidLink: PropTypes.func.isRequired
+};

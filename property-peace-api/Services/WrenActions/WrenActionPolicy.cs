@@ -15,7 +15,8 @@ public enum WrenActionCategory
     ReversibleMutation,
     Financial,
     LegalSensitive,
-    Disallowed
+    Disallowed,
+    ExternalCommunication
 }
 
 public sealed record WrenActionDecision(
@@ -86,6 +87,8 @@ public static class WrenActionPolicy
             [WrenActionTypes.RecordMaintenanceTroubleshootingOutcome] = Blocked(WrenActionTypes.RecordMaintenanceTroubleshootingOutcome, WrenActionCategory.ReversibleMutation, OrganizationRole.Manager, OrganizationPermission.ManageMaintenance),
             [WrenActionTypes.DraftLeadFollowUp] = Enabled(WrenActionTypes.DraftLeadFollowUp, WrenActionCategory.Draft, OrganizationRole.Manager, OrganizationPermission.ManageTenants),
             [WrenActionTypes.DraftLeaseOutreach] = Enabled(WrenActionTypes.DraftLeaseOutreach, WrenActionCategory.Draft, OrganizationRole.Manager, OrganizationPermission.ManageLeases),
+            [WrenActionTypes.SendTenantMessage] = Enabled(WrenActionTypes.SendTenantMessage, WrenActionCategory.ExternalCommunication,
+                OrganizationRole.Manager, OrganizationPermission.ManageTenants, confirmationRequired: true),
             [WrenActionTypes.CollectionsForceFollowUp] = Blocked(WrenActionTypes.CollectionsForceFollowUp, WrenActionCategory.ReversibleMutation, OrganizationRole.Manager, OrganizationPermission.ManageBilling),
             [WrenActionTypes.CollectionsOrganizationFollowUp] = Blocked(WrenActionTypes.CollectionsOrganizationFollowUp, WrenActionCategory.ReversibleMutation, OrganizationRole.Manager, OrganizationPermission.ManageBilling),
             [WrenActionTypes.ScreeningDecision] = Blocked(WrenActionTypes.ScreeningDecision, WrenActionCategory.LegalSensitive, OrganizationRole.Owner, OrganizationPermission.ManageTenants),

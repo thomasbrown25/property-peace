@@ -86,6 +86,25 @@ public sealed class WrenMaintenanceMutationTests
     }
 
     [Fact]
+    public async Task CloseThatTicket_UsesTheExactCurrentTicketAndPreviewsBeforeChangingIt()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var db = database.Context();
+        var maintenance = new Mock<IMaintenanceRequestApiService>(MockBehavior.Strict);
+        var service = WrenMaintenanceConfirmationTests.Service(db, maintenance.Object);
+
+        var preview = await ChatAsync(service, "Close that ticket.", RequestId);
+
+        Assert.NotNull(preview.PendingConfirmation);
+        Assert.Equal("Update maintenance status", preview.PendingConfirmation.ActionLabel);
+        Assert.Contains(preview.Items, item => item.Title == "Request" && item.Detail.Contains("MR-2026-0011"));
+        Assert.Contains(preview.Items, item => item.Title == "New status" && item.Detail == "Resolved");
+        Assert.Equal(EMaintenanceStatus.Reported, await db.MaintenanceRequests.Where(request => request.Id == RequestId)
+            .Select(request => request.Status).SingleAsync());
+        maintenance.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task EditAndDelete_PreviewTheSpecificRequest_AndDecliningLeavesItUnchanged()
     {
         await using var database = await CreateDatabaseAsync();

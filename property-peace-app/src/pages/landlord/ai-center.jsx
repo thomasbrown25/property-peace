@@ -13,6 +13,7 @@ import {
   keyframes,
   Popover,
   Stack,
+  TextField,
   Typography
 } from '@mui/material';
 import {
@@ -36,6 +37,7 @@ import WrenWorkspaceSidebar from 'layout/Dashboard/LandlordSidebar';
 import { readField, useWrenConversation } from 'contexts/WrenConversationContext';
 import FeatureReadinessNotice from 'components/feature-readiness/FeatureReadinessNotice';
 import { formatWrenMetricValue, hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
+import { isTenantMessageConfirmation } from 'utils/wrenVoiceConfirmation';
 
 const workspaceIconSx = { display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.main' };
 const quickQuestionSx = {
@@ -224,10 +226,12 @@ function ChecklistCameraCapture({ camera, message, onUploadPhoto, onClose }) {
   );
 }
 
-function AssistantMessage({ message, onResolveConfirmation, confirmationLoading, confirmationError, onUploadPhoto, checklistCamera, onOpenChecklistCamera, onCloseChecklistCamera, compact = false }) {
+function AssistantMessage({ message, onResolveConfirmation, confirmationLoading, confirmationError, onReviseDraft, onPreviewDraft, onUploadPhoto, checklistCamera, onOpenChecklistCamera, onCloseChecklistCamera, compact = false }) {
   const confirmation = message.pendingConfirmation;
   const confirmationStatus = confirmation?.status?.toLowerCase();
   const confirmationPending = confirmationStatus === 'pending';
+  const draftMessage = readField(message.tenantMessageDraft, 'message', 'Message');
+  const [draftText, setDraftText] = useState(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const uploadPhoto = async (event) => {
@@ -266,11 +270,43 @@ function AssistantMessage({ message, onResolveConfirmation, confirmationLoading,
                 {message.loadingReply}
               </Typography>
             ) : (
-              <Typography variant={compact ? 'body2' : 'body1'} sx={{ color: 'inherit', lineHeight: 1.6 }}>
+              <Typography variant={compact ? 'body2' : 'body1'} sx={{ color: 'inherit', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
                 {message.content}
               </Typography>
             )}
           </Box>
+        )}
+
+        {typeof draftMessage === 'string' && onReviseDraft && (
+          <Stack spacing={1} alignItems="flex-start" sx={{ mt: 1 }}>
+            {draftText === null ? (
+              <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1}>
+                <Button size="small" onClick={() => setDraftText(draftMessage)}>Edit draft</Button>
+                {onPreviewDraft && (
+                  <>
+                    <Button size="small" onClick={() => onPreviewDraft('email')}>Preview email</Button>
+                    <Button size="small" onClick={() => onPreviewDraft('text')}>Preview text message</Button>
+                  </>
+                )}
+              </Stack>
+            ) : (
+              <>
+                <TextField
+                  label="Message draft"
+                  value={draftText}
+                  onChange={(event) => setDraftText(event.target.value)}
+                  fullWidth
+                  multiline
+                  minRows={3}
+                />
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" variant="contained" disabled={!draftText.trim() || draftText === draftMessage}
+                    onClick={() => onReviseDraft(draftText)}>Save draft</Button>
+                  <Button size="small" onClick={() => setDraftText(null)}>Cancel edit</Button>
+                </Stack>
+              </>
+            )}
+          </Stack>
         )}
 
         {message.tool && <ToolStatus tool={message.tool} />}
@@ -368,7 +404,7 @@ function AssistantMessage({ message, onResolveConfirmation, confirmationLoading,
                 {confirmationError}
               </Alert>
             )}
-            {confirmationPending && (
+            {confirmationPending && onResolveConfirmation && (
               <Stack direction="row" spacing={1}>
                 <Button
                   size="small"
@@ -378,7 +414,7 @@ function AssistantMessage({ message, onResolveConfirmation, confirmationLoading,
                   startIcon={confirmationLoading ? <SyncOutlined spin /> : <CheckCircleFilled />}
                   sx={{ boxShadow: 'none' }}
                 >
-                  Confirm
+                  {isTenantMessageConfirmation(confirmation) ? 'Send' : 'Confirm'}
                 </Button>
                 <Button
                   size="small"
@@ -632,7 +668,12 @@ function WrenChatBody({ compact = false }) {
                   <AssistantMessage
                     message={message}
                     compact={compact}
-                    onResolveConfirmation={handleResolveConfirmation}
+                    onResolveConfirmation={!isTenantMessageConfirmation(message.pendingConfirmation) ||
+                      message.id === messages.at(-1)?.id && !chatSendBlocked ? handleResolveConfirmation : undefined}
+                    onReviseDraft={message.id === messages.at(-1)?.id && !chatSendBlocked
+                      ? (text) => handleSend(`Replace the draft with:\n${text}`) : undefined}
+                    onPreviewDraft={message.id === messages.at(-1)?.id && !chatSendBlocked && !message.pendingConfirmation
+                      ? (channel) => handleSend(`Send this draft by ${channel}`) : undefined}
                     onUploadPhoto={message.id === messages.at(-1)?.id ? handleChecklistPhotoUpload : undefined}
                     checklistCamera={checklistCamera}
                     onOpenChecklistCamera={requestChecklistCamera}

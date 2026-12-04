@@ -9,3 +9,6 @@ export const createPasswordResetApi = (http) => ({
     return response.data;
   }
 });
+
+export const isInvalidPasswordResetLink = (error) =>
+  error?.status === 400 && error.message === 'This password reset link is invalid or has expired.';

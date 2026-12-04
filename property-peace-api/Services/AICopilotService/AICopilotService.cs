@@ -62,7 +62,8 @@ namespace brownstone_hub_api.Services.AICopilotService
         IPropertyService? propertyService = null,
         IUnitService? unitService = null,
         IExpenseService? expenseService = null,
-        ListingPublicationWorkflow? listingPublication = null) : IAICopilotService
+        ListingPublicationWorkflow? listingPublication = null,
+        IWrenTenantMessageSender? tenantMessageSender = null) : IAICopilotService
     {
         private readonly IPropertyRepository _propertyRepository = propertyRepository;
         private readonly ITenantRepository _tenantRepository = tenantRepository;
@@ -87,6 +88,7 @@ namespace brownstone_hub_api.Services.AICopilotService
         private readonly IUnitService? _unitService = unitService;
         private readonly IExpenseService? _expenseService = expenseService;
         private readonly ListingPublicationWorkflow? _listingPublication = listingPublication;
+        private readonly IWrenTenantMessageSender? _tenantMessageSender = tenantMessageSender;
 
         public async Task<ServiceResponse<OrganizationSummaryDto>> GetOrganizationSummary(long organizationId)
         {

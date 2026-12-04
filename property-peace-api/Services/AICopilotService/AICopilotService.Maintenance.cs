@@ -27,6 +27,12 @@ public partial class AICopilotService
     private static readonly Regex MaintenanceListQuestion = new(
         @"\b(?:requests|tickets|portfolio|all\s+(?:open\s+)?(?:maintenance|repairs))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex CasualOpenMaintenanceQuestion = new(
+        @"\b(?:anything\s+still\s+(?:broke|broken)|what(?:['’]s|\s+is)\s+still\s+up\s+in\s+the\s+air|(?:open|unresolved)\s+(?:(?:maintenance|repair)\s+)?(?:tickets?|requests?))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex UnassignedMaintenanceQuestion = new(
+        @"\b(?:tickets?\s+nobody(?:['’]s|\s+has)?\s+picked\s+up|unassigned\s+(?:(?:maintenance|repair)\s+)?(?:tickets?|requests?))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex MaintenancePropertyQuestion = new(
         @"\b(?:which|what)\s+property\s+(?:is|was|does|did|for)\b|\bproperty\s+(?:name|address)\s+(?:for|of|on)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -188,13 +194,17 @@ public partial class AICopilotService
 
     private async Task<MaintenanceContext> ReadMaintenanceContextAsync(long organizationId, long userId, long? propertyId,
         string question, IReadOnlyList<string?> sensitiveValues, CancellationToken cancellationToken,
-        bool openOnly = false, long? requestId = null)
+        bool openOnly = false, long? requestId = null, bool unassignedOnly = false)
     {
         var visible = VisibleMaintenance(organizationId, userId, propertyId);
         if (requestId.HasValue) visible = visible.Where(request => request.Id == requestId.Value);
         var urgentOnly = NormalizeForMatch(question) == "summarizeurgentmaintenance";
         if (openOnly || urgentOnly)
             visible = visible.Where(request => request.Status != EMaintenanceStatus.Resolved && request.Status != EMaintenanceStatus.Cancelled);
+        if (unassignedOnly)
+            visible = visible.Where(request => request.AssignedToType == EAssignedToType.Unassigned &&
+                request.Status != EMaintenanceStatus.Assigned && request.Status != EMaintenanceStatus.Scheduled &&
+                request.Status != EMaintenanceStatus.InProgress);
         if (urgentOnly)
             visible = visible.Where(request => request.Urgency == MaintenanceUrgency.Emergency ||
                 request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High);

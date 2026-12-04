@@ -65,7 +65,7 @@ public sealed class WrenOverdueTenantFollowUpTests
         await using var db = Db();
         SeedAuthority(db);
         const long propertyId = 403;
-        db.Properties.Add(new Property { Id = propertyId, OrganizationId = OrganizationId, LandlordId = UserId });
+        db.Properties.Add(new Property { Id = propertyId, OrganizationId = OrganizationId, LandlordId = UserId, Name = "Edgemont" });
         await db.SaveChangesAsync();
 
         var today = DateTime.UtcNow.Date;
@@ -270,7 +270,92 @@ public sealed class WrenOverdueTenantFollowUpTests
         payments.VerifyNoOtherCalls();
     }
 
-    private static void SeedAuthority(DataContext db)
+    [Fact]
+    public async Task Chat_DraftMessageToNamedTenant_PreservesTheFactsAndNeverCreatesASendConfirmation()
+    {
+        await using var db = Db();
+        SeedAuthority(db, manager: true);
+        const long propertyId = 403;
+        db.Properties.Add(new Property { Id = propertyId, OrganizationId = OrganizationId, LandlordId = UserId });
+        await db.SaveChangesAsync();
+        var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
+        leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, false)).ReturnsAsync(
+        [
+            new LoadLeaseDto
+            {
+                Id = 77, OrganizationId = OrganizationId, PropertyId = propertyId, PropertyName = "Edgemont",
+                IsActive = true, Tenants = [new() { Id = 501, Firstname = "Casey", Lastname = "Morgan", IsActive = true }]
+            }
+        ]);
+        var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var service = Service(db, leases.Object, payments.Object, model.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "draft-plumber-delay", PropertyId = propertyId,
+            Message = "Hey Wren, draft a message to Casey saying the plumber is running late. Make it sound professional."
+        });
+
+        result.Success.Should().BeTrue();
+        result.Data!.Content.Should().ContainAll("Casey", "plumber is running late", "Draft only");
+        result.Data.Content.Should().NotContain("ETA");
+        result.Data.Content.Should().Contain("Nothing was sent");
+        result.Data.PendingConfirmation.Should().BeNull();
+        leases.Verify(repository => repository.GetLeasesByOrganizationId(OrganizationId, false), Times.Once);
+        payments.VerifyNoOtherCalls();
+        model.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Chat_RentFollowUpWithMultipleEligibleTenants_ClarifiesWithoutDraftingOrSending()
+    {
+        await using var db = Db();
+        SeedAuthority(db, manager: true);
+        const long propertyId = 403;
+        db.Properties.Add(new Property { Id = propertyId, OrganizationId = OrganizationId, LandlordId = UserId, Name = "Edgemont" });
+        await db.SaveChangesAsync();
+        var records = new[]
+        {
+            new RentRecordDto { LeaseId = 77, PropertyId = propertyId, PropertyName = "Edgemont", UnitName = "1", RentDueIsOverdue = true,
+                OverdueAmount = 100m, Tenants = [new() { Id = 501, Firstname = "Casey", Lastname = "Morgan", IsActive = true }] },
+            new RentRecordDto { LeaseId = 78, PropertyId = propertyId, PropertyName = "Edgemont", UnitName = "2", RentDueIsOverdue = true,
+                OverdueAmount = 200m, Tenants = [new() { Id = 502, Firstname = "Riley", Lastname = "Jones", IsActive = true }] }
+        };
+        var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
+        var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var rentCollection = RentCollection(propertyId, records);
+        var sender = new Mock<IWrenTenantMessageSender>(MockBehavior.Strict);
+        var service = Service(db, leases.Object, payments.Object, model.Object, rentCollection.Object, sender.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "rent-follow-up-ambiguous", PropertyId = propertyId,
+            Message = "Follow up with the Edgemont tenant about rent. Be nice about it, they're usually on time."
+        });
+
+        result.Success.Should().BeTrue();
+        result.Data!.Content.Should().ContainEquivalentOf("which tenant");
+        result.Data.Content.Should().NotContain("Draft only");
+        result.Data.PendingConfirmation.Should().BeNull();
+        var selected = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "rent-follow-up-recipient-selected", ConversationId = result.Data.ConversationId,
+            Message = "Casey Morgan"
+        });
+        selected.Success.Should().BeTrue();
+        selected.Data!.TenantMessageDraft!.RecipientName.Should().Be("Casey Morgan");
+        selected.Data.TenantMessageDraft.Message.Should().Contain("usually on time");
+        selected.Data.PendingConfirmation.Should().BeNull();
+        sender.VerifyNoOtherCalls();
+        rentCollection.Verify(source => source.GetRentCollection(OrganizationId, propertyId, null, true, null), Times.Exactly(2));
+        leases.VerifyNoOtherCalls();
+        payments.VerifyNoOtherCalls();
+        model.VerifyNoOtherCalls();
+    }
+
+    private static void SeedAuthority(DataContext db, bool manager = false)
     {
         db.Organizations.Add(new Organization { Id = OrganizationId, Name = "Org", IsActive = true });
         db.Users.Add(new User { Id = UserId, FirstName = "Wren", Email = "wren@example.test" });
@@ -278,7 +363,8 @@ public sealed class WrenOverdueTenantFollowUpTests
         {
             OrganizationId = OrganizationId,
             UserId = UserId,
-            Role = "Viewer",
+            Role = manager ? "Manager" : "Viewer",
+            CanManageLeases = manager,
             IsActive = true
         });
         db.SaveChanges();
@@ -304,7 +390,8 @@ public sealed class WrenOverdueTenantFollowUpTests
         ILeaseRepository leases,
         IPaymentRepository payments,
         IOpenAIService model,
-        IRentCollectionService? rentCollection = null)
+        IRentCollectionService? rentCollection = null,
+        IWrenTenantMessageSender? tenantMessageSender = null)
     {
         return new AICopilotService(
             Mock.Of<IPropertyRepository>(),
@@ -320,6 +407,6 @@ public sealed class WrenOverdueTenantFollowUpTests
             db,
             model,
             NullLogger<AICopilotService>.Instance,
-            rentCollection ?? Mock.Of<IRentCollectionService>(MockBehavior.Strict));
+            rentCollection ?? Mock.Of<IRentCollectionService>(MockBehavior.Strict), tenantMessageSender: tenantMessageSender);
     }
 }

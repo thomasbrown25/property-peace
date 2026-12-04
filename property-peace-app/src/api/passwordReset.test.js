@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createPasswordResetApi } from './passwordReset.js';
+import { createPasswordResetApi, isInvalidPasswordResetLink } from './passwordReset.js';
 
 test('requestReset posts the email to the shared forgot-password endpoint', async () => {
   const calls = [];
@@ -36,4 +36,13 @@ test('completeReset posts the token and new password to the reset endpoint', asy
     url: '/api/user/reset-password',
     body: { token: 'opaque-token', newPassword: 'NewPassword1!' }
   }]);
+});
+
+test('only the API response for an expired or invalid link requires a new link', () => {
+  const invalid = { status: 400, message: 'This password reset link is invalid or has expired.' };
+
+  assert.equal(isInvalidPasswordResetLink(invalid), true);
+  assert.equal(isInvalidPasswordResetLink({ status: 400, message: 'Password is too common' }), false);
+  assert.equal(isInvalidPasswordResetLink({ ...invalid, status: 500 }), false);
+  assert.equal(isInvalidPasswordResetLink({ message: 'Network Error' }), false);
 });
