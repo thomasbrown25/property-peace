@@ -22,8 +22,6 @@ import LeaseDocumentUploadDrawer from 'components/drawers/LeaseDocumentUploadDra
 import { updateLease, setLease, endLease, reopenLease } from 'store/lease/lease.action';
 import { setProperty, addOrUpdateProperty } from 'store/property/property.action';
 import { setUnit } from 'store/unit/unit.action';
-import { getTenants } from 'store/tenant/tenant.action';
-import { selectLeaseTenants } from 'store/tenant/tenant.selector';
 import { openSnackbar } from 'api/snackbar';
 import ConfirmationDialog from 'components/dialogs/ConfirmationDialog';
 import { 
@@ -91,7 +89,6 @@ export default function LeasePage() {
   // Get context
   const { setLeaseLoading } = useDashboardLoading();
   const theme = useTheme();
-  const fetchedTenants = useSelector(selectLeaseTenants);
   const dashboardSummary = useSelector(selectDashboardSummary);
   const [endLeaseConfirmOpen, setEndLeaseConfirmOpen] = useState(false);
   const [reopenLeaseConfirmOpen, setReopenLeaseConfirmOpen] = useState(false);
@@ -130,9 +127,10 @@ export default function LeasePage() {
     if (prevTenantAddDrawerOpen.current && !drawer.isOpenTenantAdd) {
       // Tenant drawer was just closed - refresh to get updated tenant list
       propertiesRefetch();
+      refreshLeaseDetails();
     }
     prevTenantAddDrawerOpen.current = drawer.isOpenTenantAdd;
-  }, [drawer.isOpenTenantAdd, propertiesRefetch]);
+  }, [drawer.isOpenTenantAdd, propertiesRefetch, refreshLeaseDetails]);
 
   // Handle DocuSign postMessage events (when signing completes)
   const handleDocuSignMessage = useCallback((event) => {
@@ -176,12 +174,11 @@ export default function LeasePage() {
       if (id != null && String(id) === String(leaseId)) {
         propertiesRefetch();
         refreshLeaseDetails();
-        dispatch(getTenants(leaseId));
         setEmbeddedSigningOpen(false);
       }
     });
     return () => unregister();
-  }, [leaseId, onLeaseSignatureUpdated, propertiesRefetch, refreshLeaseDetails, dispatch]);
+  }, [leaseId, onLeaseSignatureUpdated, propertiesRefetch, refreshLeaseDetails]);
 
   // Check if error is DocuSign polling limit exceeded
   // Note: axios interceptor rejects with error.response.data directly, not the full error object
@@ -319,35 +316,9 @@ export default function LeasePage() {
   const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [savingBankAccount, setSavingBankAccount] = useState(false);
 
-  // Fetch tenants by leaseId when lease changes
-  useEffect(() => {
-    if (lease?.id) {
-      dispatch(getTenants(lease.id));
-    }
-  }, [lease?.id, dispatch]);
-
-  // The lease detail can include an explicitly assigned successor tenant who still lives in another unit.
-  const tenants = useMemo(() => {
-    const leaseUnitId = lease?.unitId ?? lease?.UnitId;
-    const rawLeaseTenants = lease?.tenants || lease?.Tenants || [];
-    const rawFetched = (fetchedTenants && fetchedTenants.length > 0 && lease?.id)
-      ? fetchedTenants.filter(t => {
-          const tenantLeaseId = t.leaseId || t.LeaseId;
-          return tenantLeaseId === lease.id || tenantLeaseId === lease.Id;
-        })
-      : [];
-    const combined = rawLeaseTenants.length > 0 ? rawLeaseTenants : rawFetched;
-    if (leaseUnitId == null) return combined;
-    const current = combined.filter(t => (t.unitId ?? t.UnitId) === leaseUnitId);
-    const currentIds = new Set(current.map((tenant) => Number(tenant.id ?? tenant.Id)));
-    const confirmedAssignments = (scopedLeaseDetails?.tenants ?? []).filter((tenant) =>
-      String(tenant.leaseId ?? tenant.LeaseId) === String(leaseId) &&
-      (tenant.unitId ?? tenant.UnitId) !== leaseUnitId && !currentIds.has(Number(tenant.id ?? tenant.Id)));
-    return [...current, ...confirmedAssignments];
-  }, [fetchedTenants, lease?.tenants, lease?.Tenants, lease?.id, lease?.Id, lease?.unitId, lease?.UnitId, leaseId, scopedLeaseDetails?.tenants]);
-
-  // Exact signer identities are a read-only projection of current lease tenants.
-  const exactTenantSigners = useMemo(() => deriveExactLeaseSigners(tenants), [tenants]);
+  const leaseTenants = scopedLeaseDetails?.tenants ?? lease?.tenants ?? lease?.Tenants;
+  const tenants = lease?.assignedTenants ?? lease?.AssignedTenants ?? scopedLeaseDetails?.assignedTenants ?? leaseTenants ?? [];
+  const exactTenantSigners = useMemo(() => deriveExactLeaseSigners(leaseTenants ?? []), [leaseTenants]);
   const exactTenantSignerValidation = useMemo(
     () => validateExactLeaseSigners(exactTenantSigners),
     [exactTenantSigners]
@@ -448,7 +419,7 @@ export default function LeasePage() {
       if (!result?.success) throw new Error(result?.message || 'Could not record the signed agreement.');
       setRecordSignedAgreementOpen(false);
       openSnackbar({ open: true, message: 'Signed agreement recorded. The applicant is now on the lease.', variant: 'alert', alert: { color: 'success' } });
-      await Promise.allSettled([propertiesRefetch(), refreshLeaseDetails(), dispatch(getTenants(lease.id)), loadLeaseAgreement()]);
+      await Promise.allSettled([propertiesRefetch(), refreshLeaseDetails(), loadLeaseAgreement()]);
     } catch (error) {
       setSignedAgreementError(error?.response?.data?.message || error?.message || 'Could not record the signed agreement.');
     } finally {
@@ -569,9 +540,10 @@ export default function LeasePage() {
     // If drawer was open and is now closed, refetch properties
     if (prevTenantEditDrawerOpen.current && !drawer.isOpenTenantEdit) {
       propertiesRefetch();
+      refreshLeaseDetails();
     }
     prevTenantEditDrawerOpen.current = drawer.isOpenTenantEdit;
-  }, [drawer.isOpenTenantEdit, propertiesRefetch]);
+  }, [drawer.isOpenTenantEdit, propertiesRefetch, refreshLeaseDetails]);
 
   // Track previous embedded signing state to detect when window closes
   const prevEmbeddedSigningOpen = useRef(embeddedSigningOpen);
@@ -1043,14 +1015,15 @@ export default function LeasePage() {
   // Authoritative readiness is shared with the rendered move-in card.
   const moveInReadiness = useMemo(() => buildLeaseMoveInReadiness({
     lease,
-    tenants,
+    tenants: leaseTenants,
+    assignedTenants: tenants,
     leaseAgreement,
     rentRecord,
     property,
     signatureStatus,
     checklists: leaseChecklists,
     transitionChecklists
-  }), [lease, tenants, leaseAgreement, rentRecord, property, signatureStatus, leaseChecklists, transitionChecklists]);
+  }), [lease, leaseTenants, tenants, leaseAgreement, rentRecord, property, signatureStatus, leaseChecklists, transitionChecklists]);
 
   // A lease is a draft only when the persisted draft flag says so, or when
   // required lease terms are genuinely missing. Signature state is a separate
@@ -1646,7 +1619,10 @@ export default function LeasePage() {
         handleEndLeaseClick={handleEndLeaseClick}
         handleReopenLeaseClick={handleReopenLeaseClick}
         onRenew={() => { dispatch(setLease(lease)); drawer.openRenewLeaseDrawer(); }}
-        onRecordPayment={(options = {}) => drawer.openPaymentAddDrawer({ lease: { ...lease, tenants }, property, unit: lease?.unit || null, tenant: tenants[0] || null, ...options })}
+        onRecordPayment={(options = {}) => drawer.openPaymentAddDrawer({
+          lease: { ...lease, tenants: leaseTenants ?? [] }, property, unit: lease?.unit || null,
+          tenant: leaseTenants?.[0] ?? null, ...options
+        })}
         onViewAgreement={handleViewLeaseAgreement}
         onUploadDocument={() => setDocumentUploadDrawerOpen(true)}
         onEditTerms={() => { dispatch(setLease(lease)); drawer.openLeaseEditDrawer(); }}
@@ -1803,7 +1779,7 @@ export default function LeasePage() {
                   Tenant Signers
                 </Typography>
 
-                {tenants.length === 0 ? (
+                {exactTenantSigners.length === 0 ? (
                   <Stack spacing={2} alignItems="center" sx={{ py: 3 }}>
                     <AppIcon name="user" size={48} style={{ color: theme.palette.text.secondary }} />
                     <Typography variant="body2" color="text.secondary" align="center">

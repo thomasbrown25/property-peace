@@ -245,11 +245,17 @@ const getLeaseDisplayName = (lease) => {
   return displayPropertyName || 'Lease';
 };
 
-const getTenantDisplay = (lease) => {
-  const primaryTenant = lease.tenants?.[0];
-  const first = primaryTenant?.firstname || primaryTenant?.firstName || primaryTenant?.Firstname || primaryTenant?.FirstName || '';
-  const last = primaryTenant?.lastname || primaryTenant?.lastName || primaryTenant?.Lastname || primaryTenant?.LastName || '';
-  return [first, last].filter(Boolean).join(' ') || lease.tenantName || lease.TenantName || 'No tenants added';
+const getTenantDisplay = (lease, emptyLabel = 'No tenants added') => {
+  const assignments = lease.assignedTenants ?? lease.AssignedTenants;
+  const tenants = assignments ?? lease.tenants ?? lease.Tenants ?? [];
+  if (tenants.length === 0) {
+    return (assignments == null && (lease.tenantName || lease.TenantName)) || emptyLabel;
+  }
+  return tenants.map((tenant) => {
+    const first = tenant.firstname || tenant.firstName || tenant.Firstname || tenant.FirstName || '';
+    const last = tenant.lastname || tenant.lastName || tenant.Lastname || tenant.LastName || '';
+    return `${first} ${last}`.trim() || 'Unnamed tenant';
+  }).join(', ');
 };
 
 // A vacant unit or an empty lease projection is not a lease-list entry.
@@ -1063,10 +1069,7 @@ export default function LeasesPage({ onEditLease }) {
         const name = (l.name || l.Name || '').toLowerCase();
         const propName = (l.propertyName || '').toLowerCase();
         const unitName = (l.unitName || '').toLowerCase();
-        const tenantNames = (l.tenants || [])
-          .map((tenant) => [tenant.firstname || tenant.firstName || tenant.FirstName, tenant.lastname || tenant.lastName || tenant.LastName].filter(Boolean).join(' '))
-          .join(' ')
-          .toLowerCase();
+        const tenantNames = getTenantDisplay(l, '').toLowerCase();
         return name.includes(q) || propName.includes(q) || unitName.includes(q) || tenantNames.includes(q);
       });
     }
@@ -1587,7 +1590,7 @@ export default function LeasesPage({ onEditLease }) {
                                     <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ minWidth: 0 }}>
                                       <Box sx={{ minWidth: 0 }}>
                                         <Typography variant="body2" fontWeight={700} noWrap>{propertyTenantTitle}</Typography>
-                                        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mb: 0.55 }}>{getTenantDisplay(lease)}</Typography>
+                                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.55, overflowWrap: 'anywhere' }}>{getTenantDisplay(lease)}</Typography>
                                         <Chip
                                           size="small"
                                           label={leaseStatus.label}
@@ -1705,7 +1708,7 @@ export default function LeasesPage({ onEditLease }) {
                                   <TableCell sx={{ width: 175, minWidth: 175, maxWidth: 190 }}>
                                     <Box sx={{ minWidth: 0 }}>
                                       <Typography variant="body2" fontWeight={700} noWrap>{propertyTenantTitle}</Typography>
-                                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{getTenantDisplay(lease)}</Typography>
+                                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{getTenantDisplay(lease)}</Typography>
                                     </Box>
                                   </TableCell>
                                   <TableCell align="right" sx={{ minWidth: 150, pr: 3.5 }}>

@@ -118,6 +118,37 @@ public sealed class EfMoneyCenterDataSourceTests
     }
 
     [Fact]
+    public async Task DepositState_RequiresBothThePaymentLeaseAndOrganization()
+    {
+        await using var db = CreateContext();
+        var property = Property(10, 7, "Owned");
+        var unit = Unit(100, 10, 7, property);
+        var lease = Lease(1000, 100, 7, unit);
+        var otherLease = Lease(1001, 100, 7, unit);
+        var received = new DateTime(2026, 8, 2);
+        var refunded = received.AddDays(20);
+        db.AddRange(property, unit, lease, otherLease,
+            new Deposit { Id = 31, LeaseId = 1000, Amount = 400m, ReceivedDate = received, HeldInEscrow = true, Notes = "" },
+            new Deposit { Id = 32, LeaseId = 1000, OrganizationId = 7, Amount = 400m, ReceivedDate = received,
+                RefundedDate = refunded, RefundAmount = 400m, Notes = "" },
+            new Deposit { Id = 33, LeaseId = 1000, OrganizationId = 8, Amount = 400m, ReceivedDate = received, Notes = "" },
+            new Deposit { Id = 34, LeaseId = 1001, OrganizationId = 7, Amount = 400m, ReceivedDate = received, Notes = "" });
+        for (var id = 31; id <= 34; id++)
+        {
+            var payment = Payment(id, 1000, 10, 7, 400m, "Completed");
+            payment.DepositId = id;
+            db.Payments.Add(payment);
+        }
+        await db.SaveChangesAsync();
+
+        var payments = await new EfMoneyCenterDataSource(db).LoadPaymentsAsync(7, null, null, default);
+
+        payments.Single(p => p.Id == 31).DepositState.Should().Be(new MoneyCenterDepositState(400m, true, received, null, null));
+        payments.Single(p => p.Id == 32).DepositState.Should().Be(new MoneyCenterDepositState(400m, false, received, refunded, 400m));
+        payments.Where(p => p.Id is 33 or 34).Should().OnlyContain(p => p.DepositState == null);
+    }
+
+    [Fact]
     public async Task Load_SubtractsOnlyTheSettlementLossNotAlreadyRepresentedByDurableAdjustments()
     {
         await using var db = CreateContext();

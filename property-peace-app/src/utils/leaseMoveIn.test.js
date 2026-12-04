@@ -191,6 +191,15 @@ describe('buildLeaseMoveInReadiness', () => {
     assert.equal(result.totalTrackable, 6);
   });
 
+  it('counts every assigned tenant while checking the lease signer roster', () => {
+    const result = buildLeaseMoveInReadiness({
+      ...completeInput,
+      assignedTenants: [...completeInput.tenants, { id: 5, firstname: 'Casey', email: 'casey@example.test' }]
+    });
+    assert.equal(result.steps.find((step) => step.key === 'tenants').detail, '2 assigned');
+    assert.equal(result.steps.find((step) => step.key === 'signatures').status, 'complete');
+  });
+
   it('does not call landlord-only or zero-tenant signing complete', () => {
     const noTenants = buildLeaseMoveInReadiness({ ...completeInput, tenants: [] });
     assert.equal(noTenants.steps.find((step) => step.key === 'signatures').status, 'pending');

@@ -24,21 +24,15 @@ namespace brownstone_hub_api.Services.TaxReportService
             try
             {
                 var (startDate, endDate) = GetYearRange(year);
-                var expenses = await _expenseRepository.GetExpensesByOrganizationId(
-                    organizationId,
-                    propertyId: null,
-                    unitId: null,
-                    startDate: null,
-                    endDate: null,
-                    category: null,
-                    vendorId: null);
-                var deductibleExpenses = GetCashBasisExpenses(expenses, startDate, endDate)
-                    .Where(e => e.IsTaxDeductible).ToList();
+                var expenses = await _expenseRepository.GetExpensesForTaxReporting(organizationId);
+                var paidExpenses = GetCashBasisExpenses(expenses, startDate, endDate);
+                var deductibleExpenses = paidExpenses.Where(e => e.IsTaxDeductible).ToList();
 
-                var payments = await GetYearPayments(organizationId, startDate, endDate);
+                var paymentRecords = await GetYearPaymentRecords(organizationId, startDate, endDate);
+                var payments = paymentRecords.Select(ToTaxPayment).ToList();
+                var depositActivity = GetDepositActivity(paymentRecords, endDate);
                 var rentPayments = payments.Where(IsRentIncomePayment).ToList();
                 var feePayments = payments.Where(IsFeeIncomePayment).ToList();
-                var depositPayments = payments.Where(p => p.DepositId.HasValue).ToList();
 
                 var totalIncome = rentPayments.Sum(p => p.Amount) + feePayments.Sum(p => p.Amount);
                 var totalExpenses = deductibleExpenses.Sum(GetDeductibleAmount);
@@ -64,12 +58,14 @@ namespace brownstone_hub_api.Services.TaxReportService
                     RentIncome = rentPayments.Sum(p => p.Amount),
                     FeeIncome = feePayments.Sum(p => p.Amount),
                     DepositIncome = 0,
-                    DepositsNeedingReview = depositPayments.Sum(p => p.Amount),
+                    DepositsNeedingReview = depositActivity.Where(p => p.NeedsReview).Sum(p => p.Amount),
+                    PaidExpenseTotal = paidExpenses.Sum(e => e.Amount),
                     TotalExpenses = totalExpenses,
                     NetIncome = netIncome,
                     AccountingBasis = "cash",
                     CategorySummaries = categorySummaries,
                     DeductibleExpenses = deductibleExpenses.Select(ToTaxDeductibleExpenseDto).ToList(),
+                    ExpenseAdjustments = GetExpenseAdjustments(paidExpenses),
                     StartDate = startDate,
                     EndDate = endDate
                 };
@@ -95,14 +91,7 @@ namespace brownstone_hub_api.Services.TaxReportService
                     (startDate, endDate) = GetYearRange(year.Value);
                 }
 
-                var expenses = await _expenseRepository.GetExpensesByOrganizationId(
-                    organizationId,
-                    propertyId: null,
-                    unitId: null,
-                    startDate: null,
-                    endDate: null,
-                    category: null,
-                    vendorId: null);
+                var expenses = await _expenseRepository.GetExpensesForTaxReporting(organizationId);
                 var deductibleExpenses = GetCashBasisExpenses(expenses, startDate, endDate)
                     .Where(e => e.IsTaxDeductible).ToList();
 
@@ -144,14 +133,7 @@ namespace brownstone_hub_api.Services.TaxReportService
                     (actualStartDate, actualEndDate) = GetYearRange(year.Value);
                 }
 
-                var expenses = await _expenseRepository.GetExpensesByOrganizationId(
-                    organizationId,
-                    propertyId: null,
-                    unitId: null,
-                    startDate: null,
-                    endDate: null,
-                    category: null,
-                    vendorId: null);
+                var expenses = await _expenseRepository.GetExpensesForTaxReporting(organizationId);
                 var expenseDtos = GetCashBasisExpenses(expenses, actualStartDate, actualEndDate)
                     .Where(e => e.IsTaxDeductible)
                     .Select(ToTaxDeductibleExpenseDto)
@@ -172,14 +154,7 @@ namespace brownstone_hub_api.Services.TaxReportService
             try
             {
                 var (startDate, endDate) = GetYearRange(year);
-                var expenses = await _expenseRepository.GetExpensesByOrganizationId(
-                    organizationId,
-                    propertyId: null,
-                    unitId: null,
-                    startDate: null,
-                    endDate: null,
-                    category: null,
-                    vendorId: null);
+                var expenses = await _expenseRepository.GetExpensesForTaxReporting(organizationId);
                 var eligibleExpenses = GetCashBasisExpenses(expenses, startDate, endDate)
                     .Where(IsPotential1099Expense).ToList();
 
@@ -242,15 +217,9 @@ namespace brownstone_hub_api.Services.TaxReportService
             try
             {
                 var (startDate, endDate) = GetYearRange(year);
-                var expenses = await _expenseRepository.GetExpensesByOrganizationId(
-                    organizationId,
-                    propertyId: null,
-                    unitId: null,
-                    startDate: null,
-                    endDate: null,
-                    category: null,
-                    vendorId: null);
-                var payments = await GetYearPayments(organizationId, startDate, endDate);
+                var expenses = await _expenseRepository.GetExpensesForTaxReporting(organizationId);
+                var paymentRecords = await GetYearPaymentRecords(organizationId, startDate, endDate);
+                var payments = paymentRecords.Select(ToTaxPayment).ToList();
                 var form1099 = (await GetForm1099Data(organizationId, year)).Data ?? [];
 
                 expenses = GetCashBasisExpenses(expenses, startDate, endDate);
@@ -261,21 +230,8 @@ namespace brownstone_hub_api.Services.TaxReportService
                     .OrderByDescending(e => e.ExpenseDate)
                     .ToList();
 
-                var depositsNeedingReview = payments
-                    .Where(p => p.DepositId.HasValue)
-                    .Select(p => new TaxDepositReviewDto
-                    {
-                        PaymentId = p.Id,
-                        DepositId = p.DepositId,
-                        PropertyId = p.PropertyId,
-                        PropertyName = p.PropertyName,
-                        UnitName = p.UnitName,
-                        Amount = p.Amount,
-                        PaymentDate = p.PaymentDate,
-                        TenantName = p.TenantName
-                    })
-                    .OrderByDescending(p => p.PaymentDate)
-                    .ToList();
+                var depositActivity = GetDepositActivity(paymentRecords, endDate);
+                var depositsNeedingReview = depositActivity.Where(p => p.NeedsReview).DistinctBy(p => p.DepositId).ToList();
 
                 var propertyPackages = BuildPropertyPackages(expenses, payments, expenseReviewQueue);
 
@@ -286,7 +242,7 @@ namespace brownstone_hub_api.Services.TaxReportService
 
                 var actionCount = missingCategoryCount + loanSplitIssueCount + depositsNeedingReview.Count + vendorMissingInfoCount;
                 var warningCount = missingReceiptCount;
-                var totalChecks = Math.Max(1, deductibleExpenses.Count + depositsNeedingReview.Count + form1099.Count);
+                var totalChecks = Math.Max(1, deductibleExpenses.Count + depositActivity.Select(p => p.DepositId).Distinct().Count() + form1099.Count);
                 var score = Math.Max(0, Math.Min(100, 100 - (int)Math.Round(((actionCount * 1.0m) + (warningCount * 0.5m)) / totalChecks * 100)));
 
                 var readiness = new TaxReadinessDto
@@ -306,13 +262,15 @@ namespace brownstone_hub_api.Services.TaxReportService
                     IsReadyForAccountant = actionCount == 0,
                     ExpenseReviewQueue = expenseReviewQueue,
                     DepositReviewQueue = depositsNeedingReview,
+                    DepositActivity = [..depositActivity],
                     PropertyPackages = propertyPackages,
                     Items =
                     [
                         BuildReadinessItem("categories", "Expenses categorized", missingCategoryCount, missingCategoryCount == 0 ? "ready" : "action", missingCategoryCount == 0 ? "All deductible expenses have a Schedule E category." : "Deductible expenses need Schedule E categories before export."),
                         BuildReadinessItem("receipts", "Receipts attached", missingReceiptCount, missingReceiptCount == 0 ? "ready" : "warning", missingReceiptCount == 0 ? "Deductible expenses have receipt support." : "Deductible expenses are missing receipt attachments."),
                         BuildReadinessItem("loans", "Mortgage/loan splits", loanSplitIssueCount, loanSplitIssueCount == 0 ? "ready" : "action", loanSplitIssueCount == 0 ? "Loan payments have interest amounts for deductible reporting." : "Loan payments need interest/principal split review."),
-                        BuildReadinessItem("deposits", "Deposits classified", depositsNeedingReview.Count, depositsNeedingReview.Count == 0 ? "ready" : "action", depositsNeedingReview.Count == 0 ? "No deposit payments need tax classification." : "Deposit payments should be classified as held, refunded, applied, or forfeited."),
+                        BuildReadinessItem("deposits", "Security deposit disposition", depositsNeedingReview.Count, depositsNeedingReview.Count == 0 ? "ready" : "action",
+                            depositsNeedingReview.Count == 0 ? "No deposit dispositions need review." : "Check the deposit activity for missing disposition details or partial refunds."),
                         BuildReadinessItem("vendors", "1099 vendor info", vendorMissingInfoCount, vendorMissingInfoCount == 0 ? "ready" : "action", vendorMissingInfoCount == 0 ? "1099 vendors have tax ID and address details." : "1099 vendors are missing W-9/TIN/address information."),
                         BuildReadinessItem("properties", "Per-property package", propertyPackages.Count, "ready", "Income and deductions are grouped into accountant-friendly property packages.")
                     ]
@@ -344,20 +302,13 @@ namespace brownstone_hub_api.Services.TaxReportService
                     (actualStartDate, actualEndDate) = GetYearRange(year.Value);
                 }
 
-                var expenses = await _expenseRepository.GetExpensesByOrganizationId(
-                    organizationId,
-                    propertyId: null,
-                    unitId: null,
-                    startDate: null,
-                    endDate: null,
-                    category: null,
-                    vendorId: null);
+                var expenses = await _expenseRepository.GetExpensesForTaxReporting(organizationId);
                 expenses = GetCashBasisExpenses(expenses, actualStartDate, actualEndDate);
-                var payments = await GetYearPayments(organizationId,
+                var paymentRecords = await GetYearPaymentRecords(organizationId,
                     actualStartDate ?? DateTime.MinValue,
                     actualEndDate ?? DateTime.MaxValue);
 
-                var incomePayments = payments.Where(IsTaxableIncomePayment).ToList();
+                var incomePayments = paymentRecords.Select(ToTaxPayment).Where(IsTaxableIncomePayment).ToList();
                 var taxYear = year ?? DateTime.Now.Year;
                 string fileContent;
                 string fileName;
@@ -416,29 +367,71 @@ namespace brownstone_hub_api.Services.TaxReportService
             }
         }
 
-        private async Task<List<LoadPaymentDto>> GetYearPayments(long organizationId, DateTime startDate, DateTime endDate)
+        private async Task<List<MoneyCenterPaymentRecord>> GetYearPaymentRecords(long organizationId, DateTime startDate, DateTime endDate)
         {
             var payments = await _paymentSource.LoadPaymentsAsync(organizationId, null, null, CancellationToken.None);
             return payments.Where(p => p.OccurredAt.UtcDateTime >= startDate && p.OccurredAt.UtcDateTime < endDate
-                    && PaymentCashBasisPolicy.IsFinalized(p.Status))
-                .Select(p => new LoadPaymentDto
+                    && PaymentCashBasisPolicy.IsFinalized(p.Status)).ToList();
+        }
+
+        private static LoadPaymentDto ToTaxPayment(MoneyCenterPaymentRecord payment) => new()
+        {
+            Id = payment.Id,
+            LeaseId = payment.LeaseId,
+            PropertyId = payment.PropertyId,
+            UnitId = payment.UnitId,
+            PaymentDate = payment.OccurredAt.UtcDateTime,
+            Amount = GetNetReceiptAmount(payment),
+            Status = payment.Status,
+            Method = payment.Method,
+            Reference = payment.Reference,
+            FeeId = payment.FeeId,
+            DepositId = payment.DepositId,
+            TenantName = payment.TenantName,
+            PropertyName = payment.PropertyName,
+            UnitName = payment.UnitName,
+            FeeName = payment.FeeName
+        };
+
+        private static decimal GetNetReceiptAmount(MoneyCenterPaymentRecord payment) =>
+            PaymentCashBasisPolicy.NetReceiptAmount(payment.Amount, payment.RefundedAmount, payment.UnrecoveredDisputeAmount);
+
+        private static List<TaxDepositReviewDto> GetDepositActivity(IEnumerable<MoneyCenterPaymentRecord> payments, DateTime endDate) =>
+            payments.Where(payment => payment.DepositId.HasValue)
+                .OrderByDescending(payment => payment.OccurredAt)
+                .Select(payment =>
                 {
-                    Id = p.Id,
-                    LeaseId = p.LeaseId,
-                    PropertyId = p.PropertyId,
-                    UnitId = p.UnitId,
-                    PaymentDate = p.OccurredAt.UtcDateTime,
-                    Amount = PaymentCashBasisPolicy.NetReceiptAmount(p.Amount, p.RefundedAmount, p.UnrecoveredDisputeAmount),
-                    Status = p.Status,
-                    Method = p.Method,
-                    Reference = p.Reference,
-                    FeeId = p.FeeId,
-                    DepositId = p.DepositId,
-                    TenantName = p.TenantName,
-                    PropertyName = p.PropertyName,
-                    UnitName = p.UnitName,
-                    FeeName = p.FeeName
+                    var (status, needsReview) = GetDepositDisposition(payment.DepositState, endDate);
+                    return new TaxDepositReviewDto
+                    {
+                        PaymentId = payment.Id,
+                        DepositId = payment.DepositId,
+                        LeaseId = payment.LeaseId,
+                        PropertyId = payment.PropertyId,
+                        PropertyName = payment.PropertyName,
+                        UnitName = payment.UnitName,
+                        Amount = GetNetReceiptAmount(payment),
+                        PaymentDate = payment.OccurredAt.UtcDateTime,
+                        TenantName = payment.TenantName,
+                        Status = status,
+                        NeedsReview = needsReview
+                    };
                 }).ToList();
+
+        private static (string Status, bool NeedsReview) GetDepositDisposition(MoneyCenterDepositState? deposit, DateTime endDate)
+        {
+            if (deposit == null || deposit.ReceivedDate == default || deposit.ReceivedDate >= endDate)
+                return ("Disposition not recorded", true);
+
+            if (deposit.RefundedDate is { } refundDate && refundDate >= deposit.ReceivedDate && refundDate < endDate)
+            {
+                if (deposit.Amount > 0 && deposit.RefundAmount >= deposit.Amount)
+                    return ("Full refund recorded", false);
+
+                return (deposit.RefundAmount > 0 ? "Partial refund recorded" : "Refund amount not recorded", true);
+            }
+
+            return deposit.HeldInEscrow ? ("Held in escrow", false) : ("Disposition not recorded", true);
         }
 
         private static (DateTime StartDate, DateTime EndDate) GetYearRange(int year)
@@ -481,6 +474,35 @@ namespace brownstone_hub_api.Services.TaxReportService
                 return 0;
 
             return expense.Amount;
+        }
+
+        private static List<TaxExpenseAdjustmentDto> GetExpenseAdjustments(IEnumerable<LoadExpenseDto> paidExpenses)
+        {
+            var adjustments = new List<TaxExpenseAdjustmentDto>();
+            foreach (var expense in paidExpenses)
+            {
+                var deductibleAmount = GetDeductibleAmount(expense);
+                if (expense.Amount == deductibleAmount)
+                    continue;
+
+                adjustments.Add(new TaxExpenseAdjustmentDto
+                {
+                    ExpenseId = expense.Id,
+                    Description = expense.Name,
+                    PropertyName = expense.PropertyName,
+                    PaidAmount = expense.Amount,
+                    DeductibleAmount = deductibleAmount,
+                    Reason = expense switch
+                    {
+                        { IsTaxDeductible: false } => "Marked non-deductible",
+                        { IsLoanPayment: true, LoanInterestAmount: null } => "Loan interest not recorded",
+                        { IsLoanPayment: true } => "Loan interest portion only",
+                        { TaxCategory: ETaxCategory.Improvements } => "Marked as an improvement",
+                        _ => "Marked for depreciation"
+                    }
+                });
+            }
+            return adjustments;
         }
 
         private static bool HasReceipt(LoadExpenseDto expense)

@@ -355,6 +355,29 @@ namespace brownstone_hub_api.Repositories.Expenses
             }
         }
 
+        public async Task<List<LoadExpenseDto>> GetExpensesForTaxReporting(long organizationId)
+        {
+            try
+            {
+                var expenses = await _context.Expenses
+                    .Include(e => e.Property)
+                    .Include(e => e.Unit)
+                    .Include(e => e.VendorEntity)
+                    .Include(e => e.Receipts)
+                    .Where(e => e.OrganizationId == organizationId && e.Property.OrganizationId == organizationId)
+                    .OrderByDescending(e => e.ExpenseDate)
+                    .ThenByDescending(e => e.CreatedAt)
+                    .ToListAsync();
+
+                return _mapper.Map<List<LoadExpenseDto>>(expenses);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "[ExpenseRepository] Error retrieving tax-reporting expenses for organization {OrganizationId}", organizationId);
+                throw;
+            }
+        }
+
         public async Task<decimal> GetTotalExpensesByOrganizationId(long organizationId, long? propertyId = null, DateTime? startDate = null, DateTime? endDate = null)
         {
             try

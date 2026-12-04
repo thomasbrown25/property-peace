@@ -87,6 +87,25 @@ public sealed class ExpenseOrganizationIsolationTests
     }
 
     [Fact]
+    public async Task Tax_reporting_expenses_include_archived_property_history_without_cross_organization_rows()
+    {
+        await using var db = DbContextFactory.Create();
+        SeedListProperties(db);
+        db.Properties.Add(new Property { Id = 102, OrganizationId = 1, LandlordId = 11, IsDeleted = true });
+        db.Expenses.AddRange(
+            ExpenseEntity(10, 1, 101, 1001),
+            new Expense { Id = 20, OrganizationId = 1, LandlordId = 11, PropertyId = 102, Name = "Archived bill", Category = "Utilities", Amount = 10, ExpenseDate = DateTime.UtcNow },
+            ExpenseEntity(30, 1, 202, 2002),
+            ExpenseEntity(40, 2, 202, 2002));
+        await db.SaveChangesAsync();
+        var repository = new ExpenseRepository(db, NullLogger<ExpenseRepository>.Instance, MapperFactory.Create());
+
+        var rows = await repository.GetExpensesForTaxReporting(1);
+
+        Assert.Equal([10L, 20L], rows.Select(x => x.Id).Order());
+    }
+
+    [Fact]
     public async Task FutureExpense_raw_id_operations_are_organization_scoped()
     {
         await using var db = DbContextFactory.Create();

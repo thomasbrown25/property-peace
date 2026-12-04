@@ -30,6 +30,14 @@ public sealed class EfMoneyCenterDataSource(DataContext db) : IMoneyCenterDataSo
                 PropertyName = x.Lease.Unit.Property.Name,
                 UnitName = x.Lease.Unit.Name,
                 FeeName = x.Fee != null ? x.Fee.Name : null,
+                DepositState = x.Deposit != null
+                    && x.Deposit.LeaseId == x.LeaseId
+                    && x.Lease.Unit.Property.OrganizationId == organizationId
+                    && x.PropertyId == x.Lease.Unit.PropertyId
+                    && (x.Deposit.OrganizationId == organizationId || x.Deposit.OrganizationId == null)
+                    ? new MoneyCenterDepositState(x.Deposit.Amount, x.Deposit.HeldInEscrow, x.Deposit.ReceivedDate,
+                        x.Deposit.RefundedDate, x.Deposit.RefundAmount)
+                    : null,
                 TenantName = x.Lease.TenantLeases.Select(tenantLease => tenantLease.Tenant.Firstname + " " + tenantLease.Tenant.Lastname)
                     .FirstOrDefault()
             })
@@ -66,7 +74,7 @@ public sealed class EfMoneyCenterDataSource(DataContext db) : IMoneyCenterDataSo
             return new MoneyCenterPaymentRecord(payment.Id, payment.PropertyId, row.UnitId, payment.LeaseId, payment.Amount, Utc(payment.PaymentDate),
                 payment.Status, payment.DepositId.HasValue, payment.FeeId.HasValue ? "Lease fee" : payment.DepositId.HasValue ? "Deposit" : "Rent",
                 payment.Method, payment.Reference, refunded, disputed, settlementAttention, payment.FeeId, payment.DepositId,
-                row.TenantName, row.PropertyName, row.UnitName, row.FeeName);
+                row.TenantName, row.PropertyName, row.UnitName, row.FeeName, row.DepositState);
         }).ToList();
     }
 

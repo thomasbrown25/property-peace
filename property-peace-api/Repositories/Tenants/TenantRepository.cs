@@ -166,23 +166,13 @@ namespace brownstone_hub_api.Repositories.Tenants
         private async Task<List<LoadTenantDto>> GetTenantsByLeaseIdCore(long leaseId, long? organizationId)
         {
             var lease = await _context.Leases.AsNoTracking()
-                .FirstOrDefaultAsync(l => l.Id == leaseId
+                .Include(l => l.Unit).ThenInclude(u => u.Property)
+                .Include(l => l.TenantLeases).ThenInclude(tl => tl.Tenant).ThenInclude(t => t.User)
+                .FirstOrDefaultAsync(l => l.Id == leaseId && !l.IsDeleted && !l.Unit.Property.IsDeleted
                     && (!organizationId.HasValue || l.Unit.Property.OrganizationId == organizationId.Value));
             if (lease == null) return new List<LoadTenantDto>();
 
-            // Only return tenants that are assigned to this lease's unit. Org-only tenants (UnitId null) must not appear on any lease.
-            var tenantLeases = await _context.TenantLeases
-                .Where(tl => tl.LeaseId == leaseId
-                    && (!organizationId.HasValue || tl.Tenant.OrganizationId == organizationId.Value))
-                .Include(tl => tl.Tenant)
-                    .ThenInclude(t => t.User)
-                .ToListAsync();
-
-            var tenants = tenantLeases
-                .Where(tl => tl.Tenant != null && tl.Tenant.UnitId == lease.UnitId && !tl.Tenant.IsDeleted)
-                .Select(tl => tl.Tenant!)
-                .ToList();
-            return _mapper.Map<List<LoadTenantDto>>(tenants);
+            return _mapper.Map<List<LoadTenantDto>>(LeaseTenantAssignments.ForLease(lease));
         }
 
         public Task<LoadTenantDto> GetTenantById(long id) => GetTenantByIdCore(id, null);
@@ -233,6 +223,9 @@ namespace brownstone_hub_api.Repositories.Tenants
                     .ThenInclude(tl => tl.Lease)
                     .ThenInclude(l => l.Unit)
                     .ThenInclude(u => u.Property)
+                .Include(t => t.TenantLeases)
+                    .ThenInclude(tl => tl.Lease)
+                    .ThenInclude(l => l.LeaseAgreement)
                 .Include(t => t.User)
                 .Where(t => t.OrganizationId == organizationId && !t.IsDeleted)
                 .ToListAsync();
@@ -242,14 +235,25 @@ namespace brownstone_hub_api.Repositories.Tenants
                 .Select(group => new { TenantId = group.Key, InviteId = group.Max(invite => invite.Id) })
                 .ToDictionaryAsync(item => item.TenantId, item => item.InviteId);
 
+            var today = DateTime.UtcNow.Date;
             return tenants.Select(tenant =>
             {
                 var result = _mapper.Map<LoadTenantDto>(tenant);
                 if (pendingInviteIds.TryGetValue(tenant.Id, out var inviteId))
                     result.PendingInviteId = inviteId;
 
-                var leaseUnit = tenant.TenantLeases?.FirstOrDefault(link => link.LeaseId == result.LeaseId)?.Lease?.Unit;
-                if (leaseUnit?.Property is { } property && property.OrganizationId == organizationId)
+                var assignedLease = tenant.TenantLeases
+                    .Where(link => link.Lease is { IsDeleted: false } lease &&
+                        lease.Unit?.Property is { IsDeleted: false } property && property.OrganizationId == organizationId)
+                    .OrderByDescending(link => link.Lease.UnitId == tenant.UnitId && LeaseOccupancy.IsActiveOn(link.Lease, today))
+                    .ThenByDescending(link => link.CreatedAt)
+                    .ThenByDescending(link => link.LeaseId)
+                    .Select(link => link.Lease)
+                    .FirstOrDefault();
+                result.LeaseId = assignedLease?.Id;
+                result.LeaseStartDate = assignedLease?.StartDate;
+                result.LeaseEndDate = assignedLease?.EndDate;
+                if (assignedLease?.Unit is { Property: { } property } leaseUnit)
                 {
                     result.PropertyId = property.Id;
                     result.PropertyName = string.IsNullOrWhiteSpace(property.Name) ? property.StreetAddress : property.Name;

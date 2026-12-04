@@ -158,7 +158,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                     Properties = BuildPropertySummaries(properties ?? []),
                     Tenants = BuildTenantSummaries(leases ?? [], payments ?? []),
                     TenantCount = tenantCount,
-                    RentStatus = BuildRentStatus(leases ?? [], payments ?? [], activeSuppressions),
+                    RentStatus = BuildRentStatus(leases ?? [], payments ?? [], userSettings?.Timezone),
                     MaintenanceRequests = BuildMaintenanceSummaries(maintenanceRequests ?? []),
                     Applications = BuildApplicationSummaries(applications ?? []),
                     LeaseExpirations = BuildLeaseExpirationSummaries(leases ?? []),
@@ -255,94 +255,64 @@ namespace brownstone_hub_api.Services.AICopilotService
             return tenantSummaries;
         }
 
-        private RentStatusSummaryDto BuildRentStatus(List<LoadLeaseDto> leases, List<LoadPaymentDto> payments, List<LoadActionSuppressionDto> activeSuppressions)
+        private static RentStatusSummaryDto BuildRentStatus(
+            List<LoadLeaseDto> leases, List<LoadPaymentDto> payments, string? timezone)
         {
-            var today = DateTime.Today;
+            var today = string.IsNullOrWhiteSpace(timezone) ? DateTime.Today : TimezoneHelper.GetLocalToday(timezone);
             var startOfMonth = new DateTime(today.Year, today.Month, 1);
             var endOfMonth = startOfMonth.AddMonths(1);
+            var activeLeases = leases.Where(lease => lease.IsActive && lease.LeaseAgreement?.IsDrafted != true &&
+                lease.StartDate?.Date <= today && lease.EndDate?.Date >= startOfMonth).ToList();
 
-            var activeLeases = leases.Where(l => l.IsActive && l.StartDate <= today && l.LeaseAgreement?.IsDrafted != true).ToList();
-
-            var totalExpected = RentCalculator.TotalExpected(activeLeases, startOfMonth, endOfMonth);
-            var totalCollected = payments
-                .Where(p => p.PaymentDate >= startOfMonth && p.PaymentDate < endOfMonth)
-                .Sum(p => p.Amount);
-
-            var overdueList = new List<OverdueRentDto>();
-            var dueSoonList = new List<DueSoonRentDto>();
-
-            foreach (var lease in activeLeases.Where(l => l.StartDate.HasValue && l.RentAmount.HasValue && l.RentDueDay.HasValue))
+            var summary = new RentStatusSummaryDto
             {
-                var leasePayments = payments.Where(p => p.LeaseId == lease.Id).ToList();
-                var totalPaid = leasePayments.Sum(p => p.Amount);
+                TotalExpected = RentCalculator.TotalExpected(activeLeases, startOfMonth, endOfMonth),
+                TotalCollected = payments.Where(payment => payment.PaymentDate >= startOfMonth && payment.PaymentDate < endOfMonth)
+                    .Sum(payment => payment.Amount)
+            };
+            var paymentsByLease = payments.ToLookup(payment => payment.LeaseId);
 
-                var monthsElapsed = ((today.Year - lease.StartDate!.Value.Year) * 12) + today.Month - lease.StartDate!.Value.Month + 1;
-                if (monthsElapsed < 0) monthsElapsed = 0;
-                var expectedThroughToday = monthsElapsed * lease.RentAmount!.Value;
+            foreach (var lease in activeLeases)
+            {
+                var leasePayments = paymentsByLease[lease.Id].ToList();
+                var balance = RentCalculator.GetRentBalance(lease, leasePayments, today: today);
 
-                var dueDateThisMonth = new DateTime(today.Year, today.Month, lease.RentDueDay!.Value);
-
-                if (totalPaid < expectedThroughToday)
+                // Reminder suppression applies to follow-ups. The balance stays visible.
+                if (balance.OldestOverdueRentDueDate is { } oldestDueDate)
                 {
-                    // Get all tenant names for this lease
-                    var tenantNames = lease.Tenants
-                        .Select(t => $"{t.Firstname} {t.Lastname}".Trim())
-                        .ToList();
-
-                    if (today > dueDateThisMonth)
+                    summary.Overdue.Add(new OverdueRentDto
                     {
-                        // Check if this overdue rent action is suppressed
-                        var isSuppressed = activeSuppressions.Any(s => 
-                            s.ActionType == "sendAIFollowUp_OverdueRent" && 
-                            s.EntityId == lease.Id);
-
-                        // Overdue — only count previous months' missed payments, not the current month
-                        var monthsBeforeCurrent = Math.Max(0, monthsElapsed - 1);
-                        var expectedThroughPreviousMonth = monthsBeforeCurrent * lease.RentAmount!.Value;
-                        var overdueAmount = Math.Max(0m, expectedThroughPreviousMonth - totalPaid);
-                        var daysOverdue = (today - dueDateThisMonth).Days;
-
-                        // Only add to overdue list if not suppressed (suppressed items will be mentioned in summary but not shown as action needed)
-                        if (!isSuppressed)
-                        {
-                            overdueList.Add(new OverdueRentDto
-                            {
-                                LeaseId = lease.Id,
-                                PropertyName = lease.PropertyName,
-                                UnitName = lease.UnitName,
-                                TenantNames = tenantNames,
-                                Amount = overdueAmount,
-                                RentAmount = lease.RentAmount!.Value,
-                                DaysOverdue = daysOverdue
-                            });
-                        }
-                    }
-                    else
-                    {
-                        // Due soon or due today - one entry per lease, not per tenant
-                        var dueAmount = lease.RentAmount ?? 0m;
-                        var isDueToday = today == dueDateThisMonth;
-                        dueSoonList.Add(new DueSoonRentDto
-                        {
-                            LeaseId = lease.Id,
-                            PropertyName = lease.PropertyName,
-                            UnitName = lease.UnitName,
-                            TenantNames = tenantNames,
-                            Amount = dueAmount,
-                            DueDate = dueDateThisMonth,
-                            IsDueToday = isDueToday
-                        });
-                    }
+                        LeaseId = lease.Id,
+                        PropertyName = lease.PropertyName,
+                        UnitName = lease.UnitName,
+                        TenantNames = lease.Tenants.Select(tenant => $"{tenant.Firstname} {tenant.Lastname}".Trim()).ToList(),
+                        Amount = balance.OverdueAmount,
+                        RentAmount = lease.RentAmount ?? 0m,
+                        DaysOverdue = (today - oldestDueDate).Days
+                    });
+                    continue;
                 }
+
+                if (RentCalculator.GetCurrentMonthRentDueDate(lease, today: today) is not { } dueDate || dueDate < today)
+                    continue;
+
+                var dueAmount = RentCalculator.GetRentBalance(lease, leasePayments, today: dueDate).CurrentMonthRentDue;
+                if (dueAmount <= 0m)
+                    continue;
+
+                summary.DueSoon.Add(new DueSoonRentDto
+                {
+                    LeaseId = lease.Id,
+                    PropertyName = lease.PropertyName,
+                    UnitName = lease.UnitName,
+                    TenantNames = lease.Tenants.Select(tenant => $"{tenant.Firstname} {tenant.Lastname}".Trim()).ToList(),
+                    Amount = dueAmount,
+                    DueDate = dueDate,
+                    IsDueToday = today == dueDate
+                });
             }
 
-            return new RentStatusSummaryDto
-            {
-                TotalExpected = totalExpected,
-                TotalCollected = totalCollected,
-                Overdue = overdueList,
-                DueSoon = dueSoonList
-            };
+            return summary;
         }
 
         private List<MaintenanceRequestSummaryDto> BuildMaintenanceSummaries(List<LoadMaintenanceRequestDto> maintenanceRequests)

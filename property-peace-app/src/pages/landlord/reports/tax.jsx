@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
 import {
   Grid,
@@ -50,12 +50,96 @@ import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import { expenseAPI } from 'api';
 import { openSnackbar } from 'api/snackbar';
 import { downloadScheduleEPdf } from 'api/expense';
+import { formatMoneyCenterDate } from 'utils/moneyCenter';
 
 const COLORS = ['#1890ff', '#52c41a', '#faad14', '#f5222d', '#722ed1', '#eb2f96', '#13c2c2', '#fa8c16', '#2f54eb'];
 const NAVY = '#061e35';
 const GREEN = '#41a541';
 
 const currency = (value) => `$${(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const needsTaxReview = (item) => item.status === 'action' || item.status === 'warning';
+
+function TaxExpenseAdjustments({ adjustments, cardSx }) {
+  if (!adjustments.length) return null;
+
+  return (
+    <MainCard content={false} title="Expense difference" sx={{ ...cardSx, mb: 2 }}>
+      <TableContainer sx={{ maxHeight: 360 }}>
+        <Table size="small" stickyHeader aria-label="Expense difference">
+          <TableHead>
+            <TableRow>
+              <TableCell>Expense</TableCell>
+              <TableCell>Tax treatment</TableCell>
+              <TableCell align="right">Paid</TableCell>
+              <TableCell align="right">Deductible</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {adjustments.map((expense) => (
+              <TableRow key={expense.expenseId}>
+                <TableCell>
+                  <Typography variant="body2">{expense.description}</Typography>
+                  {expense.propertyName && <Typography variant="caption" color="text.secondary">{expense.propertyName}</Typography>}
+                </TableCell>
+                <TableCell>{expense.reason}</TableCell>
+                <TableCell align="right">{currency(expense.paidAmount)}</TableCell>
+                <TableCell align="right">{currency(expense.deductibleAmount)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </MainCard>
+  );
+}
+
+function TaxDepositActivity({ payments, cardSx }) {
+  if (!payments.length) return null;
+
+  return (
+    <MainCard content={false} title="Security deposit activity" sx={{ ...cardSx, mb: 2 }}>
+      <TableContainer sx={{ maxHeight: 360 }}>
+        <Table size="small" stickyHeader aria-label="Security deposit activity">
+          <TableHead>
+            <TableRow>
+              <TableCell>Tenant and property</TableCell>
+              <TableCell>Payment date</TableCell>
+              <TableCell>Recorded disposition</TableCell>
+              <TableCell align="right">Net amount</TableCell>
+              <TableCell align="right">Lease</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {payments.map((payment) => (
+              <TableRow key={payment.paymentId}>
+                <TableCell>
+                  <Typography variant="body2">{payment.tenantName || 'Tenant'}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {[payment.propertyName, payment.unitName].filter(Boolean).join(' · ')}
+                  </Typography>
+                </TableCell>
+                <TableCell>{formatMoneyCenterDate(payment.paymentDate)}</TableCell>
+                <TableCell>
+                  <Typography variant="body2" color={payment.needsReview ? 'warning.main' : 'text.secondary'}>
+                    {payment.status}
+                  </Typography>
+                </TableCell>
+                <TableCell align="right">{currency(payment.amount)}</TableCell>
+                <TableCell align="right">
+                  {payment.leaseId > 0 && (
+                    <Button component={RouterLink} size="small" to={`/landlord/leases/${payment.leaseId}/payment-history`}>
+                      View payments
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </MainCard>
+  );
+}
 
 export default function TaxReports() {
   const { user } = useAuth();
@@ -286,7 +370,7 @@ export default function TaxReports() {
   };
 
   const readinessItems = taxReadiness?.items || [];
-  const readinessReviewCount = readinessItems.reduce((total, item) => total + (item.count || 0), 0);
+  const readinessReviewCount = readinessItems.filter(needsTaxReview).reduce((total, item) => total + (item.count || 0), 0);
   const readinessStatus = readinessItems.length > 0 && readinessItems.every((item) => item.status === 'ready') ? 'Ready' : 'Review needed';
   const cardSx = {
     bgcolor: 'background.paper',
@@ -466,7 +550,8 @@ export default function TaxReports() {
         <Grid container spacing={1.5} sx={{ mb: 2 }}>
           {[
             { label: `Total income · ${taxYear}`, value: currency(taxYearReport.totalIncome), color: '#41a541' },
-            { label: 'Deductible expenses', value: currency(taxYearReport.totalExpenses), color: '#dc2626' },
+            { label: 'Deductible expenses', value: currency(taxYearReport.totalExpenses), color: '#dc2626',
+              detail: Number.isFinite(taxYearReport.paidExpenseTotal) ? `Paid expenses ${currency(taxYearReport.paidExpenseTotal)}` : null },
             { label: 'Net income · Schedule E', value: currency(taxYearReport.netIncome), color: '#2563eb' }
           ].map((kpi) => (
             <Grid key={kpi.label} size={{ xs: 12, sm: 6, lg: 4 }}>
@@ -475,11 +560,14 @@ export default function TaxReports() {
                   {kpi.label}
                 </Typography>
                 <Typography variant="h3" sx={{ mt: 0.5, fontWeight: 780, color: NAVY }}>{kpi.value}</Typography>
+                {kpi.detail && <Typography variant="caption" color="text.secondary">{kpi.detail}</Typography>}
               </Box>
             </Grid>
           ))}
         </Grid>
       )}
+
+      <TaxExpenseAdjustments adjustments={taxYearReport?.expenseAdjustments ?? []} cardSx={cardSx} />
 
       {/* Tax readiness */}
       {taxReadiness && (
@@ -497,7 +585,8 @@ export default function TaxReports() {
                   </Grid>
                 )}
                 {(taxReadiness.items || []).map((item) => {
-                  const color = item.status === 'ready' ? 'success' : item.status === 'warning' ? 'warning' : 'error';
+                  const color = { ready: 'success', warning: 'warning' }[item.status] ?? 'error';
+                  const label = needsTaxReview(item) ? `${item.count} to review` : 'Ready';
                   return (
                     <Grid
                       key={item.key}
@@ -519,7 +608,7 @@ export default function TaxReports() {
                         <Typography variant="body2" fontWeight={700}>{item.label}</Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.35 }}>{item.description}</Typography>
                       </Box>
-                      <Chip size="small" color={color} label={item.count ? `${item.count} to review` : 'Ready'} sx={{ flexShrink: 0 }} />
+                      <Chip size="small" color={color} label={label} sx={{ flexShrink: 0 }} />
                     </Grid>
                   );
                 })}
@@ -528,6 +617,8 @@ export default function TaxReports() {
           </Grid>
         </Grid>
       )}
+
+      <TaxDepositActivity payments={taxReadiness?.depositActivity ?? []} cardSx={cardSx} />
 
       {/* Review queues */}
       {false && taxReadiness && (
@@ -588,35 +679,6 @@ export default function TaxReports() {
             </Grid>
           )}
 
-          {(taxReadiness.depositReviewQueue || []).length > 0 && (
-            <Grid size={{ xs: 12, lg: 6 }}>
-              <MainCard content={false} title="Deposit classification" subtitle="Held/refunded/applied deposits should not be blindly counted as income" sx={{ ...cardSx, overflow: 'hidden' }}>
-                <TableContainer sx={{ maxHeight: 360 }}>
-                  <Table size="small" stickyHeader>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Tenant / Property</TableCell>
-                        <TableCell>Date</TableCell>
-                        <TableCell align="right">Amount</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {taxReadiness.depositReviewQueue.slice(0, 8).map((deposit) => (
-                        <TableRow key={`${deposit.paymentId}-${deposit.depositId || 'deposit'}`} hover>
-                          <TableCell>
-                            <Typography variant="body2" fontWeight={600}>{deposit.tenantName || 'Tenant'}</Typography>
-                            <Typography variant="caption" color="text.secondary">{deposit.propertyName}{deposit.unitName ? ` · ${deposit.unitName}` : ''}</Typography>
-                          </TableCell>
-                          <TableCell>{deposit.paymentDate ? new Date(deposit.paymentDate).toLocaleDateString() : '—'}</TableCell>
-                          <TableCell align="right">${(deposit.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              </MainCard>
-            </Grid>
-          )}
         </Grid>
       )}
 

@@ -77,9 +77,8 @@ export default function AddToLeaseDrawer({ open, tenant, onClose, onSuccess }) {
     if (!selectedLeaseId || !tenant) return false;
     const lease = availableLeases.find((l) => (l.id || l.Id) === selectedLeaseId);
     if (!lease) return false;
-    return (lease.tenants || []).some(
-      (t) => (t.id || t.Id) === tenant.id
-    );
+    const assignments = lease.assignedTenants ?? lease.AssignedTenants ?? lease.tenants ?? lease.Tenants ?? [];
+    return assignments.some((assigned) => (assigned.id ?? assigned.Id) === (tenant.id ?? tenant.Id));
   }, [selectedLeaseId, availableLeases, tenant]);
 
   const selectedLease = useMemo(

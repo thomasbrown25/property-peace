@@ -134,6 +134,7 @@ export function buildLeaseChecklistCards({ readiness, lease = {}, checklists, tr
 export function buildLeaseMoveInReadiness({
   lease = {},
   tenants = [],
+  assignedTenants,
   leaseAgreement = null,
   rentRecord = null,
   property = null,
@@ -142,6 +143,7 @@ export function buildLeaseMoveInReadiness({
   transitionChecklists
 } = {}) {
   const currentTenants = Array.isArray(tenants) ? tenants : [];
+  const assignedTenantCount = Array.isArray(assignedTenants) ? assignedTenants.length : currentTenants.length;
   const agreement = firstDefined(lease?.leaseAgreement, lease?.LeaseAgreement, leaseAgreement) || {};
   const agreementGenerated = hasAgreementFile(leaseAgreement) || hasAgreementFile(agreement);
   const landlordSigned = Boolean(firstDefined(agreement?.landlordSignedAt, agreement?.LandlordSignedAt, lease?.landlordSignedAt, lease?.LandlordSignedAt));
@@ -225,8 +227,8 @@ export function buildLeaseMoveInReadiness({
     {
       key: 'tenants',
       label: 'Tenants assigned',
-      status: currentTenants.length > 0 ? 'complete' : 'pending',
-      detail: currentTenants.length > 0 ? `${currentTenants.length} assigned` : 'Assign at least one tenant'
+      status: assignedTenantCount > 0 ? 'complete' : 'pending',
+      detail: assignedTenantCount > 0 ? `${assignedTenantCount} assigned` : 'Assign at least one tenant'
     },
     {
       key: 'agreement',

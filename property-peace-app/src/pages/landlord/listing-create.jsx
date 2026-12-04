@@ -101,7 +101,7 @@ export default function ListingCreatePage({ propertyMode = false, onContinue } =
       return;
     }
     resetSession();
-    setCandidate(parseListingAddress(place));
+    setCandidate(parseListingAddress(place, value));
     setModalStep('confirm');
   };
   const confirmAddress = () => {

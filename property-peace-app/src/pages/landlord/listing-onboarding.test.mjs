@@ -48,6 +48,67 @@ test('listing address confirmation preserves a missing house number and ZIP from
   assert.deepEqual(parsed, { streetAddress: '12345 Main Street', unit: 'Suite 4', city: 'Raleigh', state: 'NC', zipCode: '27601', country: 'US' });
 });
 
+const mainStreetDetails = {
+  formattedAddress: 'Main St, Charlotte, NC 28204, USA',
+  addressComponents: [
+    { types: ['route'], longText: 'Main St' },
+    { types: ['locality'], longText: 'Charlotte' },
+    { types: ['administrative_area_level_1'], longText: 'North Carolina', shortText: 'NC' },
+    { types: ['postal_code'], longText: '28204' },
+    { types: ['country'], shortText: 'US' }
+  ]
+};
+
+test('a matching route keeps the typed house number', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  const parsed = parseListingAddress(mainStreetDetails, '123 Main Street, Charlotte, NC');
+  assert.equal(parsed.streetAddress, '123 Main St');
+  assert.equal(parsed.zipCode, '28204');
+});
+
+test('a matching route keeps the typed ZIP over the route ZIP', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  for (const query of ['123 Main Street, Charlotte, NC 28202', '123 Main St Charlotte North Carolina 28202-1234 USA', '123 Main St 28202']) {
+    const parsed = parseListingAddress(mainStreetDetails, query);
+    assert.equal(parsed.zipCode, '28202', query);
+  }
+});
+
+test('a matching numbered result keeps the typed ZIP', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  const parsed = parseListingAddress({
+    formattedAddress: '123 Main St, Charlotte, NC 28204, USA',
+    addressComponents: [{ types: ['street_number'], longText: '123' }, ...mainStreetDetails.addressComponents]
+  }, '123 Main Street, Charlotte, NC 28202');
+  assert.equal(parsed.zipCode, '28202');
+});
+
+test('choosing a different numbered result keeps its house number and ZIP', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  const parsed = parseListingAddress({
+    formattedAddress: '456 Main St, Charlotte, NC 28204, USA',
+    addressComponents: [{ types: ['street_number'], longText: '456' }, ...mainStreetDetails.addressComponents]
+  }, '123 Main Street, Charlotte, NC 28202');
+  assert.equal(parsed.streetAddress, '456 Main St');
+  assert.equal(parsed.zipCode, '28204');
+});
+
+test('a route for a different street or locality keeps its own details', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  for (const query of ['123 Oak Street, Charlotte, NC 28202', '123 Main Street, Raleigh, NC 27601']) {
+    const parsed = parseListingAddress(mainStreetDetails, query);
+    assert.equal(parsed.streetAddress, 'Main St', query);
+    assert.equal(parsed.zipCode, '28204', query);
+  }
+});
+
+test('a five-digit road name can keep the house number without supplying a ZIP', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  const parsed = parseListingAddress({ addressComponents: [{ types: ['route'], longText: 'County Road 12345' }] }, '67 County Road 12345');
+  assert.equal(parsed.streetAddress, '67 County Road 12345');
+  assert.equal(parsed.zipCode, '');
+});
+
 test('legacy Google details and subpremise are supported without fabricated values', async () => {
   const { parseListingAddress } = await import('./listing-address.mjs');
   assert.deepEqual(parseListingAddress({ addressComponents: [
