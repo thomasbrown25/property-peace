@@ -51,6 +51,14 @@ test('due-soon rent produces an actionable item instead of All Clear', () => {
   assert.equal(items[0].action.params.leaseId, 41);
 });
 
+test('overdue rent displays the cents remaining after a partial payment', () => {
+  const [item] = generatePortfolioSummaryItems({
+    rentStatus: { overdue: [{ leaseId: 9, propertyName: 'Oak Place', amount: 500.25, daysOverdue: 4 }] }
+  });
+
+  assert.match(item.description, /\$500\.25 is 4 days overdue/);
+});
+
 test('rent items deterministically attach only their canonical lease navigation actions', () => {
   const lease41 = {
     action: 'navigateToPage',

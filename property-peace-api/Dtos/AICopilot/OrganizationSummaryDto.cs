@@ -55,8 +55,8 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string PropertyName { get; set; } = string.Empty;
         public string UnitName { get; set; } = string.Empty;
         public List<string> TenantNames { get; set; } = []; // All tenants on the lease
-        public decimal Amount { get; set; }       // Accumulated past-due from previous months only
-        public decimal RentAmount { get; set; }   // Current month's rent due
+        public decimal Amount { get; set; }       // Total rent overdue after applicable grace periods
+        public decimal RentAmount { get; set; }   // Scheduled lease rent amount
         public int DaysOverdue { get; set; }
     }
 

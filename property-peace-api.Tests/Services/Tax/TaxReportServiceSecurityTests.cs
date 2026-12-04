@@ -19,7 +19,7 @@ public sealed class TaxReportServiceSecurityTests
     {
         var expenses = new Mock<IExpenseRepository>(MockBehavior.Strict);
         var payments = new Mock<IMoneyCenterDataSource>(MockBehavior.Strict);
-        expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null))
+        expenses.Setup(x => x.GetExpensesForTaxReporting(71))
             .ReturnsAsync([]);
         payments.Setup(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         var service = Service(expenses, payments);
@@ -27,7 +27,7 @@ public sealed class TaxReportServiceSecurityTests
         (await service.GetTaxYearReport(71, 2025)).Success.Should().BeTrue();
         (await service.ExportToAccountingSoftware(71, "csv", 2025)).Success.Should().BeTrue();
 
-        expenses.Verify(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null), Times.Exactly(2));
+        expenses.Verify(x => x.GetExpensesForTaxReporting(71), Times.Exactly(2));
         payments.Verify(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
         expenses.Verify(x => x.GetExpensesByLandlordId(It.IsAny<long>(), It.IsAny<long?>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<bool?>()), Times.Never);
     }
@@ -41,7 +41,7 @@ public sealed class TaxReportServiceSecurityTests
     {
         var expenses = new Mock<IExpenseRepository>();
         var payments = new Mock<IMoneyCenterDataSource>();
-        expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null))
+        expenses.Setup(x => x.GetExpensesForTaxReporting(71))
             .ReturnsAsync([MaliciousExpense()]);
         payments.Setup(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>())).ReturnsAsync([MaliciousPayment()]);
         var service = Service(expenses, payments);
@@ -78,7 +78,7 @@ public sealed class TaxReportServiceSecurityTests
     {
         var expenses = new Mock<IExpenseRepository>();
         var payments = new Mock<IMoneyCenterDataSource>();
-        expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null)).ReturnsAsync([]);
+        expenses.Setup(x => x.GetExpensesForTaxReporting(71)).ReturnsAsync([]);
         payments.Setup(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
         var export = (await Service(expenses, payments).ExportToAccountingSoftware(71, format, 2025)).Data!;
@@ -94,7 +94,7 @@ public sealed class TaxReportServiceSecurityTests
         const string tin = "12-3456789";
         var expenses = new Mock<IExpenseRepository>();
         var logger = new RecordingLogger<TaxReportService>();
-        expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null))
+        expenses.Setup(x => x.GetExpensesForTaxReporting(71))
             .ReturnsAsync([new LoadExpenseDto
             {
                 Id = 1,

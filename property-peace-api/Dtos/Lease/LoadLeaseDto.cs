@@ -10,6 +10,8 @@ namespace brownstone_hub_api.Dtos.Lease
         public long Id { get; set; }
         public string? Name { get; set; } // Lease name/nickname
         public ICollection<LoadTenantDto> Tenants { get; set; } = [];
+        /// <summary>Tenants explicitly linked to this contract. Null when the projection omits assignments.</summary>
+        public ICollection<LoadTenantDto>? AssignedTenants { get; set; }
         public ApplicationLeaseSignerDto? ApplicationSigner { get; set; }
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }

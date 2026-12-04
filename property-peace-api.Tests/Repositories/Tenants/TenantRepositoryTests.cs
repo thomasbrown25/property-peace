@@ -1,9 +1,12 @@
 using brownstone_hub_api.Data;
 using brownstone_hub_api.Dtos.Tenant;
 using brownstone_hub_api.Models;
+using brownstone_hub_api.Repositories.Leases;
+using brownstone_hub_api.Repositories.Properties;
 using brownstone_hub_api.Repositories.Tenants;
 using brownstone_hub_api.Tests.Helpers;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
 using Xunit;
 
@@ -107,6 +110,91 @@ namespace brownstone_hub_api.Tests.Repositories.Tenants
             directoryTenant.UnitName.Should().Be(unit.Name);
             directoryTenant.LeaseStartDate.Should().Be(lease.StartDate);
             directoryTenant.LeaseEndDate.Should().Be(lease.EndDate);
+        }
+
+        [Fact]
+        public async Task Lease_assignment_reads_include_explicit_links_independently_of_current_unit()
+        {
+            const long organizationId = 10;
+            var today = DateTime.UtcNow.Date;
+            var property = new Property { Id = 100, Name = "Cedar House", OrganizationId = organizationId };
+            var unit = new Unit { Id = 200, Name = "Unit A", PropertyId = property.Id };
+            var otherUnit = new Unit { Id = 201, Name = "Unit B", PropertyId = property.Id };
+            var lease = new Lease
+            {
+                Id = 244, UnitId = unit.Id, OrganizationId = organizationId,
+                StartDate = today.AddDays(-1), EndDate = today.AddYears(1)
+            };
+            var otherLease = new Lease
+            {
+                Id = 245, UnitId = otherUnit.Id, OrganizationId = organizationId,
+                StartDate = today.AddDays(-1), EndDate = today.AddYears(1)
+            };
+            var resident = new Tenant { Id = 1, Firstname = "Resident", Lastname = "Tenant", UnitId = unit.Id, OrganizationId = organizationId };
+            var tenantWithNoUnit = new Tenant { Id = 2, Firstname = "New", Lastname = "Tenant", OrganizationId = organizationId };
+            var tenantInAnotherUnit = new Tenant { Id = 3, Firstname = "Moving", Lastname = "Tenant", UnitId = otherUnit.Id, OrganizationId = organizationId };
+            var unlinkedResident = new Tenant { Id = 4, Firstname = "Unlinked", Lastname = "Tenant", UnitId = unit.Id, OrganizationId = organizationId };
+            var deletedTenant = new Tenant { Id = 5, Firstname = "Deleted", Lastname = "Tenant", UnitId = unit.Id, OrganizationId = organizationId, IsDeleted = true };
+            var foreignTenant = new Tenant { Id = 6, Firstname = "Foreign", Lastname = "Tenant", UnitId = unit.Id, OrganizationId = 20 };
+            _context.AddRange(property, unit, otherUnit, lease, otherLease, resident, tenantWithNoUnit, tenantInAnotherUnit,
+                unlinkedResident, deletedTenant, foreignTenant,
+                new TenantLease { TenantId = resident.Id, LeaseId = lease.Id },
+                new TenantLease { TenantId = tenantInAnotherUnit.Id, LeaseId = lease.Id },
+                new TenantLease { TenantId = tenantWithNoUnit.Id, LeaseId = otherLease.Id },
+                new TenantLease { TenantId = deletedTenant.Id, LeaseId = lease.Id },
+                new TenantLease { TenantId = foreignTenant.Id, LeaseId = lease.Id });
+            await _context.SaveChangesAsync();
+            _context.ChangeTracker.Clear();
+
+            var mapper = MapperFactory.Create();
+            var properties = new PropertyRepository(_context, NullLogger<PropertyRepository>.Instance, mapper);
+            var leases = new LeaseRepository(_context, NullLogger<LeaseRepository>.Instance, mapper);
+            var portfolio = await properties.GetPropertiesByOrganizationId(organizationId);
+            var list = portfolio.Single().Units.ToDictionary(item => item.Id, item => item.Lease!);
+            var directory = (await _repo.GetAllTenantsByOrganizationId(organizationId)).ToDictionary(tenant => tenant.Id);
+
+            directory[tenantWithNoUnit.Id].LeaseId.Should().Be(otherLease.Id);
+            directory[tenantInAnotherUnit.Id].LeaseId.Should().Be(lease.Id);
+            directory[unlinkedResident.Id].LeaseId.Should().BeNull();
+            foreach (var (contract, expectedTenantIds) in new[] { (lease, new[] { 1L, 3L }), (otherLease, new[] { 2L }) })
+            {
+                var detail = await leases.GetLeaseById(contract.Id, organizationId);
+                var roster = await _repo.GetTenantsByLeaseId(contract.Id, organizationId);
+                list[contract.UnitId].AssignedTenants!.Select(tenant => tenant.Id).Should().BeEquivalentTo(expectedTenantIds);
+                detail.AssignedTenants!.Select(tenant => tenant.Id).Should().BeEquivalentTo(expectedTenantIds);
+                roster.Select(tenant => tenant.Id).Should().BeEquivalentTo(expectedTenantIds);
+                roster.Should().OnlyContain(tenant => tenant.LeaseId == contract.Id);
+            }
+            list[unit.Id].Tenants.Should().Contain(tenant => tenant.Id == resident.Id);
+            list[unit.Id].Tenants.Should().NotContain(tenant => tenant.Id == tenantInAnotherUnit.Id);
+        }
+
+        [Fact]
+        public async Task Tenant_directory_prefers_current_unit_lease_and_ignores_deleted_links()
+        {
+            const long organizationId = 10;
+            var today = DateTime.UtcNow.Date;
+            var property = new Property { Id = 100, Name = "Cedar House", OrganizationId = organizationId };
+            var unit = new Unit { Id = 200, Name = "Unit A", PropertyId = property.Id };
+            var tenant = new Tenant { Id = 1, Firstname = "Riley", Lastname = "Tenant", UnitId = unit.Id, OrganizationId = organizationId };
+            var tenantWithDeletedLease = new Tenant { Id = 2, Firstname = "Casey", Lastname = "Tenant", OrganizationId = organizationId };
+            var expired = new Lease { Id = 241, UnitId = unit.Id, StartDate = today.AddYears(-1), EndDate = today.AddDays(-1) };
+            var current = new Lease { Id = 244, UnitId = unit.Id, StartDate = today.AddDays(-1), EndDate = today.AddYears(1) };
+            var deleted = new Lease { Id = 245, UnitId = unit.Id, StartDate = today, IsDeleted = true };
+            _context.AddRange(property, unit, tenant, tenantWithDeletedLease, expired, current, deleted,
+                new TenantLease { TenantId = tenant.Id, LeaseId = expired.Id, CreatedAt = today },
+                new TenantLease { TenantId = tenant.Id, LeaseId = current.Id, CreatedAt = today.AddDays(-1) },
+                new TenantLease { TenantId = tenant.Id, LeaseId = deleted.Id, CreatedAt = today.AddDays(1) },
+                new TenantLease { TenantId = tenantWithDeletedLease.Id, LeaseId = deleted.Id });
+            await _context.SaveChangesAsync();
+            _context.ChangeTracker.Clear();
+
+            var tenants = (await _repo.GetAllTenantsByOrganizationId(organizationId)).ToDictionary(item => item.Id);
+
+            tenants[tenant.Id].LeaseId.Should().Be(current.Id);
+            tenants[tenant.Id].LeaseStartDate.Should().Be(current.StartDate);
+            tenants[tenant.Id].LeaseEndDate.Should().Be(current.EndDate);
+            tenants[tenantWithDeletedLease.Id].LeaseId.Should().BeNull();
         }
 
         [Fact]

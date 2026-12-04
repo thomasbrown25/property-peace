@@ -1,6 +1,12 @@
-const money = (value) => Number.isFinite(Number(value))
-  ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Number(value))
-  : 'an outstanding balance';
+const money = (value) => {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return 'an outstanding balance';
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2
+  }).format(amount);
+};
 
 const item = (title, priority, description, action, source = null) => ({
   title,

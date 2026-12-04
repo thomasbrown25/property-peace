@@ -8,11 +8,14 @@ public sealed record MoneyCenterPropertyRecord(long Id, string Name);
 public sealed record MoneyCenterUnitRecord(long Id, long PropertyId, string Name);
 public sealed record MoneyCenterLeaseRecord(long Id, long PropertyId, long UnitId, decimal RentAmount,
     DateTimeOffset StartDate, DateTimeOffset EndDate, string Frequency, int DueDay);
+public sealed record MoneyCenterDepositState(decimal Amount, bool HeldInEscrow, DateTime ReceivedDate,
+    DateTime? RefundedDate, decimal? RefundAmount);
 public sealed record MoneyCenterPaymentRecord(long Id, long PropertyId, long? UnitId, long LeaseId,
     decimal Amount, DateTimeOffset OccurredAt, string Status, bool IsDeposit, string Description,
     string? Method, string? Reference, decimal RefundedAmount, decimal UnrecoveredDisputeAmount,
     bool NeedsSettlementAttention, long? FeeId = null, long? DepositId = null,
-    string? TenantName = null, string? PropertyName = null, string? UnitName = null, string? FeeName = null);
+    string? TenantName = null, string? PropertyName = null, string? UnitName = null, string? FeeName = null,
+    MoneyCenterDepositState? DepositState = null);
 public sealed record MoneyCenterExpenseRecord(long Id, long PropertyId, long? UnitId, decimal Amount,
     DateTimeOffset ExpenseDate, bool IsPaid, DateTimeOffset? PaidDate, DateTimeOffset? DueDate,
     string Category, string Description, string? Vendor, bool IsTaxDeductible, bool HasReceipt);

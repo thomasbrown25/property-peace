@@ -276,6 +276,7 @@ public class AutoMapperProfile : Profile
                 .Where(tl => tl.Tenant != null && tl.Tenant.UnitId == src.UnitId)
                 .Select(tl => tl.Tenant!)
                 .ToList()))
+            .ForMember(dest => dest.AssignedTenants, opt => opt.MapFrom(src => LeaseTenantAssignments.ForLease(src)))
             .ForMember(dest => dest.LandlordId, opt => opt.MapFrom(src => src.Unit != null && src.Unit.Property != null ? src.Unit.Property.LandlordId : 0))
             .ForMember(dest => dest.LandlordName, opt => opt.MapFrom(src =>
                 src.Unit.Property.Landlord != null
@@ -337,6 +338,12 @@ public class AutoMapperProfile : Profile
         CreateMap<LeaseCoSigner, LeaseCoSignerDto>();
         CreateMap<LeaseAdditionalSigner, LeaseAdditionalSignerDto>();
         CreateMap<LeaseOccupant, LeaseOccupantDto>();
+
+        CreateMap<TenantLease, LoadTenantDto>()
+            .IncludeMembers(src => src.Tenant)
+            .ForMember(dest => dest.LeaseId, opt => opt.MapFrom(src => src.LeaseId))
+            .ForMember(dest => dest.LeaseStartDate, opt => opt.MapFrom(src => src.Lease.StartDate))
+            .ForMember(dest => dest.LeaseEndDate, opt => opt.MapFrom(src => src.Lease.EndDate));
 
         CreateMap<LoadTenantDto, Tenant>();
         CreateMap<Tenant, LoadTenantDto>()

@@ -120,6 +120,7 @@ export default function LeaseAddTenantPage() {
     setAddingExisting(true);
     try {
       await addTenantToLease(Number(leaseId), Number(tid));
+      propertiesRefetch();
       dispatch(getTenants(Number(leaseId)));
       dispatch(getAllTenants());
       const leaseRes = await axiosServices.get(`/api/tenant/lease/${leaseId}`);
@@ -211,6 +212,7 @@ export default function LeaseAddTenantPage() {
       const saveResponse = await axiosServices.post('/api/tenant', tenantPayload);
       const saved = saveResponse.data?.data;
       dispatch({ type: TENANT_ACTION_TYPES.ADD_UPDATE_TENANT_SUCCESS, payload: saved });
+      propertiesRefetch();
       await dispatch(getAllTenants());
       await dispatch(getTenants(Number(leaseId)));
       const leaseRes = await axiosServices.get(`/api/tenant/lease/${leaseId}`);
