@@ -20,7 +20,8 @@ export function formFromTenant(tenant: TenantRecord): TenantForm {
 export function validateTenant(form: TenantForm, mode: 'create' | 'edit' = 'create'): string | null {
   if (!form.firstName.trim()) return 'First name is required.';
   if (!form.lastName.trim()) return 'Last name is required.';
-  if ((mode === 'create' || form.email.trim()) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return 'Enter a valid email address.';
+  if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return 'Enter a valid email address.';
+  if (mode === 'create' && !form.email.trim() && !form.phoneNumber.trim()) return 'Enter an email address or phone number.';
   if (mode === 'create' && !form.propertyId) return 'Select a property.';
   if (form.propertyId && !form.unitId) return 'Select a unit for the property.';
   if (form.leaseId && !form.unitId) return 'Select a unit before choosing a lease.';

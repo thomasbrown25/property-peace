@@ -12,6 +12,7 @@ namespace brownstone_hub_api.Dtos.Tenant
         public string? PhoneNumber { get; set; }
         public string? ProfileImageUrl { get; set; }
         public long? UserId { get; set; }
+        public long? PendingInviteId { get; set; }
         public DateTime CreatedAt { get; set; }
         public bool IsActive { get; set; }
 

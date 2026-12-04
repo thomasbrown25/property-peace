@@ -13,6 +13,26 @@ public sealed class MoneyCenterContractTests
         new DateTimeOffset(2026, 9, 1, 0, 0, 0, TimeSpan.Zero), null, null, 30, 50);
 
     [Fact]
+    public async Task Overview_IncludesLegacyFinalizedStatusesAndExcludesNonFinalStatuses()
+    {
+        var source = new StubSource
+        {
+            Data = new MoneyCenterOperationalData([new(10, "Oak")], [], [],
+            [
+                new(1, 10, null, 1, 100m, Query.From, "", false, "Rent", null, null, 0, 0, false),
+                new(2, 10, null, 1, 200m, Query.From, "Succeeded", false, "Rent", null, null, 0, 0, false),
+                new(3, 10, null, 1, 300m, Query.From, "Success", false, "Rent", null, null, 0, 0, false),
+                new(4, 10, null, 1, 400m, Query.From, "Processing", false, "Rent", null, null, 0, 0, false),
+                new(5, 10, null, 1, 500m, Query.From, "Draft", false, "Rent", null, null, 0, 0, false)
+            ], [], [], [])
+        };
+
+        var result = await new MoneyCenterService(source, new FixedTimeProvider(Now)).GetOverviewAsync(7, Query, default);
+
+        result.CameIn.Should().Be(600m);
+    }
+
+    [Fact]
     public async Task Overview_UsesFinalizedNetCashAndLabelsNonCashObligationsWithoutDoubleCounting()
     {
         var source = new StubSource
@@ -50,6 +70,29 @@ public sealed class MoneyCenterContractTests
         result.DataQuality.IsBankFeedConnected.Should().BeFalse();
         result.DataQuality.IsBankBalanceAvailable.Should().BeFalse();
         result.Explanations.Should().Contain(x => x.Contains("cash basis", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CompletedFuturePaymentWithinSelectedMonthAppearsInIncomeAndActivity()
+    {
+        var december = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var query = Query with { From = december, To = december.AddMonths(1) };
+        var source = new StubSource
+        {
+            Data = new MoneyCenterOperationalData([new(10, "Oak")], [], [],
+                [
+                    new(1, 10, null, 1, 700m, december.AddDays(9), "Completed", false, "Rent", "Check", null, 0, 0, false),
+                    new(2, 10, null, 1, 500m, query.To, "Completed", false, "Rent", "Check", null, 0, 0, false)
+                ], [], [], [])
+        };
+        var service = new MoneyCenterService(source, new FixedTimeProvider(december.AddDays(3)));
+
+        var overview = await service.GetOverviewAsync(7, query, default);
+        var items = await service.GetItemsAsync(7, query, default);
+
+        overview.CameIn.Should().Be(700m);
+        items.Items.Should().ContainSingle(item => item.SourceId == "payment:1" && item.Direction == "cameIn");
+        items.Items.Should().NotContain(item => item.SourceId == "payment:2");
     }
 
     [Fact]
@@ -263,6 +306,8 @@ public sealed class MoneyCenterContractTests
 
         public Task<bool> PropertyBelongsToOrganizationAsync(long organizationId, long propertyId, CancellationToken ct) => Task.FromResult(OwnsProperty);
         public Task<bool> UnitBelongsToOrganizationAsync(long organizationId, long unitId, long? propertyId, CancellationToken ct) => Task.FromResult(OwnsUnit);
+        public Task<IReadOnlyList<MoneyCenterPaymentRecord>> LoadPaymentsAsync(long organizationId, long? propertyId,
+            long? unitId, CancellationToken ct) => Task.FromResult(Data.Payments);
         public Task<MoneyCenterOperationalData> LoadAsync(long organizationId, MoneyCenterQuery query, CancellationToken ct)
         {
             LastOrganizationId = organizationId;

@@ -2,31 +2,31 @@ import { useEffect, useCallback, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { getPayments } from 'store/payment/payment.action';
 
-export default function useFetchPayments(leaseId = null) {
+export default function useFetchPayments(leaseId = null, refreshVersion = 0) {
   const dispatch = useDispatch();
   const requestId = useRef(0);
-  const [state, setState] = useState({ leaseId: null, payments: [], loading: true, error: null });
+  const [state, setState] = useState({ leaseId: null, refreshVersion: null, payments: [], loading: true, error: null });
 
   const refetch = useCallback(async () => {
     if (!leaseId) return;
     const currentRequest = ++requestId.current;
-    setState({ leaseId, payments: [], loading: true, error: null });
+    setState({ leaseId, refreshVersion, payments: [], loading: true, error: null });
     const result = await dispatch(getPayments(leaseId));
     if (currentRequest !== requestId.current) return;
-    setState({ leaseId, payments: result.payments, loading: false, error: result.error });
-  }, [dispatch, leaseId]);
+    setState({ leaseId, refreshVersion, payments: result.payments, loading: false, error: result.error });
+  }, [dispatch, leaseId, refreshVersion]);
 
   useEffect(() => {
     refetch();
     return () => { requestId.current += 1; };
   }, [refetch]);
 
-  // Mask the previous lease synchronously, before the new fetch effect runs.
-  const matchesLease = state.leaseId === leaseId;
+  // Hide stale results before the effect starts the next request.
+  const matchesRequest = state.leaseId === leaseId && state.refreshVersion === refreshVersion;
   return {
-    payments: matchesLease ? state.payments : [],
-    loading: Boolean(leaseId) && (!matchesLease || state.loading),
-    error: matchesLease ? state.error : null,
+    payments: matchesRequest ? state.payments : [],
+    loading: Boolean(leaseId) && (!matchesRequest || state.loading),
+    error: matchesRequest ? state.error : null,
     refetch
   };
 }

@@ -2,6 +2,7 @@ import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { useEffect, useMemo, useState } from 'react';
 import {
   alpha,
+  Avatar,
   Box,
   Button,
   Chip,
@@ -61,6 +62,8 @@ const getId = (tenant) => read(tenant, 'id', 'Id');
 const getFullName = (tenant) =>
   `${read(tenant, 'firstname', 'Firstname') || ''} ${read(tenant, 'lastname', 'Lastname') || ''}`.trim() || 'Unnamed tenant';
 const hasAccount = (tenant) => Boolean(read(tenant, 'userId', 'UserId'));
+const getPendingInviteId = (tenant) => read(tenant, 'pendingInviteId', 'PendingInviteId');
+const hasPendingInvite = (tenant) => Boolean(getPendingInviteId(tenant));
 const hasLease = (tenant) => Boolean(read(tenant, 'leaseId', 'LeaseId'));
 const isActiveTenant = (tenant) => read(tenant, 'isActive', 'IsActive') !== false;
 
@@ -95,23 +98,17 @@ function formatDate(value) {
   return date ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
 }
 
-function PortalStatus({ tenant, tenantInvites }) {
-  const tenantId = getId(tenant);
-  const email = read(tenant, 'email', 'Email');
-
+function PortalStatus({ tenant }) {
   if (hasAccount(tenant)) {
     return <Chip label="Active" color="success" size="small" sx={{ fontWeight: 650 }} />;
   }
-  if (email && tenantInvites[tenantId]) {
+  if (hasPendingInvite(tenant)) {
     return <Chip label="Invite pending" color="warning" size="small" sx={{ color: '#fff', fontWeight: 650 }} />;
   }
-  if (email) {
-    return <Chip label="Ready to invite" size="small" sx={{ fontWeight: 650 }} />;
-  }
-  return <Chip label="Email needed" size="small" sx={{ fontWeight: 650 }} />;
+  return <Chip label="No account yet" size="small" sx={{ fontWeight: 650 }} />;
 }
 
-function TenantRow({ tenant, tenantInvites, onOpen, onActions }) {
+function TenantRow({ tenant, sendingInvite, onSendInvite, onOpen, onActions }) {
   const theme = useTheme();
   const fullName = getFullName(tenant);
   const email = read(tenant, 'email', 'Email');
@@ -203,9 +200,24 @@ function TenantRow({ tenant, tenantInvites, onOpen, onActions }) {
         </Stack>
       </Stack>
 
-      <Box sx={{ mt: { xs: 1.2, md: 0 }, pl: { xs: 6.5, md: 0 } }}>
-        <PortalStatus tenant={tenant} tenantInvites={tenantInvites} />
-      </Box>
+      <Stack spacing={0.65} alignItems="flex-start" sx={{ mt: { xs: 1.2, md: 0 }, pl: { xs: 6.5, md: 0 } }}>
+        <PortalStatus tenant={tenant} />
+        {!hasAccount(tenant) && email && (
+          <Button
+            size="small"
+            variant="text"
+            disabled={sendingInvite}
+            aria-label={`${hasPendingInvite(tenant) ? 'Resend' : 'Send'} invite to ${fullName}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSendInvite(tenant);
+            }}
+            sx={{ minWidth: 0, px: 0, fontSize: '0.72rem', textTransform: 'none' }}
+          >
+            {sendingInvite ? 'Sending…' : hasPendingInvite(tenant) ? 'Resend invite' : 'Send invite'}
+          </Button>
+        )}
+      </Stack>
 
       <Box
         sx={{ display: 'flex', justifyContent: { xs: 'flex-end', md: 'center' }, mt: { xs: -4, md: 0 } }}
@@ -238,7 +250,6 @@ export default function TenantsContent({ embedded = false }) {
   const [sort, setSort] = useState('name');
   const [page, setPage] = useState(0);
   const [itemsPerPage, setItemsPerPage] = useState(10);
-  const [tenantInvites, setTenantInvites] = useState({});
   const [sendingInvite, setSendingInvite] = useState({});
   const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
   const [actionMenuTenant, setActionMenuTenant] = useState(null);
@@ -252,36 +263,6 @@ export default function TenantsContent({ embedded = false }) {
   useEffect(() => {
     setTenantsLoading(isLoading);
   }, [isLoading, setTenantsLoading]);
-
-  useEffect(() => {
-    let active = true;
-
-    const loadInvites = async () => {
-      const checks = tenants
-        .filter((tenant) => !hasAccount(tenant) && read(tenant, 'email', 'Email'))
-        .map(async (tenant) => {
-          try {
-            const response = await tenantInviteAPI.getInvitesByTenantId(getId(tenant));
-            const invites = response?.success && Array.isArray(response.data) ? response.data : [];
-            const hasValidInvite = invites.some(
-              (invite) => !invite.isUsed && (!invite.expiresAt || new Date(invite.expiresAt) > new Date())
-            );
-            return [getId(tenant), hasValidInvite];
-          } catch (error) {
-            console.error(`Error checking invites for tenant ${getId(tenant)}:`, error);
-            return [getId(tenant), false];
-          }
-        });
-
-      const results = await Promise.all(checks);
-      if (active) setTenantInvites(Object.fromEntries(results.filter(([, hasInvite]) => hasInvite)));
-    };
-
-    loadInvites();
-    return () => {
-      active = false;
-    };
-  }, [tenants]);
 
   useEffect(() => {
     setPage(0);
@@ -300,7 +281,6 @@ export default function TenantsContent({ embedded = false }) {
   const filteredTenants = useMemo(() => {
     const query = search.trim().toLowerCase();
     const list = tenants.filter((tenant) => {
-      const tenantId = getId(tenant);
       const email = read(tenant, 'email', 'Email');
       const phone = read(tenant, 'phoneNumber', 'PhoneNumber') || read(tenant, 'phone', 'Phone');
       const searchable = [getFullName(tenant), email, phone, getPropertyDisplay(tenant)].filter(Boolean).join(' ').toLowerCase();
@@ -313,8 +293,8 @@ export default function TenantsContent({ embedded = false }) {
       if (leaseFilter === 'unassigned' && hasLease(tenant)) return false;
       if (leaseFilter === 'ending' && !isLeaseEndingSoon(tenant)) return false;
       if (accessFilter === 'active' && !hasAccount(tenant)) return false;
-      if (accessFilter === 'pending' && (hasAccount(tenant) || !tenantInvites[tenantId])) return false;
-      if (accessFilter === 'ready' && (hasAccount(tenant) || !email || tenantInvites[tenantId])) return false;
+      if (accessFilter === 'pending' && (hasAccount(tenant) || !hasPendingInvite(tenant))) return false;
+      if (accessFilter === 'ready' && (hasAccount(tenant) || !email || hasPendingInvite(tenant))) return false;
       if (accessFilter === 'missingEmail' && (hasAccount(tenant) || email)) return false;
       return true;
     });
@@ -329,7 +309,7 @@ export default function TenantsContent({ embedded = false }) {
         );
       return getFullName(a).localeCompare(getFullName(b));
     });
-  }, [accessFilter, leaseFilter, propertyFilter, recordStatus, search, sort, tenantInvites, tenants]);
+  }, [accessFilter, leaseFilter, propertyFilter, recordStatus, search, sort, tenants]);
 
   const { page: visiblePage, pageCount, rows: paginatedTenants, start, end } = paginateTenants(filteredTenants, page, itemsPerPage);
   const hasFilters =
@@ -358,16 +338,14 @@ export default function TenantsContent({ embedded = false }) {
 
     setSendingInvite((current) => ({ ...current, [tenantId]: true }));
     try {
-      const invitesResponse = await tenantInviteAPI.getInvitesByTenantId(tenantId);
-      const invites = invitesResponse?.success && Array.isArray(invitesResponse.data) ? invitesResponse.data : [];
-      const validInvite = invites.find((invite) => !invite.isUsed && (!invite.expiresAt || new Date(invite.expiresAt) > new Date()));
-      const response = validInvite
-        ? await tenantInviteAPI.resendInvite(validInvite.id)
+      const pendingInviteId = getPendingInviteId(tenant);
+      const response = pendingInviteId
+        ? await tenantInviteAPI.resendInvite(pendingInviteId)
         : await tenantInviteAPI.createTenantInvite({ tenantId, email });
 
       if (!response?.success) throw new Error(response?.message || 'Invite could not be sent');
-      setTenantInvites((current) => ({ ...current, [tenantId]: true }));
-      showSnackbar(validInvite ? 'Tenant invite resent.' : 'Tenant invite sent.');
+      await refetch();
+      showSnackbar(pendingInviteId ? 'Tenant invite resent.' : 'Tenant invite sent.');
     } catch (error) {
       console.error('Error sending tenant invite:', error);
       showSnackbar(error?.response?.data?.message || error?.message || 'Failed to send tenant invite', 'error');
@@ -604,7 +582,8 @@ export default function TenantsContent({ embedded = false }) {
             <TenantRow
               key={getId(tenant)}
               tenant={tenant}
-              tenantInvites={tenantInvites}
+              sendingInvite={sendingInvite[getId(tenant)]}
+              onSendInvite={handleSendInvite}
               onOpen={(item) => {
                 const route = renterProfileRoute(getId(item));
                 if (route) navigate(route);
@@ -680,21 +659,6 @@ export default function TenantsContent({ embedded = false }) {
             <Stack direction="row" spacing={1} alignItems="center">
               <HomeOutlined />
               <span>Add to lease</span>
-            </Stack>
-          </MenuItem>
-        )}
-        {actionMenuTenant && !hasAccount(actionMenuTenant) && read(actionMenuTenant, 'email', 'Email') && (
-          <MenuItem
-            disabled={sendingInvite[getId(actionMenuTenant)]}
-            onClick={() => {
-              const tenant = actionMenuTenant;
-              closeActionMenu();
-              handleSendInvite(tenant);
-            }}
-          >
-            <Stack direction="row" spacing={1} alignItems="center">
-              <MailOutlined />
-              <span>{tenantInvites[getId(actionMenuTenant)] ? 'Resend invite' : 'Send invite'}</span>
             </Stack>
           </MenuItem>
         )}

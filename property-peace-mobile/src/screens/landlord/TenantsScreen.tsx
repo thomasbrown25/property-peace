@@ -1,8 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import TenantAPI, { Tenant } from '../../api/tenantAPI';
+import TenantInviteAPI from '../../api/tenantInviteAPI';
+import { inviteEmail, inviteError, pendingInviteId, portalAccessStatus } from '../../features/tenants/tenantInvite';
 import { useAppTheme } from '../../theme/AppTheme';
 import LandlordPageHeader from '../../components/LandlordPageHeader';
 
@@ -17,6 +19,7 @@ export default function TenantsScreen() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [invitingTenantId, setInvitingTenantId] = useState<string | null>(null);
 
   const loadTenants = useCallback(async () => {
     try {
@@ -38,6 +41,29 @@ export default function TenantsScreen() {
     return tenants.filter(tenant => [tenantName(tenant), tenant.email, tenant.Email, tenant.phoneNumber, tenant.PhoneNumber]
       .some(value => String(value ?? '').toLowerCase().includes(term)));
   }, [tenants, query]);
+
+  const tenantId = (tenant: Tenant): string | null => {
+    const value = Number(tenant.id ?? tenant.Id);
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
+  };
+
+  const sendPortalInvite = async (tenant: Tenant) => {
+    const id = tenantId(tenant);
+    const email = inviteEmail(tenant);
+    if (!id || !email || invitingTenantId) return;
+    setInvitingTenantId(id);
+    try {
+      const inviteId = pendingInviteId(tenant);
+      if (inviteId) await TenantInviteAPI.resendInvite(inviteId);
+      else await TenantInviteAPI.createInvite(id, email);
+      Alert.alert(inviteId ? 'Invitation resent' : 'Invitation sent', `The tenant will receive an email to verify their address and create their own password.`);
+      await loadTenants();
+    } catch (error) {
+      Alert.alert('Could not send portal invitation', inviteError(error));
+    } finally {
+      setInvitingTenantId(null);
+    }
+  };
 
   return (
     <View style={[styles.container, dark && { backgroundColor: colors.background }]}>
@@ -74,19 +100,33 @@ export default function TenantsScreen() {
         }
         ListEmptyComponent={<View style={styles.emptyContainer}><Ionicons name={query.trim() ? 'search-outline' : 'people-outline'} size={30} color={dark ? colors.accent : '#8aa5b8'} /><Text style={[styles.emptyText, dark && { color: colors.text }]}>{query.trim() ? 'No matching tenants' : 'No tenants yet'}</Text><Text style={[styles.emptySubtext, dark && { color: colors.muted }]}>{query.trim() ? 'Try another name, email, or phone number.' : 'Add a tenant to connect them with leases, messages, and portal invites.'}</Text></View>}
         ItemSeparatorComponent={() => <View style={[styles.separator, dark && { backgroundColor: colors.border }]} />}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={styles.row} accessibilityRole="button" accessibilityLabel={`View ${tenantName(item)} profile`} disabled={!/^[1-9]\d*$/.test(String(item.id ?? item.Id ?? ''))} onPress={() => navigation.navigate('TenantDetail', { tenantId: String(item.id ?? item.Id) })}>
-            <View style={[styles.avatar, dark && { backgroundColor: '#233c56' }]}><Text style={[styles.avatarText, dark && { color: colors.accent }]}>{tenantName(item).charAt(0).toUpperCase()}</Text></View>
-            <View style={styles.rowCopy}>
-              <Text style={[styles.title, dark && { color: colors.text }]}>{tenantName(item)}</Text>
-              {!!(item.email || item.Email) && <Text style={[styles.meta, dark && { color: colors.muted }]} numberOfLines={1}>{item.email || item.Email}</Text>}
-              {!!(item.phoneNumber || item.PhoneNumber) && <Text style={[styles.meta, dark && { color: colors.muted }]}>{item.phoneNumber || item.PhoneNumber}</Text>}
-              {!!(item.propertyName || item.PropertyName) && <Text style={[styles.meta, dark && { color: colors.muted }]} numberOfLines={1}>{item.propertyName || item.PropertyName}{(item.unitName || item.UnitName) ? ` · ${item.unitName || item.UnitName}` : ''}</Text>}
-              {(item.isActive ?? item.IsActive) === false && <Text style={[styles.meta, dark && { color: colors.muted }]}>Archived</Text>}
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={dark ? colors.muted : '#788995'} />
-          </TouchableOpacity>
-        )}
+        renderItem={({ item }) => {
+          const id = tenantId(item);
+          const email = inviteEmail(item);
+          const status = portalAccessStatus(item);
+          const canInvite = status !== 'Active' && Boolean(email && id);
+          const resending = invitingTenantId === id;
+          return (
+          <View style={styles.row}>
+            <TouchableOpacity style={styles.profileButton} accessibilityRole="button" accessibilityLabel={`View ${tenantName(item)} profile`} disabled={!id} onPress={() => navigation.navigate('TenantDetail', { tenantId: id! })}>
+              <View style={[styles.avatar, dark && { backgroundColor: '#233c56' }]}><Text style={[styles.avatarText, dark && { color: colors.accent }]}>{tenantName(item).charAt(0).toUpperCase()}</Text></View>
+              <View style={styles.rowCopy}>
+                <Text style={[styles.title, dark && { color: colors.text }]}>{tenantName(item)}</Text>
+                {!!(item.email || item.Email) && <Text style={[styles.meta, dark && { color: colors.muted }]} numberOfLines={1}>{item.email || item.Email}</Text>}
+                {!!(item.phoneNumber || item.PhoneNumber) && <Text style={[styles.meta, dark && { color: colors.muted }]}>{item.phoneNumber || item.PhoneNumber}</Text>}
+                {!!(item.propertyName || item.PropertyName) && <Text style={[styles.meta, dark && { color: colors.muted }]} numberOfLines={1}>{item.propertyName || item.PropertyName}{(item.unitName || item.UnitName) ? ` · ${item.unitName || item.UnitName}` : ''}</Text>}
+                <Text style={[styles.portalStatus, dark && { color: colors.accent }]}>{status}</Text>
+                {status === 'No account yet' && !email && <Text style={[styles.meta, dark && { color: colors.muted }]}>Add an email to send an invite.</Text>}
+                {(item.isActive ?? item.IsActive) === false && <Text style={[styles.meta, dark && { color: colors.muted }]}>Archived</Text>}
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={dark ? colors.muted : '#788995'} />
+            </TouchableOpacity>
+            {canInvite && <TouchableOpacity style={[styles.inviteAction, (resending || invitingTenantId !== null) && styles.disabledButton]} disabled={resending || invitingTenantId !== null} onPress={() => void sendPortalInvite(item)} accessibilityRole="button" accessibilityLabel={status === 'Invite pending' ? `Resend invite to ${tenantName(item)}` : `Send invite to ${tenantName(item)}`}>
+              <Text style={[styles.inviteButtonText, dark && { color: colors.accent }]}>{resending ? 'Sending…' : status === 'Invite pending' ? 'Resend invite' : 'Send invite'}</Text>
+            </TouchableOpacity>}
+          </View>
+          );
+        }}
       />}
     </View>
   );
@@ -111,12 +151,17 @@ const styles = StyleSheet.create({
   sectionTitle: { color: '#102d43', fontSize: 20, fontWeight: '800', letterSpacing: -0.4 },
   count: { color: '#788995', fontSize: 14 },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: '#dbe2e6' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 82, paddingVertical: 15 },
+  row: { gap: 6, paddingVertical: 8 },
+  profileButton: { flexDirection: 'row', alignItems: 'center', gap: 14, flex: 1, minHeight: 64, paddingVertical: 7 },
   avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#eaf3ff', alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#0b3558', fontWeight: '700', fontSize: 18 },
   rowCopy: { flex: 1, minWidth: 0 },
   title: { fontSize: 16, fontWeight: '700', color: '#102d43', marginBottom: 3 },
   meta: { color: '#697887', fontSize: 13, lineHeight: 19 },
+  portalStatus: { color: '#2f8f46', fontSize: 13, fontWeight: '700', lineHeight: 20 },
+  inviteAction: { alignSelf: 'center', minHeight: 44, minWidth: 84, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  inviteButtonText: { color: '#0b3558', fontSize: 13, fontWeight: '700' },
+  disabledButton: { opacity: 0.6 },
   emptyContainer: { paddingVertical: 46, alignItems: 'center' },
   emptyText: { fontSize: 18, fontWeight: '700', color: '#102d43', marginTop: 12, marginBottom: 6 },
   emptySubtext: { color: '#697887', textAlign: 'center', lineHeight: 20, fontSize: 14 },

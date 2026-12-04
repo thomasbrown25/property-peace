@@ -3,45 +3,44 @@ import { Suspense, Component } from 'react';
 import FriendlyLoadError from './FriendlyLoadError';
 import Loader from './Loader';
 
-// ==============================|| LOADABLE - LAZY LOADING ||============================== //
+const routeAssetError = /^(?:Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading (?:CSS )?chunk |Unable to preload CSS for )/i;
 
-// Error Boundary for catching dynamic import failures
 class LoadableErrorBoundary extends Component {
-  constructor(props) {
-    super(props);
-    this.state = { hasError: false, error: null, retryCount: 0 };
-  }
+  state = { status: 'ready' };
 
-  static getDerivedStateFromError(error) {
-    // Check if it's a dynamic import error
-    if (
-      error?.message?.includes('Failed to fetch dynamically imported module') ||
-      error?.message?.includes('Loading chunk') ||
-      error?.name === 'ChunkLoadError'
-    ) {
-      return { hasError: true, error };
-    }
-    return { hasError: true, error };
+  static getDerivedStateFromError() {
+    return { status: 'recovering' };
   }
 
   componentDidCatch(error, errorInfo) {
     console.error('Loadable error:', error, errorInfo);
+    const isAssetError = error?.name === 'ChunkLoadError' || routeAssetError.test(error?.message ?? '');
+    if (isAssetError && this.reloadOnce()) return;
+    this.setState({ status: 'failed' });
   }
 
-  handleRetry = () => {
-    this.setState((prevState) => ({
-      hasError: false,
-      error: null,
-      retryCount: prevState.retryCount + 1
-    }));
-    // Force a page reload to clear any cached module issues
-    window.location.reload();
-  };
+  reloadOnce() {
+    const { history } = window;
+    const state = history.state;
+    if (state?.propertyPeaceRouteLoadRetried) return false;
+
+    try {
+      // The current history entry survives a reload and preserves the router's state.
+      history.replaceState({ ...state, propertyPeaceRouteLoadRetried: true }, '');
+      this.handleRetry();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  handleRetry = () => window.location.reload();
 
   render() {
-    if (this.state.hasError) {
+    if (this.state.status === 'failed') {
       return <FriendlyLoadError onRetry={this.handleRetry} />;
     }
+    if (this.state.status === 'recovering') return <Loader />;
 
     return this.props.children;
   }

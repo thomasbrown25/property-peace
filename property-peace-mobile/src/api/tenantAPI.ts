@@ -7,6 +7,7 @@ export interface Tenant {
   lastName?: string;
   email?: string | null;
   phoneNumber?: string | null;
+  pendingInviteId?: number | null;
   [key: string]: any;
 }
 

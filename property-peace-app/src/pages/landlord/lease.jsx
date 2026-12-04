@@ -250,7 +250,7 @@ export default function LeasePage() {
   }, [lease?.startDate]);
 
   // Fetch payments for this lease - MUST be called before any early returns (Rules of Hooks)
-  const { payments: fetchedPayments, loading: paymentsLoading, error: paymentsError, refetch: refetchPayments } = useFetchPayments(lease?.id);
+  const { payments: fetchedPayments, loading: paymentsLoading, error: paymentsError, refetch: refetchPayments } = useFetchPayments(lease?.id, drawer.financeMutationVersion);
 
   // Fetch rent collection data to get current due (including overdue) - MUST be called before any early returns (Rules of Hooks)
   const { rentRecords, refetch: refetchRentCollection, loading: rentCollectionLoading } = useFetchRentCollection(null, true);

@@ -2305,19 +2305,24 @@ export default function Property() {
     setFadeIn(true);
   }, []);
 
-  const { selectedProperty, refetch: refetchProperty } = useFetchProperty(propertyId);
-  const propertyMatchesRoute = String(selectedProperty?.id ?? selectedProperty?.Id) === propertyId;
   const userId = currentUser?.id ?? currentUser?.Id;
   const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
+  const { selectedProperty, detailReady, error: propertyLoadError, refetch: refetchProperty } = useFetchProperty(
+    propertyId,
+    organizationId,
+    !organizationLoading && Boolean(organizationId)
+  );
+  const propertyMatchesRoute = String(selectedProperty?.id ?? selectedProperty?.Id) === propertyId;
   const propertyOrganizationId = selectedProperty?.organizationId ?? selectedProperty?.OrganizationId;
   const propertyMatchesOrganization = propertyOrganizationId == null || String(propertyOrganizationId) === String(organizationId);
+  const propertyReady = !organizationLoading && detailReady && propertyMatchesRoute && propertyMatchesOrganization;
 
   useEffect(() => {
     const { propertySidebarAction, ...remainingLocationState } = location.state || {};
-    const canHandleAction = propertyMatchesRoute && propertyMatchesOrganization && !organizationLoading;
     const supportedAction = ['edit', 'lease', 'upload'].includes(propertySidebarAction);
+    const canHandleAction = propertyReady && supportedAction;
 
-    if (!canHandleAction || !supportedAction || handledSidebarActionKeys.current.has(location.key)) return;
+    if (!canHandleAction || handledSidebarActionKeys.current.has(location.key)) return;
 
     handledSidebarActionKeys.current.add(location.key);
     navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: remainingLocationState });
@@ -2329,10 +2334,9 @@ export default function Property() {
     } else {
       setDocumentUploadPropertyId(propertyId);
     }
-  }, [drawer, location.hash, location.key, location.pathname, location.search, location.state, navigate, organizationLoading, propertyId, propertyMatchesOrganization, propertyMatchesRoute, selectedProperty]);
+  }, [drawer, location.hash, location.key, location.pathname, location.search, location.state, navigate, propertyId, propertyReady, selectedProperty]);
 
-  const stripeStatusKey = !organizationLoading && userId && organizationId &&
-    propertyMatchesRoute && propertyMatchesOrganization && collectsRentOnline(selectedProperty)
+  const stripeStatusKey = propertyReady && userId && organizationId && collectsRentOnline(selectedProperty)
     ? ['/api/stripe/account-status', userId, organizationId]
     : null;
   const { data: stripeStatus, error: stripeStatusError } = useSWR(
@@ -2610,6 +2614,27 @@ export default function Property() {
     else params.set('tab', nextTab);
     navigate({ pathname: location.pathname, search: params.toString() });
   };
+
+  if (!propertyReady) {
+    const propertyFailedToLoad = !organizationLoading && propertyLoadError;
+    return (
+      <Box sx={{ minHeight: 280, display: 'grid', placeItems: 'center', px: 3 }}>
+        <Stack alignItems="center" spacing={1.5}>
+          {propertyFailedToLoad ? (
+            <>
+              <Typography variant="h5">Unable to load this property</Typography>
+              <Button variant="outlined" onClick={() => void refetchProperty()}>Try again</Button>
+            </>
+          ) : (
+            <>
+              <CircularProgress aria-label="Loading property" />
+              <Typography color="text.secondary">Loading property…</Typography>
+            </>
+          )}
+        </Stack>
+      </Box>
+    );
+  }
 
   return (
     <>

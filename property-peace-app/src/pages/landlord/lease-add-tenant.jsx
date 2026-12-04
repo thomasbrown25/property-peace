@@ -7,8 +7,6 @@ import {
   TextField,
   Autocomplete,
   CircularProgress,
-  FormControlLabel,
-  Checkbox,
   useTheme,
   List,
   ListItem,
@@ -63,8 +61,7 @@ export default function LeaseAddTenantPage() {
     firstname: '',
     lastname: '',
     email: '',
-    phoneNumber: '',
-    sendInvite: true
+    phoneNumber: ''
   });
   const [creating, setCreating] = useState(false);
 
@@ -191,10 +188,10 @@ export default function LeaseAddTenantPage() {
       });
       return;
     }
-    if (newTenantForm.sendInvite && !newTenantForm.email?.trim()) {
+    if (!newTenantForm.email?.trim() && !newTenantForm.phoneNumber?.trim()) {
       openSnackbar({
         open: true,
-        message: 'Email is required when sending an invite',
+        message: 'Enter an email address or phone number',
         variant: 'alert',
         alert: { color: 'error' }
       });
@@ -213,15 +210,6 @@ export default function LeaseAddTenantPage() {
       };
       const saveResponse = await axiosServices.post('/api/tenant', tenantPayload);
       const saved = saveResponse.data?.data;
-      const newId = saved?.Id ?? saved?.id;
-      let inviteFailed = false;
-      if (newId && newTenantForm.sendInvite && newTenantForm.email?.trim()) {
-        try {
-          await tenantInviteAPI.createTenantInvite({ tenantId: newId, email: newTenantForm.email.trim() });
-        } catch {
-          inviteFailed = true;
-        }
-      }
       dispatch({ type: TENANT_ACTION_TYPES.ADD_UPDATE_TENANT_SUCCESS, payload: saved });
       await dispatch(getAllTenants());
       await dispatch(getTenants(Number(leaseId)));
@@ -230,13 +218,11 @@ export default function LeaseAddTenantPage() {
       setLeaseTenants(Array.isArray(onLease) ? onLease : []);
       openSnackbar({
         open: true,
-        message: inviteFailed
-          ? 'Tenant added, but the portal invitation failed. Use Send portal invite to try again.'
-          : 'Tenant created and added to this lease',
+        message: 'Tenant created and added to this lease',
         variant: 'alert',
-        alert: { color: inviteFailed ? 'warning' : 'success' }
+        alert: { color: 'success' }
       });
-      setNewTenantForm({ firstname: '', lastname: '', email: '', phoneNumber: '', sendInvite: true });
+      setNewTenantForm({ firstname: '', lastname: '', email: '', phoneNumber: '' });
     } catch (err) {
       openSnackbar({
         open: true,
@@ -347,22 +333,13 @@ export default function LeaseAddTenantPage() {
                 type="email"
                 value={newTenantForm.email}
                 onChange={(e) => setNewTenantForm((f) => ({ ...f, email: e.target.value }))}
-                helperText={newTenantForm.sendInvite ? 'Required if sending invite' : 'Optional'}
+                helperText="Optional when a phone number is provided"
               />
               <TextField
                 fullWidth
                 label="Phone number"
                 value={newTenantForm.phoneNumber}
                 onChange={(e) => setNewTenantForm((f) => ({ ...f, phoneNumber: e.target.value }))}
-              />
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={newTenantForm.sendInvite}
-                    onChange={(e) => setNewTenantForm((f) => ({ ...f, sendInvite: e.target.checked }))}
-                  />
-                }
-                label="Invite to Tenant Portal"
               />
               <Button
                 variant="contained"

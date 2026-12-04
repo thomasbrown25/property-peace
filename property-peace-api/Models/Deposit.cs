@@ -11,6 +11,7 @@ namespace brownstone_hub_api.Models
         public string Notes { get; set; }
         
         public bool HeldInEscrow { get; set; } = false;
+        public bool IsManualPaymentReceipt { get; set; }
 
         // Organization ownership
         public long? OrganizationId { get; set; }

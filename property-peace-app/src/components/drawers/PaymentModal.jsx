@@ -35,6 +35,7 @@ import CheckCircleOutlined from '@ant-design/icons/CheckCircleOutlined';
 import CloseOutlined from '@ant-design/icons/CloseOutlined';
 import { useModal } from 'contexts/ModalContext';
 import { formatCurrency } from 'utils/formatters';
+import { getFuturePaymentDateWarning } from 'utils/paymentDates';
 import { getTenantPaymentSubmissionCopy } from 'utils/paymentSafety';
 import { normalizeRentBalance } from 'utils/rentBalance';
 import { feeAmountCents, feeAttempt, feeIntentPayload, feeSubmissionCopy } from 'utils/feeCheckout';
@@ -354,6 +355,7 @@ function LandlordPaymentForm({ rent, onSuccess, onClose }) {
               textField: {
                 fullWidth: true,
                 size: 'medium',
+                helperText: getFuturePaymentDateWarning(paymentDate),
                 InputProps: {
                   startAdornment: (
                     <InputAdornment position="start">

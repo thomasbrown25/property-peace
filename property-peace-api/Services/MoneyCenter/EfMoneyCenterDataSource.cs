@@ -15,6 +15,61 @@ public sealed class EfMoneyCenterDataSource(DataContext db) : IMoneyCenterDataSo
             && x.Property.OrganizationId == organizationId && !x.Property.IsDeleted
             && (!propertyId.HasValue || x.PropertyId == propertyId.Value), ct);
 
+    public async Task<IReadOnlyList<MoneyCenterPaymentRecord>> LoadPaymentsAsync(long organizationId, long? propertyId,
+        long? unitId, CancellationToken ct)
+    {
+        var paymentEntities = await _db.Payments.AsNoTracking()
+            .Where(x => (x.OrganizationId == organizationId || x.OrganizationId == null)
+                && _db.Properties.Any(property => property.Id == x.PropertyId && property.OrganizationId == organizationId)
+                && (!propertyId.HasValue || x.PropertyId == propertyId.Value)
+                && (!unitId.HasValue || x.Lease.UnitId == unitId.Value))
+            .Select(x => new
+            {
+                Payment = x,
+                UnitId = (long?)x.Lease.UnitId,
+                PropertyName = x.Lease.Unit.Property.Name,
+                UnitName = x.Lease.Unit.Name,
+                FeeName = x.Fee != null ? x.Fee.Name : null,
+                TenantName = x.Lease.TenantLeases.Select(tenantLease => tenantLease.Tenant.Firstname + " " + tenantLease.Tenant.Lastname)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(ct);
+        var intents = paymentEntities.Where(x => !string.IsNullOrWhiteSpace(x.Payment.StripePaymentIntentId))
+            .Select(x => x.Payment.StripePaymentIntentId!).Distinct().ToList();
+        var settlements = await _db.StripeRentPayments.AsNoTracking()
+            .Where(x => x.OrganizationId == organizationId && intents.Contains(x.PaymentIntentId))
+            .ToDictionaryAsync(x => x.PaymentIntentId, ct);
+        var representedLossByIntent = paymentEntities
+            .Where(x => x.Payment.StripePaymentIntentId != null && x.Payment.Reference != null
+                && (x.Payment.Reference.Contains(":loss", StringComparison.Ordinal)
+                    || x.Payment.Reference.EndsWith(":dispute-recovery", StringComparison.Ordinal)))
+            .GroupBy(x => x.Payment.StripePaymentIntentId!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => Math.Max(0m, -g.Sum(x => x.Payment.Amount)), StringComparer.Ordinal);
+
+        return paymentEntities.Select(row =>
+        {
+            var payment = row.Payment;
+            settlements.TryGetValue(payment.StripePaymentIntentId ?? "", out var settlement);
+            var projectSettlementLoss = payment.Amount > 0 && settlement != null;
+            var representedLoss = projectSettlementLoss ? representedLossByIntent.GetValueOrDefault(payment.StripePaymentIntentId ?? "") : 0m;
+            var refunded = projectSettlementLoss ? settlement!.RefundedAmountCents / 100m : 0m;
+            var disputed = projectSettlementLoss ? Math.Max(0L, settlement!.DisputedAmountCents - settlement.DisputeRecoveredAmountCents) / 100m : 0m;
+            var refundCovered = Math.Min(refunded, representedLoss);
+            refunded -= refundCovered;
+            representedLoss -= refundCovered;
+            disputed = Math.Max(0m, disputed - representedLoss);
+            var settlementAttention = settlement != null && (settlement.Status is StripeRentPaymentStatus.Created
+                or StripeRentPaymentStatus.Processing or StripeRentPaymentStatus.TransferReconciliationPending
+                or StripeRentPaymentStatus.ReversalPending or StripeRentPaymentStatus.Reversed
+                or StripeRentPaymentStatus.RecoveryFailed or StripeRentPaymentStatus.Blocked
+                or StripeRentPaymentStatus.Failed or StripeRentPaymentStatus.Canceled);
+            return new MoneyCenterPaymentRecord(payment.Id, payment.PropertyId, row.UnitId, payment.LeaseId, payment.Amount, Utc(payment.PaymentDate),
+                payment.Status, payment.DepositId.HasValue, payment.FeeId.HasValue ? "Lease fee" : payment.DepositId.HasValue ? "Deposit" : "Rent",
+                payment.Method, payment.Reference, refunded, disputed, settlementAttention, payment.FeeId, payment.DepositId,
+                row.TenantName, row.PropertyName, row.UnitName, row.FeeName);
+        }).ToList();
+    }
+
     public async Task<MoneyCenterOperationalData> LoadAsync(long organizationId, MoneyCenterQuery query, CancellationToken ct)
     {
         // Keep archived names and transaction scope in unfiltered accounting history. Explicit scopes
@@ -41,50 +96,7 @@ public sealed class EfMoneyCenterDataSource(DataContext db) : IMoneyCenterDataSo
         var leases = leaseEntities.Select(x => new MoneyCenterLeaseRecord(x.Id, x.PropertyId, x.UnitId, x.RentAmount!.Value,
             Utc(x.StartDate!.Value), Utc(x.EndDate!.Value), x.RentFrequency ?? "Monthly", x.RentDueDay ?? 1)).ToList();
 
-        var paymentEntities = await _db.Payments.AsNoTracking()
-            .Where(x => x.OrganizationId == organizationId && propertyIds.Contains(x.PropertyId)
-                && (!query.UnitId.HasValue || x.Lease.UnitId == query.UnitId.Value))
-            .Select(x => new { Payment = x, UnitId = (long?)x.Lease.UnitId })
-            .ToListAsync(ct);
-        var intents = paymentEntities.Where(x => !string.IsNullOrWhiteSpace(x.Payment.StripePaymentIntentId))
-            .Select(x => x.Payment.StripePaymentIntentId!).Distinct().ToList();
-        var settlements = await _db.StripeRentPayments.AsNoTracking()
-            .Where(x => x.OrganizationId == organizationId && intents.Contains(x.PaymentIntentId))
-            .ToDictionaryAsync(x => x.PaymentIntentId, ct);
-        var representedLossByIntent = paymentEntities
-            .Where(x => x.Payment.StripePaymentIntentId != null && x.Payment.Reference != null
-                && (x.Payment.Reference.Contains(":loss", StringComparison.Ordinal)
-                    || x.Payment.Reference.EndsWith(":dispute-recovery", StringComparison.Ordinal)))
-            .GroupBy(x => x.Payment.StripePaymentIntentId!, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => Math.Max(0m, -g.Sum(x => x.Payment.Amount)), StringComparer.Ordinal);
-        var payments = paymentEntities.Select(row =>
-        {
-            var payment = row.Payment;
-            settlements.TryGetValue(payment.StripePaymentIntentId ?? "", out var settlement);
-            // Settlement counters describe the original positive receipt. Negative durable adjustment
-            // rows already carry cash loss and must never receive the projection themselves.
-            var projectSettlementLoss = payment.Amount > 0 && settlement != null;
-            var representedLoss = projectSettlementLoss
-                ? representedLossByIntent.GetValueOrDefault(payment.StripePaymentIntentId ?? "")
-                : 0m;
-            var refunded = projectSettlementLoss ? settlement!.RefundedAmountCents / 100m : 0m;
-            var disputed = projectSettlementLoss
-                ? Math.Max(0L, settlement!.DisputedAmountCents - settlement.DisputeRecoveredAmountCents) / 100m
-                : 0m;
-            var refundCovered = Math.Min(refunded, representedLoss);
-            refunded -= refundCovered;
-            representedLoss -= refundCovered;
-            disputed = Math.Max(0m, disputed - representedLoss);
-            var settlementAttention = settlement != null && (settlement.Status is StripeRentPaymentStatus.Created
-                or StripeRentPaymentStatus.Processing or StripeRentPaymentStatus.TransferReconciliationPending
-                or StripeRentPaymentStatus.ReversalPending or StripeRentPaymentStatus.Reversed
-                or StripeRentPaymentStatus.RecoveryFailed or StripeRentPaymentStatus.Blocked
-                or StripeRentPaymentStatus.Failed or StripeRentPaymentStatus.Canceled);
-            return new MoneyCenterPaymentRecord(payment.Id, payment.PropertyId, row.UnitId, payment.LeaseId, payment.Amount, Utc(payment.PaymentDate),
-                payment.Status, payment.DepositId.HasValue, payment.FeeId.HasValue ? "Lease fee" : payment.DepositId.HasValue ? "Deposit" : "Rent",
-                payment.Method, payment.Reference, refunded, disputed, settlementAttention);
-        }).ToList();
-
+        var payments = (await LoadPaymentsAsync(organizationId, query.PropertyId, query.UnitId, ct)).ToList();
         var expenseEntities = await _db.Expenses.AsNoTracking()
             .Where(x => x.OrganizationId == organizationId && propertyIds.Contains(x.PropertyId)
                 && (!query.UnitId.HasValue || x.UnitId == query.UnitId.Value))

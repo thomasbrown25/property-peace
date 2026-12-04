@@ -885,7 +885,16 @@ export default function LeaseDetailView({
             <TextField size="small" type="date" label="To" value={paymentToDate} onChange={(event) => setPaymentToDate(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} sx={{ minWidth: { md: 170 } }} />
           </Stack>
 
-          {filteredPayments.length > 0 ? (
+          {paymentsLoading ? (
+            <Box role="status" aria-busy="true" aria-label="Loading payment history" sx={{ py: 5, textAlign: 'center' }}>
+              <Typography variant="body2" color="text.secondary">Loading payment history…</Typography>
+            </Box>
+          ) : paymentsError ? (
+            <Stack role="alert" alignItems="center" spacing={1} sx={{ py: 5 }}>
+              <Typography variant="body2" color="text.secondary">Payment history couldn’t be loaded.</Typography>
+              <Button size="small" onClick={onRetryPayments}>Try again</Button>
+            </Stack>
+          ) : filteredPayments.length > 0 ? (
             <Stack divider={<Divider flexItem />}>
               {filteredPayments.map((payment, index) => {
                 const paymentId = payment.id ?? payment.Id ?? index;
@@ -907,8 +916,10 @@ export default function LeaseDetailView({
             </Stack>
           ) : (
             <Box sx={{ py: 5, textAlign: 'center' }}>
-              <Typography sx={{ fontWeight: 700, mb: 0.4 }}>No matching payments</Typography>
-              <Typography variant="body2" color="text.secondary">Try another search or date range.</Typography>
+              <Typography sx={{ fontWeight: 700, mb: 0.4 }}>
+                {payments?.length ? 'No matching payments' : 'No payments recorded'}
+              </Typography>
+              {payments?.length > 0 && <Typography variant="body2" color="text.secondary">Try another search or date range.</Typography>}
             </Box>
           )}
         </SectionCard>

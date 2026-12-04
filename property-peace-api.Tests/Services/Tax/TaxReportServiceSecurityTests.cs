@@ -1,9 +1,8 @@
 using System.Globalization;
 using brownstone_hub_api.Dtos.Expense;
-using brownstone_hub_api.Dtos.Payment;
 using brownstone_hub_api.Enums;
 using brownstone_hub_api.Repositories.Expenses;
-using brownstone_hub_api.Repositories.Payments;
+using brownstone_hub_api.Services.MoneyCenter;
 using brownstone_hub_api.Services.TaxReportService;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -19,19 +18,18 @@ public sealed class TaxReportServiceSecurityTests
     public async Task ReportAndExport_QueryOnlyCanonicalOrganizationScope()
     {
         var expenses = new Mock<IExpenseRepository>(MockBehavior.Strict);
-        var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
+        var payments = new Mock<IMoneyCenterDataSource>(MockBehavior.Strict);
         expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null))
             .ReturnsAsync([]);
-        payments.Setup(x => x.GetLifetimePaymentsByOrganizationId(71)).ReturnsAsync([]);
+        payments.Setup(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         var service = Service(expenses, payments);
 
         (await service.GetTaxYearReport(71, 2025)).Success.Should().BeTrue();
         (await service.ExportToAccountingSoftware(71, "csv", 2025)).Success.Should().BeTrue();
 
         expenses.Verify(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null), Times.Exactly(2));
-        payments.Verify(x => x.GetLifetimePaymentsByOrganizationId(71), Times.Exactly(2));
+        payments.Verify(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
         expenses.Verify(x => x.GetExpensesByLandlordId(It.IsAny<long>(), It.IsAny<long?>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<bool?>()), Times.Never);
-        payments.Verify(x => x.GetLifetimePaymentsByLandlordId(It.IsAny<long>()), Times.Never);
     }
 
     [Theory]
@@ -42,10 +40,10 @@ public sealed class TaxReportServiceSecurityTests
     public async Task EveryExportedUserTextField_IsSpreadsheetSafe_AndSingleLine(string format)
     {
         var expenses = new Mock<IExpenseRepository>();
-        var payments = new Mock<IPaymentRepository>();
+        var payments = new Mock<IMoneyCenterDataSource>();
         expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null))
             .ReturnsAsync([MaliciousExpense()]);
-        payments.Setup(x => x.GetLifetimePaymentsByOrganizationId(71)).ReturnsAsync([MaliciousPayment()]);
+        payments.Setup(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>())).ReturnsAsync([MaliciousPayment()]);
         var service = Service(expenses, payments);
 
         var priorCulture = CultureInfo.CurrentCulture;
@@ -79,9 +77,9 @@ public sealed class TaxReportServiceSecurityTests
     public async Task ThirdPartyFormats_AreExplicitlyExperimentalTemplates_NotImportClaims(string format)
     {
         var expenses = new Mock<IExpenseRepository>();
-        var payments = new Mock<IPaymentRepository>();
+        var payments = new Mock<IMoneyCenterDataSource>();
         expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null)).ReturnsAsync([]);
-        payments.Setup(x => x.GetLifetimePaymentsByOrganizationId(71)).ReturnsAsync([]);
+        payments.Setup(x => x.LoadPaymentsAsync(71, null, null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
         var export = (await Service(expenses, payments).ExportToAccountingSoftware(71, format, 2025)).Data!;
 
@@ -95,7 +93,6 @@ public sealed class TaxReportServiceSecurityTests
     {
         const string tin = "12-3456789";
         var expenses = new Mock<IExpenseRepository>();
-        var payments = new Mock<IPaymentRepository>();
         var logger = new RecordingLogger<TaxReportService>();
         expenses.Setup(x => x.GetExpensesByOrganizationId(71, null, It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), null, null, null))
             .ReturnsAsync([new LoadExpenseDto
@@ -112,7 +109,8 @@ public sealed class TaxReportServiceSecurityTests
                 VendorRequires1099 = true
             }]);
 
-        var response = await new TaxReportService(expenses.Object, payments.Object, logger).GetForm1099Data(71, 2025);
+        var response = await new TaxReportService(expenses.Object, logger,
+            Mock.Of<IMoneyCenterDataSource>()).GetForm1099Data(71, 2025);
 
         response.Success.Should().BeTrue();
         response.Data.Should().ContainSingle().Which.VendorTaxId.Should().Be("***-**-6789");
@@ -136,23 +134,13 @@ public sealed class TaxReportServiceSecurityTests
         PaymentMethod = "\tMETHOD,INJECT"
     };
 
-    private static LoadPaymentDto MaliciousPayment() => new()
-    {
-        Id = 3,
-        LeaseId = 4,
-        PropertyId = 2,
-        PaymentDate = new DateTime(2025, 2, 3),
-        Amount = 1234.56m,
-        Status = "completed",
-        TenantName = "=TENANT,\nINJECT",
-        PropertyName = "+PAYPROP,INJECT",
-        Method = "@PAYMETHOD\rINJECT",
-        FeeId = 5,
-        FeeName = "-FEE\tINJECT"
-    };
+    private static MoneyCenterPaymentRecord MaliciousPayment() => new(
+        3, 2, null, 4, 1234.56m, new DateTimeOffset(2025, 2, 3, 0, 0, 0, TimeSpan.Zero),
+        "completed", false, "Lease fee", "@PAYMETHOD\rINJECT", null, 0m, 0m, false,
+        FeeId: 5, TenantName: "=TENANT,\nINJECT", PropertyName: "+PAYPROP,INJECT", FeeName: "-FEE\tINJECT");
 
-    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IPaymentRepository> payments) =>
-        new(expenses.Object, payments.Object, NullLogger<TaxReportService>.Instance);
+    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IMoneyCenterDataSource> payments) =>
+        new(expenses.Object, NullLogger<TaxReportService>.Instance, payments.Object);
 
     private sealed class RecordingLogger<T> : ILogger<T>
     {

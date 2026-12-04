@@ -12,9 +12,7 @@ function propertyActionContext(action) {
   const context = {
     selectedProperty,
     propertyId: '42',
-    propertyMatchesRoute: true,
-    propertyMatchesOrganization: true,
-    organizationLoading: false,
+    propertyReady: true,
     handledSidebarActionKeys: { current: new Set() },
     location: { key: 'action', pathname: '/landlord/property/42', search: '?tab=overview', hash: '#details', state: { propertySidebarAction: action, returnFrom: 'sidebar' } },
     navigate: (to, options) => calls.push(['navigate', structuredClone(to), structuredClone(options)]),
@@ -29,17 +27,14 @@ function propertyActionContext(action) {
   return { calls, context, selectedProperty, run: () => runInNewContext(`(() => {${actionEffect}})()`, context) };
 }
 
-test('sidebar property actions wait for the correct property and organization', () => {
+test('sidebar property actions wait for the resolved property and organization', () => {
   const { calls, context, run } = propertyActionContext('edit');
-  context.propertyMatchesRoute = false;
-  run();
-  context.propertyMatchesRoute = true;
-  context.propertyMatchesOrganization = false;
-  run();
-  context.propertyMatchesOrganization = true;
-  context.organizationLoading = true;
+  context.propertyReady = false;
   run();
   assert.deepEqual(calls, []);
+  context.propertyReady = true;
+  run();
+  assert.deepEqual(calls.at(-1), ['edit']);
 });
 
 test('sidebar property actions open the existing drawers once and preserve other navigation state', () => {

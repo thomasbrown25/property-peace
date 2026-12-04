@@ -63,6 +63,7 @@ export const addOrUpdateProperty =
   };
 
 let _latestPropertiesRequestId = 0;
+let _latestPropertyRequestId = 0;
 
 export const getProperties = (requestedOrganizationId = null) => async (dispatch, getState) => {
   const requestId = ++_latestPropertiesRequestId;
@@ -129,21 +130,27 @@ export const getVacantCount = () => async (dispatch) => {
   }
 };
 
-export const getPropertyById = (propertyId) => async (dispatch) => {
+export const getPropertyById = (propertyId, organizationId = null) => async (dispatch) => {
+  const requestId = ++_latestPropertyRequestId;
   try {
     dispatch({ type: PROPERTY_ACTION_TYPES.GET_PROPERTY_START });
-    const response = await axiosServices.get(`/api/property/${propertyId}`);
+    const config = organizationId == null ? undefined : { headers: { 'X-Organization-Id': String(organizationId) } };
+    const response = await axiosServices.get(`/api/property/${propertyId}`, config);
+    if (requestId !== _latestPropertyRequestId) return { success: true, stale: true, data: response.data.data };
 
     dispatch({
       type: PROPERTY_ACTION_TYPES.GET_PROPERTY_SUCCESS,
       payload: response.data.data
     });
+    return { success: true, data: response.data.data };
   } catch (error) {
+    if (requestId !== _latestPropertyRequestId) return { success: false, stale: true, error };
     console.log(error, error.message);
     dispatch({
       type: PROPERTY_ACTION_TYPES.GET_PROPERTY_FAILED,
       payload: error?.response?.data?.errors || error?.message
     });
+    return { success: false, error };
   }
 };
 

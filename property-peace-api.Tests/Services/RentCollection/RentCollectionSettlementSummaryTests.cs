@@ -105,7 +105,7 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
         lease.StartDate = DateTime.Today.AddMonths(-1);
         lease.EndDate = DateTime.Today.AddMonths(1);
         _leases.Setup(repository => repository.GetLeaseById(101, OrganizationId)).ReturnsAsync(lease);
-        _paymentService.Setup(service => service.AddPayment(It.IsAny<AddPaymentDto>()))
+        _paymentService.Setup(service => service.AddManualPayment(It.IsAny<AddPaymentDto>(), OrganizationId))
             .ReturnsAsync(new ServiceResponse<List<LoadPaymentDto>>
             {
                 Data = [new LoadPaymentDto { Id = 9, LeaseId = 101, Amount = 200m, Status = "Processing", PaymentDate = DateTime.UtcNow }]

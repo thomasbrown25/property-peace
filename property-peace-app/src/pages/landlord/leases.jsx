@@ -94,6 +94,8 @@ import { selectUserSettings } from 'store/user/user.selector';
 import useFetchRentCollection from 'hooks/useFetchRentCollection';
 import { tenantDocumentAPI } from 'api';
 import { getOldestUnpaidRentDueDate, normalizeRentBalance } from 'utils/rentBalance';
+import { getLeaseHeaderBalance } from 'utils/leaseHeaderSummary';
+import { getOverdueRent } from 'utils/rentCollectionMetrics';
 import {
   leasesWorkspaceSearch, leasesWorkspaceTabFromSearch, leaseWorkspacePropertyIdFromSearch, leaseWorkspaceViewFromSearch
 } from 'utils/renterWorkspace';
@@ -534,8 +536,9 @@ export default function LeasesPage({ onEditLease }) {
   const theme = useTheme();
   const isXs = useMediaQuery(theme.breakpoints.down('sm'));
   
-  // Fetch rent collection data for metrics and rent status (lifetime scope to get all data)
-  const { rentRecords, loading: rentCollectionLoading } = useFetchRentCollection(requestedPropertyId, true, Boolean(requestedPropertyId));
+  const rentPropertyId = requestedPropertyId ?? selectedProperty?.id ?? null;
+  const { summary: rentSummary, rentRecords, loading: rentCollectionLoading, error: rentCollectionError } =
+    useFetchRentCollection(rentPropertyId, false, true);
   
   // Get context to update leases page loading state
   const { setLeasesLoading } = useDashboardLoading();
@@ -839,7 +842,7 @@ export default function LeasesPage({ onEditLease }) {
           // Overdue view: show only started, non-draft active leases that are overdue
           if (!isStartedActiveLease(l)) return false;
           const rentRecord = rentRecords?.find((r) => r.leaseId === l.id);
-          return normalizeRentBalance(rentRecord).rentDueIsOverdue;
+          return getLeaseHeaderBalance(rentRecord).overdueAmount > 0;
         }
         
         if (statusFilter === 'notStarted') {
@@ -905,6 +908,7 @@ export default function LeasesPage({ onEditLease }) {
 
       setEndLeaseConfirmOpen(false);
       setLeaseToEnd(null);
+      drawer.notifyFinanceMutation();
       propertiesRefetch();
     } catch (error) {
       console.error('Error ending lease:', error);
@@ -938,6 +942,7 @@ export default function LeasesPage({ onEditLease }) {
 
       setReopenLeaseConfirmOpen(false);
       setLeaseToReopen(null);
+      drawer.notifyFinanceMutation();
       propertiesRefetch();
     } catch (error) {
       console.error('Error reopening lease:', error);
@@ -1258,15 +1263,6 @@ export default function LeasesPage({ onEditLease }) {
   const overviewMetrics = useMemo(() => {
     const activeLeases = allLeases.filter((lease) => isStartedActiveLease(lease));
     const expectedThisMonth = activeLeases.reduce((sum, lease) => sum + (Number(lease.rentAmount) || 0), 0);
-    const outstanding = activeLeases.reduce((sum, lease) => {
-      const rentRecord = rentRecords?.find((record) => record.leaseId === lease.id);
-      return sum + normalizeRentBalance(rentRecord).rentDue;
-    }, 0);
-    const overdueCount = activeLeases.filter((lease) => {
-      const rentRecord = rentRecords?.find((record) => record.leaseId === lease.id);
-      return normalizeRentBalance(rentRecord).rentDueIsOverdue;
-    }).length;
-
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const ninetyDaysFromNow = new Date(today);
@@ -1286,15 +1282,16 @@ export default function LeasesPage({ onEditLease }) {
     return {
       expectedThisMonth,
       billingCount: activeLeases.length,
-      outstanding,
-      overdueCount,
       expiringCount: expiringSoon.length,
       nextExpiring: expiringSoon[0],
       occupancy,
       occupiedUnits,
       totalUnits
     };
-  }, [allLeases, workspaceProperties, rentRecords]);
+  }, [allLeases, workspaceProperties]);
+
+  const overdue = getOverdueRent(rentSummary);
+  const overdueCount = rentRecords.filter((record) => getLeaseHeaderBalance(record).overdueAmount > 0).length;
 
   const handleTabChange = (event, newValue) => {
     // Determine slide direction based on tab movement
@@ -1395,9 +1392,11 @@ export default function LeasesPage({ onEditLease }) {
               </Grid>
               <Grid size={{ xs: 6, lg: 3 }}>
                 <SummaryCard
-                  label="Outstanding"
-                  value={formatCurrency(overviewMetrics.outstanding)}
-                  helper={`${overviewMetrics.overdueCount} overdue lease${overviewMetrics.overdueCount === 1 ? '' : 's'}`}
+                  label="Overdue rent"
+                  value={overdue == null ? '—' : formatCurrency(overdue)}
+                  helper={overdue == null
+                    ? (rentCollectionError ? 'Rent data unavailable' : 'Loading rent…')
+                    : `${overdueCount} overdue lease${overdueCount === 1 ? '' : 's'}`}
                   artwork="leaseOutstanding"
                   icon={<AlertOutlined />}
                   color={theme.palette.error.main}

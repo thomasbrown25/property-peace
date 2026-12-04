@@ -11,10 +11,10 @@ import {
   Stack,
   InputAdornment,
   Paper,
-  Divider,
   alpha,
   CircularProgress,
   FormControl,
+  FormLabel,
   RadioGroup,
   FormControlLabel,
   Radio
@@ -24,6 +24,7 @@ import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import DollarOutlined from '@ant-design/icons/DollarOutlined';
 import { formatCurrency } from 'utils/formatters';
+import { getFuturePaymentDateWarning } from 'utils/paymentDates';
 import { normalizeRentBalance } from 'utils/rentBalance';
 import { getCurrentRentPresentation } from 'utils/paymentSummaryPresentation';
 import { useOrganization } from 'contexts/OrganizationContext';
@@ -40,7 +41,7 @@ const parseCurrencyToNumber = (value) => {
 
 // ==============================|| PAYMENT ENTRY FORM ||============================== //
 
-export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChange, rentRecordOverride }) {
+export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChange, rentRecordOverride, cycleDueDate }) {
 
   const [deposits, setDeposits] = useState([]);
   const [loadingDeposits, setLoadingDeposits] = useState(true);
@@ -95,19 +96,13 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
   }, [leaseId, rentRecords, rentRecordsLoading, rentRecordOverride]);
 
 
+  const depositAmount = Number(lease?.depositAmount ?? lease?.DepositAmount ?? 0);
   const unpaidDeposit = useMemo(() => {
-    if (!lease?.depositAmount || lease.depositAmount === 0) return 0;
-    
-    // Calculate total deposits received (not refunded)
-    const totalDepositsReceived = deposits
-      .filter(d => d.receivedDate && !d.refundedDate)
-      .reduce((sum, d) => sum + (d.amount || d.Amount || 0), 0);
-    
-    const depositAmount = lease.depositAmount || lease.DepositAmount || 0;
-    const unpaid = depositAmount - totalDepositsReceived;
-    
-    return Math.max(unpaid, 0); // Don't show negative
-  }, [lease, deposits]);
+    const received = deposits
+      .filter(d => (d.receivedDate ?? d.ReceivedDate) && !(d.refundedDate ?? d.RefundedDate))
+      .reduce((sum, d) => sum + Number(d.amount ?? d.Amount ?? 0), 0);
+    return Math.max(depositAmount - received, 0);
+  }, [depositAmount, deposits]);
 
   const { rentDue, rentDueIsOverdue, currentMonthRentDue, overdueAmount } = normalizeRentBalance(rentRecord);
   const currentRentIsOverdue = rentRecord?.currentMonthRentIsOverdue ?? rentRecord?.CurrentMonthRentIsOverdue;
@@ -126,20 +121,67 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
       dueDate: fee.dueDate ?? fee.DueDate
     }));
   }, [rentRecord]);
-  const totalDue = rentDue + unpaidDeposit + unpaidFees.reduce((sum, fee) => sum + fee.amount, 0);
-  const paymentAmount = parseFloat(paymentData.amount) || 0;
-  const isPartialPayment = paymentAmount > 0 && paymentAmount < totalDue;
-  const hasUnpaidFees = unpaidFees.length > 0;
+  const nextMonthRent = rentRecord?.nextMonthRent ?? rentRecord?.NextMonthRent;
+  const advanceDueDate = nextMonthRent?.dueDate ?? nextMonthRent?.DueDate;
+  const advanceAmount = Number(nextMonthRent?.amount ?? nextMonthRent?.Amount ?? 0);
+  const earlierRentDue = Number(nextMonthRent?.earlierRentDue ?? nextMonthRent?.EarlierRentDue ?? 0);
   const hasUnpaidDeposit = unpaidDeposit > 0;
-  const showAllocationSelector = isPartialPayment && (hasUnpaidFees || hasUnpaidDeposit);
   const summaryLoading = (!rentRecord && rentRecordsLoading) || loadingDeposits;
+  const advanceMonth = advanceDueDate && new Date(`${advanceDueDate.slice(0, 10)}T12:00:00`)
+    .toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const allocations = [
+    { id: 'rent', label: 'Rent', amount: rentDue },
+    ...(depositAmount > 0 ? [{ id: 'deposit', label: 'Security deposit', amount: unpaidDeposit }] : []),
+    ...unpaidFees.filter((fee) => fee.id && fee.amount > 0).map((fee) => ({ ...fee, id: `fee-${fee.id}`, label: fee.name })),
+    ...(advanceMonth && advanceAmount > 0 ? [{
+      id: 'advance',
+      label: `${advanceMonth} rent (advance)`,
+      amount: Math.round((advanceAmount + earlierRentDue) * 100) / 100
+    }] : [])
+  ];
+  const defaultAllocation = cycleDueDate
+    ? (advanceAmount > 0 && cycleDueDate.slice(0, 7) === advanceDueDate?.slice(0, 7) ? 'advance' : 'rent')
+    : (allocations.find(({ id, amount }) => id !== 'advance' && amount > 0)?.id || 'rent');
+  const allocationId = paymentData.paymentAllocation || defaultAllocation;
+  const allocation = allocations.find(({ id }) => id === allocationId);
+  const allocationAvailable = Boolean(allocation);
+  const allocationAmount = allocation?.amount ?? 0;
+  let amountError = '';
+  if (!summaryLoading && !allocationAvailable) {
+    amountError = 'This balance is no longer available. Choose where to apply the payment.';
+  } else if (paymentData.amount > 0 && (allocationId === 'advance' || allocationId.startsWith('fee-'))) {
+    if (paymentData.amount > allocationAmount) {
+      amountError = `Enter ${formatCurrency(allocationAmount)} or less for this payment.`;
+    } else if (allocationId === 'advance' && paymentData.amount <= earlierRentDue) {
+      amountError = `Enter more than ${formatCurrency(earlierRentDue)} to apply a payment to ${advanceMonth} rent.`;
+    }
+  }
 
   useEffect(() => {
-    if (summaryLoading || !rentRecord || paymentData.suppressAutoPrefill || paymentData.amountEdited) return;
-    const amountDisplay = totalDue > 0 ? formatCurrency(totalDue) : '';
-    if (paymentData.amount === totalDue && paymentData.amountDisplay === amountDisplay) return;
-    onPaymentDataChange({ ...paymentData, amount: totalDue, amountDisplay });
-  }, [summaryLoading, rentRecord, totalDue, paymentData, onPaymentDataChange]);
+    if (summaryLoading) return;
+    const keepAmount = !allocationAvailable || paymentData.suppressAutoPrefill || paymentData.amountEdited;
+    const amount = keepAmount ? paymentData.amount : allocationAmount;
+    const amountDisplay = keepAmount ? paymentData.amountDisplay : (amount > 0 ? formatCurrency(amount) : '');
+    const error = keepAmount ? amountError : '';
+    if (paymentData.paymentAllocation === allocationId && (paymentData.amountError || '') === error
+      && paymentData.amount === amount && paymentData.amountDisplay === amountDisplay) return;
+    onPaymentDataChange({ ...paymentData, paymentAllocation: allocationId, amount, amountDisplay, amountError: error });
+  }, [summaryLoading, allocationId, allocationAmount, allocationAvailable, amountError, paymentData, onPaymentDataChange]);
+
+  const handleAllocationChange = (event) => {
+    const selected = allocations.find(({ id }) => id === event.target.value);
+    if (!selected) return;
+
+    onPaymentDataChange({
+      ...paymentData,
+      paymentAllocation: selected.id,
+      amount: selected.amount,
+      amountDisplay: selected.amount > 0 ? formatCurrency(selected.amount) : '',
+      amountEdited: false,
+      suppressAutoPrefill: false,
+      amountError: ''
+    });
+  };
 
   const handleAmountChange = (value) => {
     const parsed = parseCurrencyToNumber(value);
@@ -197,7 +239,7 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
           <Stack spacing={2}>
             <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
               <Box sx={{ minWidth: 0 }}>
-                <Typography variant="body2" fontWeight={500}>Rent</Typography>
+                <Typography variant="body2" fontWeight={500}>Rent due</Typography>
                 {rentDue > 0 && rentDuePresentation.dueLabel && (
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
                     {rentDuePresentation.dueLabel}
@@ -210,7 +252,7 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
             </Stack>
             {hasUnpaidDeposit && (
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
-                <Typography variant="body2" fontWeight={500}>Security deposit</Typography>
+                <Typography variant="body2" fontWeight={500}>Security deposit due</Typography>
                 <Typography variant="body2" fontWeight={600} sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                   {formatCurrency(unpaidDeposit)}
                 </Typography>
@@ -233,16 +275,20 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
                 </Typography>
               </Stack>
             )}
-            <Divider />
-            <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={2}>
-              <Typography variant="subtitle2" fontWeight={700}>Total due</Typography>
-              <Typography variant="h6" fontWeight={700} sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                {formatCurrency(totalDue)}
-              </Typography>
-            </Stack>
           </Stack>
         )}
       </Paper>
+
+      {!summaryLoading && (allocations.length > 1 || !allocationAvailable) && (
+        <FormControl component="fieldset" sx={{ mb: 2 }}>
+          <FormLabel component="legend">Apply payment to</FormLabel>
+          <RadioGroup value={allocationAvailable ? allocationId : ''} onChange={handleAllocationChange}>
+            {allocations.map(({ id, label }) => (
+              <FormControlLabel key={id} value={id} control={<Radio />} label={label} />
+            ))}
+          </RadioGroup>
+        </FormControl>
+      )}
 
       {/* Payment Date */}
       <LocalizationProvider dateAdapter={AdapterDateFns}>
@@ -259,6 +305,7 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
             textField: {
               fullWidth: true,
               size: 'medium',
+              helperText: getFuturePaymentDateWarning(paymentData.paymentDate),
               sx: {
                 mb: 3,
                 '& .MuiOutlinedInput-root': {
@@ -292,7 +339,10 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
             </InputAdornment>
           )
         }}
-        helperText={!summaryLoading && totalDue > 0 ? `Total due: ${formatCurrency(totalDue)}` : undefined}
+        error={Boolean(amountError)}
+        helperText={amountError || (!summaryLoading && allocationId === 'advance' && earlierRentDue > 0
+          ? `Includes ${formatCurrency(earlierRentDue)} in earlier rent.`
+          : undefined)}
         sx={{
           mb: 3,
           '& .MuiOutlinedInput-root': {
@@ -302,57 +352,6 @@ export default function PaymentEntryForm({ lease, paymentData, onPaymentDataChan
         placeholder="Enter amount"
       />
 
-      {/* Payment Allocation Selector (if partial payment and fees exist) */}
-      {showAllocationSelector && (
-        <Paper
-          variant="outlined"
-          sx={{
-            p: 3,
-            borderRadius: 1.5,
-            bgcolor: (theme) => alpha(theme.palette.warning.main, 0.08),
-            border: (theme) => `1px solid ${alpha(theme.palette.warning.main, 0.2)}`
-          }}
-        >
-          <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 2 }}>
-            Payment Allocation
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            This is a partial payment. Where should this payment be applied?
-          </Typography>
-          <FormControl component="fieldset">
-            <RadioGroup
-              value={paymentData.paymentAllocation || 'rent'}
-              onChange={(e) => {
-                onPaymentDataChange({
-                  ...paymentData,
-                  paymentAllocation: e.target.value
-                });
-              }}
-            >
-              <FormControlLabel 
-                value="rent" 
-                control={<Radio />} 
-                label={`Rent Payment (${formatCurrency(paymentAmount)})`}
-              />
-              {hasUnpaidDeposit && (
-                <FormControlLabel
-                  value="deposit"
-                  control={<Radio />}
-                  label={`Security Deposit (${formatCurrency(unpaidDeposit)})`}
-                />
-              )}
-              {unpaidFees.map((fee) => (
-                <FormControlLabel
-                  key={fee.id}
-                  value={`fee-${fee.id}`}
-                  control={<Radio />}
-                  label={`${fee.name || fee.description} (${formatCurrency(fee.amount || 0)})`}
-                />
-              ))}
-            </RadioGroup>
-          </FormControl>
-        </Paper>
-      )}
     </Box>
   );
 }
@@ -361,5 +360,6 @@ PaymentEntryForm.propTypes = {
   lease: PropTypes.object.isRequired,
   paymentData: PropTypes.object.isRequired,
   onPaymentDataChange: PropTypes.func.isRequired,
-  rentRecordOverride: PropTypes.object
+  rentRecordOverride: PropTypes.object,
+  cycleDueDate: PropTypes.string
 };

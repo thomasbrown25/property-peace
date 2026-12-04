@@ -35,8 +35,12 @@ namespace brownstone_hub_api.Services.PaymentService
             LoadPaymentDto? insertedPayment = null;
             try
             {
+                var isDeposit = newPayment.ApplyToSecurityDeposit || newPayment.DepositId.HasValue;
                 var completed = string.IsNullOrWhiteSpace(newPayment.Status) ||
                     string.Equals(newPayment.Status, "Completed", StringComparison.OrdinalIgnoreCase);
+                if (newPayment.ApplyToSecurityDeposit && !completed)
+                    return (ServiceResponse<List<LoadPaymentDto>>.CreateError("A security deposit receipt requires a completed payment"), null);
+
                 long organizationId = 0;
                 Account? account = null;
                 if (completed)
@@ -44,10 +48,10 @@ namespace brownstone_hub_api.Services.PaymentService
                     var leaseOrg = await _dataContext.Leases.AsNoTracking()
                         .Where(l => l.Id == newPayment.LeaseId && !l.IsDeleted)
                         .Select(l => (long?)l.Unit.Property.OrganizationId).SingleOrDefaultAsync();
-                    if (!leaseOrg.HasValue || leaseOrg.Value <= 0 || (newPayment.FeeId.HasValue && newPayment.DepositId.HasValue))
+                    if (!leaseOrg.HasValue || leaseOrg.Value <= 0 || (newPayment.FeeId.HasValue && isDeposit))
                         return (ServiceResponse<List<LoadPaymentDto>>.CreateError("Payment accounting unavailable", statusCode: 409), null);
                     organizationId = leaseOrg.Value;
-                    account = await ResolvePaymentAccount(organizationId, newPayment.FeeId, newPayment.DepositId);
+                    account = await ResolvePaymentAccount(organizationId, newPayment.FeeId, isDeposit);
                     if (account == null)
                         return (ServiceResponse<List<LoadPaymentDto>>.CreateError("Payment accounting account unavailable", statusCode: 409), null);
                 }
@@ -60,12 +64,14 @@ namespace brownstone_hub_api.Services.PaymentService
                 if (completed)
                 {
                     var payment = inserted;
+                    var depositMatches = newPayment.ApplyToSecurityDeposit
+                        ? payment.DepositId.HasValue : payment.DepositId == newPayment.DepositId;
                     if (payment.Id <= 0 || payment.LeaseId != newPayment.LeaseId ||
-                        payment.FeeId != newPayment.FeeId || payment.DepositId != newPayment.DepositId)
+                        payment.FeeId != newPayment.FeeId || !depositMatches)
                         throw new InvalidOperationException("New payment could not be identified for ledger posting");
                     var ledgerResponse = await _generalLedgerService.CreateLedgerEntryAsync(
                         organizationId, account!.Id, payment.Id, "Payment", Math.Abs(payment.Amount),
-                        payment.PaymentDate, newPayment.DepositId.HasValue ? "Deposit Receipt" :
+                        payment.PaymentDate, isDeposit ? "Deposit Receipt" :
                             newPayment.FeeId.HasValue ? "Lease Fee Payment" : "Rent Payment",
                         payment.Reference ?? payment.LeaseId.ToString());
                     if (!ledgerResponse.Success)
@@ -81,28 +87,41 @@ namespace brownstone_hub_api.Services.PaymentService
             return (response, insertedPayment);
         }
 
-        private async Task<Account?> ResolvePaymentAccount(long organizationId, long? feeId, long? depositId)
+        private async Task<Account?> ResolvePaymentAccount(long organizationId, long? feeId, bool isDeposit)
         {
-            var account = depositId.HasValue
+            var account = isDeposit
                 ? await _accountMappingService.GetDepositLiabilityAccountAsync(organizationId)
                 : feeId.HasValue
                     ? await _accountMappingService.GetFeeIncomeAccountAsync(organizationId)
                     : await _accountMappingService.GetRentIncomeAccountAsync(organizationId);
-            var expected = depositId.HasValue ? EAccountType.Liability : EAccountType.Income;
-            var code = depositId.HasValue ? "2100" : feeId.HasValue ? "4400" : "4000";
+            var expected = isDeposit ? EAccountType.Liability : EAccountType.Income;
+            var code = isDeposit ? "2100" : feeId.HasValue ? "4400" : "4000";
             return account?.OrganizationId == organizationId && account.IsActive && account.AccountType == expected && account.AccountCode == code
                 ? account : null;
         }
 
         public async Task<ServiceResponse<List<LoadPaymentDto>>> AddManualPayment(AddPaymentDto newPayment, long organizationId)
         {
-            var authorized = await _dataContext.Leases.AsNoTracking().AnyAsync(l =>
-                l.Id == newPayment.LeaseId && !l.IsDeleted && l.Unit.Property.OrganizationId == organizationId);
-            if (!authorized)
+            var lease = await _dataContext.Leases.AsNoTracking()
+                .Where(l => l.Id == newPayment.LeaseId && !l.IsDeleted && l.Unit.Property.OrganizationId == organizationId)
+                .Select(l => new { l.DepositAmount }).SingleOrDefaultAsync();
+            if (lease == null)
                 return new ServiceResponse<List<LoadPaymentDto>>
                 {
                     Success = false, StatusCode = 403, Message = "Access denied to this lease"
                 };
+
+            if (newPayment.ApplyToSecurityDeposit &&
+                (!(lease.DepositAmount > 0) || newPayment.Amount <= 0 || newPayment.PaymentDate == default ||
+                 newPayment.FeeId.HasValue || newPayment.DepositId.HasValue))
+                return ServiceResponse<List<LoadPaymentDto>>.CreateError(
+                    "A security deposit payment requires a lease with a security deposit, a positive amount, and a payment date.",
+                    statusCode: 400);
+
+            if (newPayment.DepositId.HasValue && !await _dataContext.Deposits.AsNoTracking().AnyAsync(d =>
+                d.Id == newPayment.DepositId && d.LeaseId == newPayment.LeaseId && d.OrganizationId == organizationId &&
+                !d.IsManualPaymentReceipt))
+                return ServiceResponse<List<LoadPaymentDto>>.CreateError("Deposit does not belong to this lease or cannot accept another payment", statusCode: 403);
 
             // Serialize fee balance reads with the payment write on relational stores.
             var ownsTransaction = _dataContext.Database.IsRelational() && _dataContext.Database.CurrentTransaction == null;
@@ -162,6 +181,7 @@ IF @lockResult < 0
                 }
 
                 if (newPayment.Amount > 0 && newPayment.FeeId is null && newPayment.DepositId is null &&
+                    !newPayment.ApplyToSecurityDeposit &&
                     response.Data is { Count: > 0 } && activationRecorder is not null)
                 {
                     var createdPaymentId = inserted?.Id ?? throw new InvalidOperationException("Inserted payment identity missing");
@@ -202,8 +222,7 @@ IF @lockResult < 0
 
                 var ownsTransaction = _dataContext.Database.IsRelational() && _dataContext.Database.CurrentTransaction == null;
                 await using var transaction = ownsTransaction
-                    ? await _dataContext.Database.BeginTransactionAsync(target.FeeId.HasValue
-                        ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted) : null;
+                    ? await _dataContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable) : null;
                 if (target.FeeId.HasValue && _dataContext.Database.IsSqlServer())
                 {
                     var resource = $"stripe-rent-reservation:lease:{target.LeaseId}";
@@ -215,8 +234,9 @@ IF @lockResult < 0
     THROW 51000, 'Could not acquire the rent-payment reservation lock.', 1;");
                 }
                 var paymentBeforeUpdate = await _dataContext.Payments.AsNoTracking()
+                    .Include(p => p.Deposit)
                     .FirstOrDefaultAsync(p => p.Id == paymentId && p.LeaseId == target.LeaseId &&
-                        p.Lease.Unit.Property.OrganizationId == organizationId);
+                        !p.Lease.IsDeleted && p.Lease.Unit.Property.OrganizationId == organizationId);
 
                 if (paymentBeforeUpdate == null)
                 {
@@ -234,6 +254,30 @@ IF @lockResult < 0
                     response.StatusCode = 409;
                     return response;
                 }
+
+                var isManualDeposit = paymentBeforeUpdate.Deposit is { IsManualPaymentReceipt: true };
+                if (updatePayment.ApplyToSecurityDeposit && !isManualDeposit)
+                {
+                    var canReclassify = !paymentBeforeUpdate.FeeId.HasValue && !paymentBeforeUpdate.DepositId.HasValue &&
+                        string.IsNullOrWhiteSpace(paymentBeforeUpdate.StripePaymentMethodId) &&
+                        (paymentBeforeUpdate.CreatedByUserId.HasValue ||
+                            string.Equals(paymentBeforeUpdate.Method, "Manual Entry", StringComparison.OrdinalIgnoreCase)) &&
+                        string.Equals(paymentBeforeUpdate.Status, "Completed", StringComparison.OrdinalIgnoreCase) &&
+                        await _dataContext.Leases.AsNoTracking().AnyAsync(l => l.Id == target.LeaseId && l.DepositAmount > 0);
+                    if (!canReclassify)
+                        return ServiceResponse<LoadPaymentDto>.CreateError(
+                            "Only a completed manual rent payment on a lease with a security deposit can be reclassified.",
+                            statusCode: 409);
+                }
+
+                if ((isManualDeposit || updatePayment.ApplyToSecurityDeposit) &&
+                    ((updatePayment.Amount ?? paymentBeforeUpdate.Amount) <= 0 ||
+                     (updatePayment.PaymentDate ?? paymentBeforeUpdate.PaymentDate) == default ||
+                     (!string.IsNullOrEmpty(updatePayment.Status) &&
+                      !string.Equals(updatePayment.Status, "Completed", StringComparison.OrdinalIgnoreCase))))
+                    return ServiceResponse<LoadPaymentDto>.CreateError(
+                        "A security deposit receipt must have a positive amount, a payment date, and completed status.",
+                        statusCode: 400);
 
                 if (paymentBeforeUpdate.FeeId.HasValue)
                 {
@@ -308,7 +352,7 @@ IF @lockResult < 0
                         {
                             if (existingEntry == null)
                             {
-                                var incomeAccount = await ResolvePaymentAccount(organizationId, paymentEntity.FeeId, paymentEntity.DepositId);
+                                var incomeAccount = await ResolvePaymentAccount(organizationId, paymentEntity.FeeId, paymentEntity.DepositId.HasValue);
                                 if (incomeAccount != null)
                                 {
                                     var ledgerResponse = await _generalLedgerService.CreateLedgerEntryAsync(
@@ -330,7 +374,7 @@ IF @lockResult < 0
                             }
                             else if (existingEntry != null)
                             {
-                                var correctAccount = await ResolvePaymentAccount(organizationId, paymentEntity.FeeId, paymentEntity.DepositId);
+                                var correctAccount = await ResolvePaymentAccount(organizationId, paymentEntity.FeeId, paymentEntity.DepositId.HasValue);
                                 if (correctAccount == null) throw new InvalidOperationException("Payment accounting account unavailable");
                                 existingEntry.AccountId = correctAccount.Id;
                                 existingEntry.Description = paymentEntity.DepositId.HasValue ? "Deposit Receipt" : paymentEntity.FeeId.HasValue ? "Lease Fee Payment" : "Rent Payment";

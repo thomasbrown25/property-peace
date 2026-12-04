@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import * as paymentsTab from './paymentsTab.js';
 import {
+  buildPaymentEditPayload,
   buildPaymentCsvRows,
   formatPaymentDate,
+  getPaymentDateInputValue,
   getPaymentReference,
   getPaymentType,
   isOnlinePayment,
@@ -12,6 +14,32 @@ import {
   normalizePaymentStatus,
   selectPaymentsPage
 } from './paymentsTab.js';
+
+test('an amount-only edit omits the original payment timestamp', () => {
+  const originalDate = '2026-12-04T09:15:27.1234567';
+  const values = { amount: '350', paymentDate: '2026-12-04', method: 'Check', reference: '  Rent  ' };
+
+  assert.deepEqual(buildPaymentEditPayload(values, originalDate), {
+    amount: 350,
+    method: 'Check',
+    reference: 'Rent'
+  });
+});
+
+test('a date edit saves the selected calendar day in UTC regardless of browser timezone', () => {
+  const previousTimeZone = process.env.TZ;
+  process.env.TZ = 'Pacific/Auckland';
+  try {
+    const originalDate = '2026-12-01T00:30:00';
+    assert.equal(getPaymentDateInputValue(originalDate), '2026-12-01');
+
+    const values = { amount: '350', paymentDate: '2026-12-04', method: 'Check', reference: '' };
+    assert.equal(buildPaymentEditPayload(values, originalDate).paymentDate, '2026-12-04T00:00:00.000Z');
+  } finally {
+    if (previousTimeZone == null) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
+  }
+});
 
 test('ledger dates and newest-first sorting preserve the recorded date for offsetless timestamps', () => {
   const previousTimeZone = process.env.TZ;

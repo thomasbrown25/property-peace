@@ -239,6 +239,8 @@ namespace brownstone_hub_api.Services.RentCollectionService
                         CurrentMonthCollected = RentCalculator.CollectedForPeriod(l, leasePaymentList, startOfMonth, endOfMonth),
                         CurrentBillingPeriodRentDue = currentBillingPeriod?.Due,
                         CurrentBillingPeriod = currentBillingPeriod,
+                        NextMonthRent = !historical && leaseId.HasValue
+                            ? RentCalculator.GetNextMonthRent(l, leasePaymentList, localToday) : null,
                         DueDate = l.NextDueDate ?? DateTime.UtcNow,
                         LeaseId = l.Id,
                         OverdueAmount = rentBalance.OverdueAmount,
@@ -338,30 +340,12 @@ namespace brownstone_hub_api.Services.RentCollectionService
                     return ServiceResponse<RentRecordDto>.CreateError("Selected tenant does not belong to this lease");
                 }
 
-                // Set method based on payment source
-                // If CreatedByUserId is set, it's a manual entry by landlord
-                // If Method is already set (e.g., from Stripe), keep it
-                if (string.IsNullOrEmpty(newPayment.Method))
-                {
-                    if (newPayment.CreatedByUserId.HasValue)
-                    {
-                        newPayment.Method = "Manual Entry";
-                    }
-                    else
-                    {
-                        newPayment.Method = "Online Payment";
-                    }
-                }
-
-                // Use PaymentService to ensure ledger entries are created
-                var paymentServiceResponse = await _paymentService.AddPayment(newPayment);
+                var paymentServiceResponse = await _paymentService.AddManualPayment(newPayment, organizationId.Value);
                 if (!paymentServiceResponse.Success)
                 {
-                    return ServiceResponse<RentRecordDto>.CreateError(paymentServiceResponse.Message ?? "Failed to add payment");
+                    return ServiceResponse<RentRecordDto>.CreateError(paymentServiceResponse.Message ?? "Failed to add payment",
+                        statusCode: paymentServiceResponse.StatusCode >= 400 ? paymentServiceResponse.StatusCode : 400);
                 }
-
-                // Get the newly created payment ID from the response
-                var newPaymentId = paymentServiceResponse.Data?.FirstOrDefault()?.Id;
 
                 // Get landlord ID from lease property and create notification
                 try
@@ -452,6 +436,7 @@ namespace brownstone_hub_api.Services.RentCollectionService
                     OverdueAmount = rentBalance.OverdueAmount,
                     RentDue = rentBalance.RentDue,
                     RentDueIsOverdue = rentBalance.IsOverdue,
+                    NextMonthRent = RentCalculator.GetNextMonthRent(lease, payments, localToday),
                     OldestOverdueRentDueDate = rentBalance.OldestOverdueRentDueDate,
                     CurrentMonthRentDue = rentBalance.CurrentMonthRentDue,
                     CurrentMonthRentDueDate = rentBalance.CurrentMonthRentDueDate,

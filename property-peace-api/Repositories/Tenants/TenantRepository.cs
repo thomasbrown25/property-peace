@@ -201,7 +201,14 @@ namespace brownstone_hub_api.Repositories.Tenants
                     .ThenInclude(u => u.Property)
                 .FirstOrDefaultAsync(t => t.Id == id && (!organizationId.HasValue || t.OrganizationId == organizationId.Value));
 
-            return _mapper.Map<LoadTenantDto>(tenant);
+            var result = _mapper.Map<LoadTenantDto>(tenant);
+            if (result != null && organizationId.HasValue && !result.UserId.HasValue && !string.IsNullOrWhiteSpace(result.Email))
+            {
+                result.PendingInviteId = await GetPendingPortalInvites(organizationId.Value)
+                    .Where(invite => invite.TenantId == id)
+                    .MaxAsync(invite => (long?)invite.Id);
+            }
+            return result;
         }
 
         public async Task<List<LoadTenantDto>> GetAllTenantsByLandlord(long landlordId)
@@ -230,9 +237,17 @@ namespace brownstone_hub_api.Repositories.Tenants
                 .Where(t => t.OrganizationId == organizationId && !t.IsDeleted)
                 .ToListAsync();
 
+            var pendingInviteIds = await GetPendingPortalInvites(organizationId)
+                .GroupBy(invite => invite.TenantId)
+                .Select(group => new { TenantId = group.Key, InviteId = group.Max(invite => invite.Id) })
+                .ToDictionaryAsync(item => item.TenantId, item => item.InviteId);
+
             return tenants.Select(tenant =>
             {
                 var result = _mapper.Map<LoadTenantDto>(tenant);
+                if (pendingInviteIds.TryGetValue(tenant.Id, out var inviteId))
+                    result.PendingInviteId = inviteId;
+
                 var leaseUnit = tenant.TenantLeases?.FirstOrDefault(link => link.LeaseId == result.LeaseId)?.Lease?.Unit;
                 if (leaseUnit?.Property is { } property && property.OrganizationId == organizationId)
                 {
@@ -244,6 +259,17 @@ namespace brownstone_hub_api.Repositories.Tenants
 
                 return result;
             }).ToList();
+        }
+
+        private IQueryable<TenantInvite> GetPendingPortalInvites(long organizationId)
+        {
+            var now = DateTime.UtcNow;
+            return _context.TenantInvites.AsNoTracking().Where(invite =>
+                invite.OrganizationId == organizationId && !invite.IsUsed && invite.ExpiresAt > now
+                && invite.Tenant.OrganizationId == organizationId && !invite.Tenant.IsDeleted
+                && !invite.Tenant.UserId.HasValue && invite.Tenant.Email != null
+                && invite.Email.Trim() != ""
+                && invite.Email.Trim().ToLower() == invite.Tenant.Email.Trim().ToLower());
         }
 
         public async Task<LoadTenantDto> DeleteTenant(long id)

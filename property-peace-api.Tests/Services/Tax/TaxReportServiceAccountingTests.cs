@@ -4,6 +4,7 @@ using brownstone_hub_api.Enums;
 using brownstone_hub_api.Repositories.Expenses;
 using brownstone_hub_api.Repositories.Payments;
 using brownstone_hub_api.Services.TaxReportService;
+using brownstone_hub_api.Services.MoneyCenter;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -13,6 +14,25 @@ namespace brownstone_hub_api.Tests.Services.Tax;
 
 public sealed class TaxReportServiceAccountingTests
 {
+    [Fact]
+    public async Task CurrentTaxYear_ExcludesFutureDatedPayments()
+    {
+        var now = new DateTimeOffset(2025, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var recordedPayment = Payment(1, 18_125m, "Completed");
+        recordedPayment.PaymentDate = now.AddDays(-1).UtcDateTime;
+        var currentInstantPayment = Payment(2, 700m, "Completed");
+        currentInstantPayment.PaymentDate = now.UtcDateTime;
+        var futureDatedPayment = Payment(3, 1_050m, "Completed");
+        futureDatedPayment.PaymentDate = now.AddDays(1).UtcDateTime;
+        var payments = PaymentRepository([recordedPayment, currentInstantPayment, futureDatedPayment]);
+
+        var report = (await Service(ExpenseRepository([]), payments, new FixedTimeProvider(now))
+            .GetTaxYearReport(71, 2025)).Data!;
+
+        report.TotalIncome.Should().Be(18_125m,
+            "the current-year tax total uses the same exclusive current-instant upper bound as Finances year-to-date");
+    }
+
     [Fact]
     public async Task TaxYearReport_NetsFinalizedSettlementLossRows()
     {
@@ -133,6 +153,28 @@ public sealed class TaxReportServiceAccountingTests
         return repository;
     }
 
-    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IPaymentRepository> payments) =>
-        new(expenses.Object, payments.Object, NullLogger<TaxReportService>.Instance);
+    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IPaymentRepository> payments,
+        TimeProvider? clock = null) =>
+        new(expenses.Object, NullLogger<TaxReportService>.Instance, PaymentSource(payments).Object, clock);
+
+    private static Mock<IMoneyCenterDataSource> PaymentSource(Mock<IPaymentRepository> payments)
+    {
+        var source = new Mock<IMoneyCenterDataSource>();
+        source.Setup(x => x.LoadPaymentsAsync(It.IsAny<long>(), null, null, It.IsAny<CancellationToken>()))
+            .Returns((long organizationId, long? _, long? _, CancellationToken _) => ProjectPayments(payments.Object, organizationId));
+        return source;
+    }
+
+    private static async Task<IReadOnlyList<MoneyCenterPaymentRecord>> ProjectPayments(IPaymentRepository payments, long organizationId) =>
+        (await payments.GetLifetimePaymentsByOrganizationId(organizationId)).Select(payment => new MoneyCenterPaymentRecord(
+            payment.Id, payment.PropertyId, payment.UnitId, payment.LeaseId, payment.Amount,
+            new DateTimeOffset(payment.PaymentDate), payment.Status, payment.DepositId.HasValue,
+            payment.FeeId.HasValue ? "Lease fee" : payment.DepositId.HasValue ? "Deposit" : "Rent",
+            payment.Method, payment.Reference, 0m, 0m, false, payment.FeeId, payment.DepositId,
+            payment.TenantName, payment.PropertyName, payment.UnitName, payment.FeeName)).ToList();
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 }

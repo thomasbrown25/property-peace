@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as financesModel from './finances.js';
+import { selectPaymentsPage } from './paymentsTab.js';
 import {
   normalizeFinancesTab, updateFinancesSearch, buildFinancesMoneyQuery,
   buildActivityEntries, selectNeedsReviewItems, buildAccountActivity,
@@ -18,15 +19,34 @@ test('finances defaults to Activity and keeps shared scope when tabs change', ()
   assert.equal(next.toString(), 'period=ytd&propertyId=12&unitId=3&tab=payments&status=completed');
 });
 
-test('finances uses year to date when URL period is absent or unsupported', () => {
+test('finances uses the full current calendar year when URL period is absent or unsupported', () => {
   const expected = {
     from: '2026-01-01T00:00:00.000Z',
-    to: '2026-08-25T12:00:00.000Z',
+    to: '2027-01-01T00:00:00.000Z',
     upcomingDays: 30
   };
   const now = new Date('2026-08-25T12:00:00Z');
   assert.deepEqual(buildFinancesMoneyQuery(new URLSearchParams(), now), expected);
   assert.deepEqual(buildFinancesMoneyQuery(new URLSearchParams('period=unsupported'), now), expected);
+});
+
+test('current Finances periods include payments dated later today and later in the same period', () => {
+  const now = new Date('2026-12-04T14:00:00Z');
+  const editedPayment = { id: 1, propertyId: 12, unitId: 3, amount: 350, status: 'Completed', paymentDate: '2026-12-04T17:00:00' };
+  const futurePayment = { ...editedPayment, id: 2, amount: 700, paymentDate: '2026-12-10T12:00:00' };
+  const nextPeriodPayment = { ...editedPayment, id: 3, paymentDate: '2027-01-01T00:00:00' };
+  const otherUnitPayment = { ...futurePayment, id: 4, unitId: 4 };
+  const payments = [editedPayment, futurePayment, nextPeriodPayment, otherUnitPayment];
+
+  for (const [period, from] of [['ytd', '2026-01-01'], ['this-month', '2026-12-01']]) {
+    const query = buildFinancesMoneyQuery(new URLSearchParams({ period, propertyId: '12', unitId: '3' }), now);
+    const result = selectPaymentsPage(payments, query);
+
+    assert.deepEqual(result.visiblePayments, [futurePayment, editedPayment], period);
+    assert.equal(query.from, `${from}T00:00:00.000Z`);
+    assert.equal(query.to, '2027-01-01T00:00:00.000Z');
+  }
+  assert.equal(sumCollectedThisMonth(payments, now, 12, 3), 1050);
 });
 
 test('matching property hydration preserves the existing unit scope', () => {
@@ -236,6 +256,19 @@ test('collected this month uses the same requested unit as editable payment rows
   ];
 
   assert.equal(sumCollectedThisMonth(payments, now, 12, 302), 250);
+});
+
+test('collected this month keeps a date-edited payment in its recorded month after API reload', () => {
+  const previousTimeZone = process.env.TZ;
+  process.env.TZ = 'Pacific/Auckland';
+  try {
+    const payment = { amount: 350, status: 'Completed', paymentDate: '2026-12-01T00:00:00' };
+    assert.equal(sumCollectedThisMonth([payment], new Date('2026-12-01T00:15:00Z')), 350);
+    assert.equal(sumCollectedThisMonth([payment], new Date('2026-11-30T23:45:00Z')), 0);
+  } finally {
+    if (previousTimeZone == null) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
+  }
 });
 
 test('truncated Money Center rows never produce authoritative running or account totals', () => {

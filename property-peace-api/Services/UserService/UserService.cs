@@ -52,7 +52,6 @@ namespace brownstone_hub_api.Services.UserService
         INotificationSettingRepository? notificationSettingRepository = null,
         SubscriptionService.ISubscriptionService? subscriptionService = null,
         IStripeService? stripeService = null,
-        IHttpContextAccessor? httpContextAccessor = null,
         IEmailService? emailService = null) : IUserService
     {
         private readonly IUserRepository _userRepository = userRepository;
@@ -73,17 +72,7 @@ namespace brownstone_hub_api.Services.UserService
         private readonly INotificationSettingRepository? _notificationSettingRepository = notificationSettingRepository;
         private readonly SubscriptionService.ISubscriptionService? _subscriptionService = subscriptionService;
         private readonly IStripeService? _stripeService = stripeService;
-        private readonly IHttpContextAccessor? _httpContextAccessor = httpContextAccessor;
         private readonly IEmailService? _emailService = emailService;
-
-        private long? GetOrganizationIdFromContext()
-        {
-            if (_httpContextAccessor?.HttpContext?.Items.TryGetValue("OrganizationId", out var orgIdObj) == true && orgIdObj is long orgId)
-            {
-                return orgId;
-            }
-            return null;
-        }
 
         /// <summary>
         /// Downloads the Google profile image and saves it to blob storage.
@@ -586,38 +575,6 @@ namespace brownstone_hub_api.Services.UserService
                             _logger.LogWarning("Failed to accept organization invite after user registration: {Message}", acceptResponse.Message);
                             // Don't fail registration if invite acceptance fails - user is created, they can accept manually later
                         }
-                    }
-                }
-                // Set organization ID for tenant users created by landlords (no invite tokens)
-                else if (string.IsNullOrEmpty(organizationInviteToken) &&
-                         !tenantId.HasValue &&
-                         newUser.Roles != null &&
-                         newUser.Roles.Contains("Tenant", StringComparer.OrdinalIgnoreCase))
-                {
-                    // Get organization ID from context (set by OrganizationContextMiddleware for authenticated landlords)
-                    // or from request body (if provided by frontend)
-                    var organizationId = GetOrganizationIdFromContext() ?? newUser.OrganizationId;
-                    if (organizationId.HasValue)
-                    {
-                        var dbUser = await _userRepository.GetUser(loadedUser.Id);
-                        if (dbUser != null)
-                        {
-                            dbUser.CurrentOrganizationId = organizationId.Value;
-                            await _dataContext.SaveChangesAsync();
-
-                            _logger.LogInformation("Set organization {OrganizationId} as current organization for tenant user {UserId} created by landlord",
-                                organizationId.Value, loadedUser.Id);
-
-                            // Update the response data with the current organization
-                            if (response.Data != null)
-                            {
-                                response.Data.CurrentOrganizationId = organizationId.Value;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        _logger.LogWarning("Tenant user {UserId} created without organization context - no organization ID set", loadedUser.Id);
                     }
                 }
                 // Create organization for new users if no invite token was provided and they have a business name

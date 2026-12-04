@@ -27,7 +27,8 @@ test('activation recovery routes and actions stay canonical and resumable', asyn
   assert.match(leaseTenant, /tenantInviteAPI\.createTenantInvite/);
   assert.match(leaseTenant, /Send portal invite/);
   assert.match(leaseTenant, /Add email/);
-  assert.match(leaseTenant, /inviteFailed/);
+  assert.doesNotMatch(leaseTenant, /newTenantForm\.sendInvite/);
+  assert.match(leaseTenant, /handleInviteExisting/);
   assert.match(leaseTenant, /Unable to open this lease/);
   assert.match(leaseTenant, /\bAlert\b/);
   assert.match(leaseTenant, /propertiesRefetch/);

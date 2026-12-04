@@ -3,6 +3,11 @@ const finiteNonNegative = (value) => {
   return Number.isFinite(number) && number > 0 ? number : 0;
 };
 
+export const getOverdueRent = (summary) => {
+  const overdue = summary?.overdue ?? summary?.Overdue;
+  return overdue == null ? null : finiteNonNegative(overdue);
+};
+
 const FINALIZED_RENT_STATUSES = new Set(['completed', 'paid']);
 
 const readDate = (item, ...keys) => keys.map((key) => item?.[key]).find(Boolean);

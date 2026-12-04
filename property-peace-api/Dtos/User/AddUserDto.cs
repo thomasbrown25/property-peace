@@ -33,6 +33,5 @@ namespace brownstone_hub_api.Dtos.User
         public string? BusinessPhone { get; set; }
         public string? GoogleAccessToken { get; set; } // For Google sign-up flow
         public string? Timezone { get; set; } // IANA timezone detected by the browser during signup
-        public long? OrganizationId { get; set; } // Optional organization ID for tenant accounts created by landlords
     }
 }

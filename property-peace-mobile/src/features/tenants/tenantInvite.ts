@@ -25,6 +25,16 @@ export const invitationStatus = (tenant: Tenant, invites: TenantInvite[], now = 
     Date.parse(String(field(invite, 'expiresAt'))) > now) ?? null;
 };
 
+export const pendingInviteId = (tenant: Tenant): number | null => {
+  const value = Number(field(tenant, 'pendingInviteId') ?? field(tenant, 'PendingInviteId'));
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+};
+
+export const portalAccessStatus = (tenant: Tenant, invites: TenantInvite[] = [], now = Date.now()): 'Active' | 'Invite pending' | 'No account yet' => {
+  if (id(field(tenant, 'userId'))) return 'Active';
+  return invitationStatus(tenant, invites, now) || pendingInviteId(tenant) ? 'Invite pending' : 'No account yet';
+};
+
 export const inviteError = (error: any): string => {
   const message = error?.message ?? error?.Message ?? error?.response?.data?.message ?? error?.response?.data?.Message;
   if (typeof message === 'string' && message.trim()) return message;

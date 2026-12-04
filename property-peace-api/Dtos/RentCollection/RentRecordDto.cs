@@ -4,6 +4,7 @@ using brownstone_hub_api.Enums;
 namespace brownstone_hub_api.Dtos.RentCollection
 {
     public sealed record BillingPeriodRentDto(string Period, decimal Expected, decimal Collected, decimal Due, DateOnly? NextUnpaidDueDate, bool PaidInFull);
+    public sealed record AdvanceRentDto(DateOnly DueDate, decimal Amount, decimal EarlierRentDue);
 
     public class RentRecordDto
     {
@@ -20,6 +21,7 @@ namespace brownstone_hub_api.Dtos.RentCollection
         public decimal CurrentMonthCollected { get; set; }
         public decimal? CurrentBillingPeriodRentDue { get; set; }
         public BillingPeriodRentDto? CurrentBillingPeriod { get; set; }
+        public AdvanceRentDto? NextMonthRent { get; set; }
         public decimal OverdueAmount { get; set; }
         /// <summary>Total accrued unpaid rent, with no fees or deposits.</summary>
         public decimal RentDue { get; set; }

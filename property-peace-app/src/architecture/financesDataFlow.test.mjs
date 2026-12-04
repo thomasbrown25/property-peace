@@ -43,7 +43,7 @@ test('shared Money data hook makes one coordinated request pair per scope', asyn
   assert.match(hook, /if \(requestId !== requestIdRef\.current \|\| controller\.signal\.aborted\) return;/);
   assert.match(hook, /const \[overviewError, setOverviewError\] = useState\(/);
   assert.match(hook, /const \[itemsError, setItemsError\] = useState\(/);
-  assert.match(hook, /buildFinancesMoneyQuery\(searchParams\)/);
+  assert.match(hook, /\[params, mutationVersion, retryVersion\]/);
   assert.match(hook, /normalizeMoneyCenterOverview\(overviewResult\.value\)/);
   assert.match(hook, /normalizeMoneyCenterItemsResponse\(itemsResult\.value\)/);
   assert.match(hook, /deriveFinancesMoneyItems\(itemsResponse\)/);

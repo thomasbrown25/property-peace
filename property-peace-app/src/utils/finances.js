@@ -1,4 +1,5 @@
 import { buildMoneyCenterQuery } from './moneyCenter.js';
+import { parsePaymentTimestamp } from './paymentsTab.js';
 
 export const FINANCES_TABS = ['review', 'activity', 'expenses', 'payments', 'upcoming'];
 export const FINANCES_PERIODS = ['this-month', 'last-month', 'ytd', 'last-year', 'custom'];
@@ -264,7 +265,7 @@ export function sumCollectedThisMonth(payments, now = new Date(), propertyId, un
     const selectedUnit = payment.unitId ?? payment.UnitId;
     if (unitId !== undefined && Number(selectedUnit) !== Number(unitId)) return total;
     const paidAt = payment.paidAt ?? payment.PaidAt ?? payment.paymentDate ?? payment.PaymentDate ?? payment.createdAt;
-    const date = dateValue(paidAt);
+    const date = parsePaymentTimestamp(paidAt);
     if (date === null) return total;
     const when = new Date(date);
     if (when.getUTCFullYear() !== year || when.getUTCMonth() !== month) return total;

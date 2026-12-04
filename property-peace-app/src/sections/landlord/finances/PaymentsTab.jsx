@@ -2,6 +2,7 @@ import { financeGridColumns, getFinanceTableStyles } from './financeTableStyles'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CSVLink } from 'react-csv';
+import useSWR from 'swr';
 import {
   Alert,
   alpha,
@@ -29,6 +30,7 @@ import { openSnackbar } from 'api/snackbar';
 import PaymentEditDrawer from 'components/drawers/PaymentEditDrawer';
 import TransactionFilterToolbar from 'components/filters/TransactionFilterToolbar';
 import { useDrawer } from 'contexts/DrawerContext';
+import { useOrganization } from 'contexts/OrganizationContext';
 import axiosServices from 'utils/axios';
 import {
   buildPaymentCsvRows,
@@ -39,7 +41,7 @@ import {
 } from 'utils/paymentsTab';
 import PaymentRow from './PaymentRow';
 import LeaseChargeList from 'components/payments/LeaseChargeList';
-import { leaseChargeOptions, readChargesResponse } from 'utils/leaseCharges';
+import { leaseChargeOptions, readChargesResponse, readLeaseRentBalance } from 'utils/leaseCharges';
 
 const PAGE_SIZE = 10;
 const PAYMENT_SORT_OPTIONS = [
@@ -86,6 +88,21 @@ const errorMessage = (error) => {
   return error ? 'The payment request failed.' : '';
 };
 
+const fetchLeaseCharges = async ([, organizationId, leaseId]) => {
+  const { data } = await axiosServices.get(`/api/payment/${leaseId}/charges`, {
+    headers: { 'X-Organization-Id': String(organizationId) }
+  });
+  return readChargesResponse(data);
+};
+
+const fetchRentBalance = async ([, organizationId, leaseId, propertyId]) => {
+  const { data } = await axiosServices.get('/api/rent-collection', {
+    headers: { 'X-Organization-Id': String(organizationId) },
+    params: { propertyId, leaseId }
+  });
+  return readLeaseRentBalance(data, leaseId);
+};
+
 export default function PaymentsTab({
   properties,
   propertyId,
@@ -105,6 +122,8 @@ export default function PaymentsTab({
   const theme = useTheme();
   const tableStyles = getFinanceTableStyles(theme);
   const drawer = useDrawer();
+  const { currentOrganization } = useOrganization();
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
   const csvLinkRef = useRef(null);
   const scopeKey = `${propertyId ?? 'all'}:${unitId ?? 'all'}:${sharedFrom || ''}:${sharedTo || ''}`;
   const previousScopeKeyRef = useRef(scopeKey);
@@ -119,27 +138,17 @@ export default function PaymentsTab({
   const [deleting, setDeleting] = useState(false);
   const leaseOptions = useMemo(() => leaseChargeOptions(properties, propertyId, unitId), [properties, propertyId, unitId]);
   const [chargeLeaseId, setChargeLeaseId] = useState(null);
-  const selectedChargeLeaseId = leaseOptions.some((lease) => String(lease.id) === String(chargeLeaseId))
-    ? chargeLeaseId : leaseOptions[0]?.id ?? null;
-  const [charges, setCharges] = useState([]);
-  const [chargeResultLeaseId, setChargeResultLeaseId] = useState(null);
-  const [chargesLoading, setChargesLoading] = useState(false);
-  const [chargesError, setChargesError] = useState('');
-  const [chargeRefresh, setChargeRefresh] = useState(0);
+  const selectedLease = leaseOptions.find((lease) => String(lease.id) === String(chargeLeaseId)) ?? leaseOptions[0];
+  const balanceScope = selectedLease && organizationId && [organizationId, selectedLease.id, selectedLease.propertyId, mutationVersion];
+  const { data: charges = [], error: chargesError, isLoading: chargesLoading, isValidating: chargesRefreshing, mutate: refreshCharges } =
+    useSWR(balanceScope && ['finances-lease-charges', ...balanceScope], fetchLeaseCharges, { revalidateOnFocus: false });
+  const { data: rentBalance, error: rentError, isLoading: rentLoading, isValidating: rentRefreshing, mutate: refreshRent } =
+    useSWR(balanceScope && ['finances-lease-rent', ...balanceScope], fetchRentBalance, { revalidateOnFocus: false });
 
-  useEffect(() => {
-    if (!selectedChargeLeaseId) return undefined;
-    let active = true;
-    setCharges([]);
-    setChargeResultLeaseId(null);
-    setChargesError('');
-    setChargesLoading(true);
-    axiosServices.get(`/api/payment/${selectedChargeLeaseId}/charges`)
-      .then((response) => { if (active) { setCharges(readChargesResponse(response.data)); setChargeResultLeaseId(selectedChargeLeaseId); } })
-      .catch((err) => { if (active) setChargesError(err?.response?.data?.message || 'Charge information is unavailable.'); })
-      .finally(() => { if (active) setChargesLoading(false); });
-    return () => { active = false; };
-  }, [selectedChargeLeaseId, chargeRefresh, mutationVersion]);
+  const refreshBalances = () => {
+    void refreshRent();
+    void refreshCharges();
+  };
 
   const scopeChanged = previousScopeKeyRef.current !== scopeKey;
   const requestedPage = scopeChanged ? 1 : page;
@@ -254,14 +263,21 @@ export default function PaymentsTab({
         {leaseOptions.length ? <>
           <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 280 }, mb: 2, gap: 0.75 }}>
             <FormLabel id="charge-lease-label">Lease for charges</FormLabel>
-            <Select labelId="charge-lease-label" value={selectedChargeLeaseId ?? ''}
+            <Select labelId="charge-lease-label" value={selectedLease?.id ?? ''}
               onChange={(event) => setChargeLeaseId(event.target.value)}>
               {leaseOptions.map((lease) => <MenuItem key={lease.id} value={lease.id}>{lease.label}</MenuItem>)}
             </Select>
           </FormControl>
-          <LeaseChargeList charges={chargeResultLeaseId === selectedChargeLeaseId ? charges : []}
-            loading={chargesLoading || (chargeResultLeaseId !== selectedChargeLeaseId && !chargesError)} error={chargesError}
-            onRetry={() => setChargeRefresh((count) => count + 1)} />
+          <LeaseChargeList
+            charges={chargesError ? [] : charges}
+            rentBalance={rentError ? null : rentBalance}
+            rentBalanceLoading={rentLoading}
+            rentBalanceError={Boolean(rentError)}
+            loading={chargesLoading}
+            error={chargesError ? 'Fees and deposits could not be loaded.' : ''}
+            refreshing={rentRefreshing || chargesRefreshing}
+            onRetry={refreshBalances}
+          />
         </> : <Alert severity="info">No leases are available in this property and unit scope.</Alert>}
       </Box>
       <CSVLink

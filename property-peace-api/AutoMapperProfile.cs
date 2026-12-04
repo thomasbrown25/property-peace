@@ -340,6 +340,7 @@ public class AutoMapperProfile : Profile
 
         CreateMap<LoadTenantDto, Tenant>();
         CreateMap<Tenant, LoadTenantDto>()
+            .ForMember(dest => dest.PendingInviteId, opt => opt.Ignore())
             .ForMember(dest => dest.PropertyId, opt => opt.MapFrom(src => src.Unit != null && src.Unit.Property != null ? src.Unit.Property.Id : (long?)null))
             .ForMember(dest => dest.PropertyName, opt => opt.MapFrom(src => src.Unit != null && src.Unit.Property != null ? src.Unit.Property.Name : null))
             .ForMember(dest => dest.PropertyType, opt => opt.MapFrom(src => src.Unit != null && src.Unit.Property != null ? src.Unit.Property.PropertyType.ToString() : null))

@@ -1,8 +1,10 @@
 using brownstone_hub_api.Data;
+using brownstone_hub_api.Dtos.Tenant;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Repositories.Tenants;
 using brownstone_hub_api.Tests.Helpers;
 using FluentAssertions;
+using System.Text.Json;
 using Xunit;
 
 namespace brownstone_hub_api.Tests.Repositories.Tenants
@@ -136,6 +138,52 @@ namespace brownstone_hub_api.Tests.Repositories.Tenants
 
             tenants.Should().ContainSingle();
             tenants.Single().Id.Should().Be(1);
+        }
+
+        [Fact]
+        public async Task PortalInviteStatus_UsesLatestPendingInviteForCurrentEmailAndOrganization()
+        {
+            var tenant = new Tenant
+            {
+                Id = 1, OrganizationId = 10, Firstname = "Terry", Lastname = "Tenant", Email = " terry@example.com "
+            };
+            var connected = new Tenant
+            {
+                Id = 2, OrganizationId = 10, Firstname = "Sam", Lastname = "Tenant", Email = "sam@example.com", UserId = 80
+            };
+            var phoneOnly = new Tenant
+            {
+                Id = 3, OrganizationId = 10, Firstname = "Jamie", Lastname = "Tenant", PhoneNumber = "555-0123"
+            };
+            var future = DateTime.UtcNow.AddDays(2);
+            const string email = "TERRY@example.com";
+            _context.Tenants.AddRange(tenant, connected, phoneOnly);
+            _context.TenantInvites.AddRange(
+                Invite(1, tenant.Id, 10, email, future),
+                Invite(2, tenant.Id, 10, email, future),
+                Invite(3, tenant.Id, 10, "old@example.com", future),
+                Invite(4, tenant.Id, 20, email, future),
+                Invite(5, tenant.Id, 10, email, DateTime.UtcNow.AddDays(-1)),
+                Invite(6, tenant.Id, 10, email, future, isUsed: true),
+                Invite(7, connected.Id, 10, connected.Email!, future),
+                Invite(8, phoneOnly.Id, 10, "removed@example.com", future));
+            await _context.SaveChangesAsync();
+
+            var tenants = await _repo.GetAllTenantsByOrganizationId(10);
+
+            PendingInviteId(tenants.Single(t => t.Id == tenant.Id)).Should().Be(2);
+            PendingInviteId(tenants.Single(t => t.Id == connected.Id)).Should().BeNull();
+            PendingInviteId(tenants.Single(t => t.Id == phoneOnly.Id)).Should().BeNull();
+            PendingInviteId(await _repo.GetTenantById(tenant.Id, 10)).Should().Be(2);
+        }
+
+        private static TenantInvite Invite(long id, long tenantId, long organizationId, string email, DateTime expiresAt, bool isUsed = false) =>
+            new() { Id = id, TenantId = tenantId, OrganizationId = organizationId, Email = email, InviteToken = $"fixture-{id}", ExpiresAt = expiresAt, IsUsed = isUsed };
+
+        private static long? PendingInviteId(LoadTenantDto tenant)
+        {
+            var json = JsonSerializer.SerializeToElement(tenant, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return json.GetProperty("pendingInviteId").Deserialize<long?>();
         }
     }
 }

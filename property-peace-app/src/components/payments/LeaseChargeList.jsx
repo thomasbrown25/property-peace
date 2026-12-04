@@ -4,28 +4,37 @@ import { formatCurrency, formatDate } from 'utils/formatters';
 import { chargePresentation } from 'utils/leaseCharges';
 import { feeCheckoutSelection } from 'utils/feeCheckout';
 
-export default function LeaseChargeList({ charges, rentBalance, loading, error, onRetry, onPayFee, canPayFee = false }) {
+export default function LeaseChargeList({
+  charges, rentBalance, rentBalanceLoading, rentBalanceError, loading, error, refreshing, onRetry, onPayFee, canPayFee = false
+}) {
   const otherCharges = charges.filter((item) => String(item.type || '').toLowerCase() !== 'rent');
   const fees = otherCharges.filter((item) => String(item.type || '').toLowerCase() === 'fee');
   const deposits = otherCharges.filter((item) => String(item.type || '').toLowerCase() === 'deposit');
   const additionalCharges = otherCharges.filter((item) => !['fee', 'deposit'].includes(String(item.type || '').toLowerCase()));
   const sections = [['Fees', fees], ['Deposits · read-only', deposits], ['Other charges', additionalCharges]];
+  const balancesLoading = loading || rentBalanceLoading || refreshing;
   return (
     <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
       <Box sx={{ px: 2.5, py: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
           <Typography variant="subtitle1" fontWeight={700}>Lease balances</Typography>
-          {onRetry && <Button size="small" onClick={onRetry}>Refresh balances</Button>}
+          {onRetry && <Button size="small" onClick={onRetry} disabled={balancesLoading}>
+            {balancesLoading ? 'Loading balances…' : 'Refresh balances'}
+          </Button>}
         </Stack>
-        <Typography variant="caption" color="text.secondary">Rent is one accumulated lease balance. Fees are listed separately; deposits are read-only. Submitted payments reduce balances only after final confirmation. Rent checkout applies oldest-first across the lease.</Typography>
+        <Typography variant="caption" color="text.secondary">
+          Recorded payments update balances when saved. Online payments update balances automatically once Stripe confirms them. Rent payments apply oldest-first across the lease.
+        </Typography>
       </Box>
-      <Box sx={{ px: 2.5, py: 2, borderBottom: 1, borderColor: 'divider' }}>
+      <Box aria-live="polite" sx={{ px: 2.5, py: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Typography fontWeight={700}>Accumulated rent balance</Typography>
-        <Typography variant="h6" fontWeight={700}>{rentBalance == null ? 'Unavailable' : formatCurrency(rentBalance)}</Typography>
-        <Typography variant="caption" color="text.secondary">All accrued unpaid rent for this lease. Pay rent using the lease-wide Make Payment action.</Typography>
+        <Typography variant="h6" fontWeight={700}>{rentBalanceLoading ? 'Loading…' : rentBalance == null ? 'Unavailable' : formatCurrency(rentBalance)}</Typography>
+        <Typography variant="caption" color={rentBalanceError ? 'error.main' : 'text.secondary'}>
+          {rentBalanceError ? 'Rent balance could not be loaded for this lease.' : 'All accrued unpaid rent for this lease.'}
+        </Typography>
       </Box>
       {loading ? <Box role="status" aria-label="Loading charges" sx={{ p: 4, textAlign: 'center' }}><CircularProgress size={26} /></Box>
-        : error ? <Alert severity="warning" action={onRetry && <Button color="inherit" onClick={onRetry}>Try again</Button>} sx={{ m: 2 }}>
+        : error ? <Alert severity="warning" action={onRetry && <Button color="inherit" onClick={onRetry} disabled={balancesLoading}>Try again</Button>} sx={{ m: 2 }}>
           {error} Charges could not be loaded; this does not mean the balance is zero.
         </Alert>
           : otherCharges.length === 0 ? <Typography color="text.secondary" sx={{ p: 3 }}>No separate fees or deposits have been recorded for this lease.</Typography>
@@ -82,7 +91,10 @@ export default function LeaseChargeList({ charges, rentBalance, loading, error, 
 LeaseChargeList.propTypes = {
   charges: PropTypes.arrayOf(PropTypes.object).isRequired,
   rentBalance: PropTypes.number,
+  rentBalanceLoading: PropTypes.bool,
+  rentBalanceError: PropTypes.bool,
   loading: PropTypes.bool,
+  refreshing: PropTypes.bool,
   error: PropTypes.string,
   onRetry: PropTypes.func,
   onPayFee: PropTypes.func,

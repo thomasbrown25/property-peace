@@ -51,6 +51,9 @@ namespace brownstone_hub_api.Repositories.Payments
                     FeeId = newPayment.FeeId,
                     DepositId = newPayment.DepositId
                 };
+                if (newPayment.ApplyToSecurityDeposit)
+                    payment.Deposit = NewSecurityDepositReceipt(payment, lease.Unit.Property.OrganizationId
+                        ?? throw new InvalidOperationException("A security deposit requires an organization"));
 
                 await _context.Payments.AddAsync(payment);
                 await _context.SaveChangesAsync();
@@ -82,6 +85,7 @@ namespace brownstone_hub_api.Repositories.Payments
             try
             {
                 var payment = await _context.Payments
+                    .Include(p => p.Deposit)
                     .Include(p => p.Lease)
                         .ThenInclude(l => l.Unit)
                             .ThenInclude(u => u.Property)
@@ -121,6 +125,17 @@ namespace brownstone_hub_api.Repositories.Payments
                 }
                 payment.UpdatedAt = DateTime.UtcNow;
 
+                if (updatePayment.ApplyToSecurityDeposit && !payment.DepositId.HasValue)
+                {
+                    payment.OrganizationId = organizationId;
+                    payment.Deposit = NewSecurityDepositReceipt(payment, organizationId);
+                }
+                else if (payment.Deposit is { IsManualPaymentReceipt: true } receipt)
+                {
+                    receipt.Amount = payment.Amount;
+                    receipt.ReceivedDate = payment.PaymentDate;
+                }
+
                 await _context.SaveChangesAsync();
 
                 // Update the lease's OverdueAmount after editable payment fields change.
@@ -143,7 +158,11 @@ namespace brownstone_hub_api.Repositories.Payments
         {
             try
             {
+                await using var transaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null
+                    ? await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable)
+                    : null;
                 var payment = await _context.Payments
+                    .Include(p => p.Deposit)
                     .Include(p => p.Lease)
                         .ThenInclude(l => l.Unit)
                             .ThenInclude(u => u.Property)
@@ -180,6 +199,14 @@ namespace brownstone_hub_api.Repositories.Payments
                 var lease = payment.Lease; // Use already loaded lease
 
                 _context.Payments.Remove(payment);
+                if (payment.Deposit is { IsManualPaymentReceipt: true } receipt)
+                {
+                    _context.Deposits.Remove(receipt);
+                    var postings = await _context.GeneralLedgerEntries
+                        .Where(e => e.OrganizationId == receipt.OrganizationId && e.TransactionId == paymentId && e.TransactionType == "Payment")
+                        .ToListAsync();
+                    _context.GeneralLedgerEntries.RemoveRange(postings);
+                }
                 await _context.SaveChangesAsync();
 
                 // Update the lease's OverdueAmount after deletion (using rent-only payments)
@@ -189,6 +216,7 @@ namespace brownstone_hub_api.Repositories.Payments
                     await UpdateLeaseOverdueAmount(leaseId, lease, rentPayments);
                 }
 
+                if (transaction != null) await transaction.CommitAsync();
                 return true;
             }
             catch (Exception ex)
@@ -197,6 +225,16 @@ namespace brownstone_hub_api.Repositories.Payments
                 throw;
             }
         }
+
+        private static Deposit NewSecurityDepositReceipt(Payment payment, long organizationId) => new()
+        {
+            LeaseId = payment.LeaseId,
+            OrganizationId = organizationId,
+            Amount = payment.Amount,
+            ReceivedDate = payment.PaymentDate,
+            Notes = "Security deposit",
+            IsManualPaymentReceipt = true
+        };
 
         public async Task<List<LoadPaymentDto>> GetPaymentsByPropertyId(long propertyId, DateTime start, DateTime end)
         {
