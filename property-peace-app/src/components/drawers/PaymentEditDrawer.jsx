@@ -95,7 +95,7 @@ const PaymentEditDrawer = ({ payment, open, onClose, onUpdateSuccess }) => {
           return;
         }
 
-        await axios.put(`/api/payment/${paymentId}`, {
+        const { data: savedPayment } = await axios.put(`/api/payment/${paymentId}`, {
           ...buildPaymentEditPayload(values, originalPaymentDate),
           ...(canReclassify && values.applyToSecurityDeposit ? { applyToSecurityDeposit: true } : {})
         });
@@ -107,7 +107,7 @@ const PaymentEditDrawer = ({ payment, open, onClose, onUpdateSuccess }) => {
           alert: { color: 'success' }
         });
 
-        onUpdateSuccess?.();
+        onUpdateSuccess?.(savedPayment);
         onClose();
       } catch (error) {
         console.error('Error updating payment:', error);

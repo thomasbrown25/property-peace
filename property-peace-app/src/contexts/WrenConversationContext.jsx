@@ -14,6 +14,7 @@ import { getProperties } from 'store/property/property.action';
 import { selectProperties, selectPropertiesOrganizationId } from 'store/property/property.selector';
 import {
   createAICenterScopeGuard,
+  getAICenterTenantCount,
   getCurrentOrganizationId,
   isAICenterRuntimeReady,
   isAICenterScopeEligible,
@@ -22,6 +23,7 @@ import {
 import { FEATURE_KEYS } from 'utils/featureReadiness';
 import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
 import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
+import { presentPersistedWrenUserMessage } from 'utils/wrenHistoryPresentation';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
 import { isTenantMessageConfirmation, latestWrenConfirmation, parseWrenVoiceConfirmation } from 'utils/wrenVoiceConfirmation';
@@ -104,6 +106,8 @@ const mapConfirmation = (value) => {
 };
 
 const mapMessage = (value) => {
+  const role = String(readField(value, 'role', 'Role') || 'assistant').toLowerCase();
+  const content = readField(value, 'content', 'Content') || '';
   const activityLabel = readField(value, 'activityLabel', 'ActivityLabel');
   const activityStatus = readField(value, 'activityStatus', 'ActivityStatus');
   const metrics = asArray(readField(value, 'metrics', 'Metrics')).map((metric) => ({
@@ -120,8 +124,8 @@ const mapMessage = (value) => {
 
   return {
     id: readField(value, 'id', 'Id') || `${readField(value, 'role', 'Role')}-${Date.now()}-${Math.random()}`,
-    role: String(readField(value, 'role', 'Role') || 'assistant').toLowerCase(),
-    content: readField(value, 'content', 'Content') || '',
+    role,
+    content: presentPersistedWrenUserMessage(role, content),
     followUpQuestion: readField(value, 'followUpQuestion', 'FollowUpQuestion'),
     createdAt: readField(value, 'createdAt', 'CreatedAt'),
     tool: hasDetails && activityLabel && activityStatus
@@ -792,7 +796,7 @@ export function WrenConversationProvider({ children }) {
   const dataReady = !summaryLoading && !summaryError;
   const contextCounts = {
     properties: summaryProperties.length,
-    tenants: asArray(readField(summary, 'tenants', 'Tenants')).length
+    tenants: getAICenterTenantCount(summary)
   };
 
   return (

@@ -1911,7 +1911,7 @@ namespace brownstone_hub_api.Services.AICopilotService
         }
 
         private static (WrenChatResponseDto Response, List<string?> AllowedDisplayValues) BuildOverdueRentResponse(
-            IReadOnlyCollection<RentRecordDto> overdue, bool includeTenantNames)
+            IReadOnlyCollection<RentRecordDto> overdue, bool includeTenantNames, string? propertyLabel)
         {
             var rows = overdue
                 .OrderByDescending(row => row.OverdueAmount)
@@ -1920,6 +1920,9 @@ namespace brownstone_hub_api.Services.AICopilotService
             var total = rows.Sum(row => row.OverdueAmount);
             var content = rows.Count switch
             {
+                0 when propertyLabel != null && includeTenantNames => $"{propertyLabel} has no tenants behind on rent right now.",
+                0 when propertyLabel != null => $"{propertyLabel} has no overdue rent right now.",
+                _ when propertyLabel != null => $"{propertyLabel} has {FormatMoney(total)} in overdue rent.",
                 0 when includeTenantNames => "None of your tenants are behind on rent.",
                 0 => "No—none of your active leases have overdue rent right now.",
                 1 => $"Yes—{DisplayPropertyName(rows[0].PropertyName)} has {FormatMoney(rows[0].OverdueAmount)} in overdue rent.",
@@ -1928,6 +1931,7 @@ namespace brownstone_hub_api.Services.AICopilotService
 
             var items = new List<WrenResultItemDto>();
             var allowedDisplayValues = new List<string?>();
+            if (propertyLabel != null) allowedDisplayValues.Add(propertyLabel);
             var visibleTenantNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in rows.Take(WrenDataBoundary.MaxItems))
             {

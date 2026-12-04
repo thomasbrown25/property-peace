@@ -1,4 +1,5 @@
 import { loadAgreementLeaseOptions } from './build-lease-agreement/leaseSelection.mjs';
+import { isStartedActiveLease } from '../../utils/leaseStatus.js';
 
 const field = (value, name) => value?.[name] ?? value?.[name[0].toUpperCase() + name.slice(1)];
 const steps = ['isPeopleOnLeaseComplete', 'isPetsSmokingOtherComplete', 'isUtilitiesMaintenanceKeysComplete', 'isProvisionsAttachmentsComplete'];
@@ -20,7 +21,7 @@ async function optional(get, absentStatuses) {
   }
 }
 
-export async function loadWorkspaceAgreements(properties, get, getDocument) {
+export async function loadWorkspaceAgreements(properties, get, getDocument, now = new Date()) {
   const leases = await loadAgreementLeaseOptions(properties, get);
   const rows = await Promise.all(leases.map(async (option) => {
     // The portfolio endpoint is intentionally a lightweight projection (no people/signatures).
@@ -65,7 +66,8 @@ export async function loadWorkspaceAgreements(properties, get, getDocument) {
       hasStartedAgreement: !!agreement || isAgreementDraft
     };
   }));
-  return rows.filter((row) => row.hasStartedAgreement);
+  return rows.filter((row) => row.hasStartedAgreement ||
+    (field(row.agreementProgress, 'isFinalized') !== true && isStartedActiveLease(row, now)));
 }
 
 // Cancellation gates successes, errors and loading completion, including organization switches.

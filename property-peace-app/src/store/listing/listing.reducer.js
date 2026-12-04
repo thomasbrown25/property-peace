@@ -41,7 +41,7 @@ function listingReducer(state = initialState, action) {
     case LISTING_ACTION_TYPES.CREATE_LISTING_SUCCESS:
       return {
         ...state,
-        listings: [payload, ...state.listings],
+        listings: [payload, ...state.listings.filter((listing) => String(listing.id) !== String(payload.id))],
         selectedListing: payload,
         loading: false,
         error: null

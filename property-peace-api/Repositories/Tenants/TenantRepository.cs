@@ -261,6 +261,10 @@ namespace brownstone_hub_api.Repositories.Tenants
             }).ToList();
         }
 
+        public Task<int> GetTenantCountByOrganizationId(long organizationId) =>
+            _context.Tenants.AsNoTracking().CountAsync(tenant =>
+                tenant.OrganizationId == organizationId && !tenant.IsDeleted);
+
         private IQueryable<TenantInvite> GetPendingPortalInvites(long organizationId)
         {
             var now = DateTime.UtcNow;

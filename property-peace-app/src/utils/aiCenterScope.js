@@ -4,6 +4,11 @@ export function getCurrentOrganizationId(currentOrganization) {
   return currentOrganization?.id ?? currentOrganization?.Id ?? null;
 }
 
+export function getAICenterTenantCount(summary) {
+  const count = summary?.tenantCount ?? summary?.TenantCount;
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
 export function isAICenterScopeEligible({ userId, currentOrganization, organizationLoading }) {
   return Boolean(scopePart(userId) && scopePart(getCurrentOrganizationId(currentOrganization)) && !organizationLoading);
 }

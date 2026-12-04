@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -221,6 +221,7 @@ export default function ListingAddWorkflow({ onClose, draftListing = null } = {}
 
   const [activeStep, setActiveStep] = useState(0);
   const [isSavingStep, setIsSavingStep] = useState(false);
+  const savingStep = useRef(false);
   const [isComplete, setIsComplete] = useState(false);
   const [draftListingId, setDraftListingId] = useState(draftListing?.id || null);
 
@@ -481,8 +482,9 @@ export default function ListingAddWorkflow({ onClose, draftListing = null } = {}
 
   // ── Next / Save ───────────────────────────────────────────────────────────
   const handleNext = async () => {
-    if (!validateStep(activeStep)) return;
+    if (savingStep.current || !validateStep(activeStep)) return;
 
+    savingStep.current = true;
     setIsSavingStep(true);
     try {
       let currentDraftId = draftListingId;
@@ -539,6 +541,7 @@ export default function ListingAddWorkflow({ onClose, draftListing = null } = {}
         alert: { color: 'error' }
       });
     } finally {
+      savingStep.current = false;
       setIsSavingStep(false);
     }
   };

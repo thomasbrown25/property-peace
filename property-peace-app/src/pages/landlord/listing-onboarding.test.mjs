@@ -33,6 +33,21 @@ test('Google ZIP+4 details prefill only the five-digit ZIP in address confirmati
   }
 });
 
+test('listing address confirmation preserves a missing house number and ZIP from formatted details', async () => {
+  const { parseListingAddress } = await import('./listing-address.mjs');
+  const parsed = parseListingAddress({
+    formattedAddress: '12345 Main Street, Raleigh, NC 27601, USA',
+    addressComponents: [
+      { types: ['route'], longText: 'Main Street' },
+      { types: ['subpremise'], longText: 'Suite 4' },
+      { types: ['locality'], longText: 'Raleigh' },
+      { types: ['administrative_area_level_1'], shortText: 'NC' },
+      { types: ['country'], shortText: 'US' },
+    ],
+  });
+  assert.deepEqual(parsed, { streetAddress: '12345 Main Street', unit: 'Suite 4', city: 'Raleigh', state: 'NC', zipCode: '27601', country: 'US' });
+});
+
 test('legacy Google details and subpremise are supported without fabricated values', async () => {
   const { parseListingAddress } = await import('./listing-address.mjs');
   assert.deepEqual(parseListingAddress({ addressComponents: [

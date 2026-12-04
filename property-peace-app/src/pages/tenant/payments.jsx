@@ -1,5 +1,6 @@
 import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import useSWR from 'swr';
 
 // material-ui
 import {
@@ -34,7 +35,7 @@ import useRentPaymentActionReadiness from 'hooks/useRentPaymentActionReadiness';
 import { classifyPaymentStatus, isBalanceCreditingPayment } from 'utils/paymentSafety';
 import { normalizeRentBalance } from 'utils/rentBalance';
 import LeaseChargeList from 'components/payments/LeaseChargeList';
-import { readChargesResponse } from 'utils/leaseCharges';
+import { readChargesResponse, refreshLeaseBalances } from 'utils/leaseCharges';
 import { feeCheckoutSelection } from 'utils/feeCheckout';
 import TenantLeaseFilter from 'components/filters/TenantLeaseFilter';
 import PortalListPagination from 'components/table/PortalListPagination';
@@ -45,6 +46,13 @@ import { getPortalListTableSx } from 'themes/tableStyles';
 import { filterPaymentHistory, getPaymentStatusMeta } from './paymentHistory.mjs';
 
 // ==============================|| TENANT - PAYMENTS ||============================== //
+
+const balanceRequestHeaders = { 'Cache-Control': 'no-cache, no-store' };
+
+const fetchTenantCharges = async ([, leaseId]) => {
+  const { data } = await axiosServices.get(`/api/payment/${leaseId}/tenant-charges`, { headers: balanceRequestHeaders });
+  return readChargesResponse(data);
+};
 
 function getPaymentStatus(payment) {
   return classifyPaymentStatus(payment).status;
@@ -129,16 +137,19 @@ export default function TenantPayments() {
   const [historyFilters, setHistoryFilters] = useState({ search: '', fromDate: '', toDate: '' });
   const [historyPage, setHistoryPage] = useState(0);
   const [historyPageSize, setHistoryPageSize] = useState(10);
-  const [charges, setCharges] = useState([]);
-  const [chargeResultLeaseId, setChargeResultLeaseId] = useState(null);
-  const [chargesLoading, setChargesLoading] = useState(false);
-  const [chargesError, setChargesError] = useState('');
-  const [chargeRefresh, setChargeRefresh] = useState(0);
   const [rentCollection, setRentCollection] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingPayments, setLoadingPayments] = useState(false);
   const [error, setError] = useState(null);
   const wasModalOpen = useRef(false);
+  const paymentRequestId = useRef(0);
+  const userId = user?.Id ?? user?.id;
+  const chargeKey = useMemo(
+    () => userId && selectedLeaseId ? ['tenant-lease-charges', selectedLeaseId, userId] : null,
+    [selectedLeaseId, userId]
+  );
+  const { data: charges = [], error: chargesError, isLoading: chargesLoading, mutate: refreshTenantCharges } =
+    useSWR(chargeKey, fetchTenantCharges, { revalidateOnFocus: false });
 
   const selectedLease = useMemo(() => leases.find((l) => l.id === selectedLeaseId) || null, [leases, selectedLeaseId]);
 
@@ -167,36 +178,43 @@ export default function TenantPayments() {
   // Fetch payments + rent collection when selected lease changes
   const fetchPaymentData = useCallback(
     async (leaseId) => {
-      if (!leaseId) return;
+      if (!leaseId) return false;
+      const requestId = ++paymentRequestId.current;
       setLoadingPayments(true);
       try {
-        const [paymentsRes] = await Promise.allSettled([axiosServices.get(`/api/payment/${leaseId}/tenant-history`)]);
+        const [paymentsRes] = await Promise.allSettled([
+          axiosServices.get(`/api/payment/${leaseId}/tenant-history`, { headers: balanceRequestHeaders })
+        ]);
+        if (requestId !== paymentRequestId.current) return false;
         if (paymentsRes.status === 'fulfilled') {
           const data = paymentsRes.value.data?.data || paymentsRes.value.data || [];
           setPayments(Array.isArray(data) ? data : []);
         }
 
         // Rent collection (tenant-scoped)
+        let collection = null;
         try {
-          const rcRes = await axiosServices.get('/api/rent-collection/tenant/my-rent', { params: { leaseId } });
-          if (rcRes.data?.success) setRentCollection(rcRes.data.data);
+          const rcRes = await axiosServices.get('/api/rent-collection/tenant/my-rent', { params: { leaseId }, headers: balanceRequestHeaders });
+          if (rcRes.data?.success) collection = rcRes.data.data;
         } catch {
           // fallback
           try {
             const lease = leases.find((l) => l.id === leaseId);
             const landlordId = lease?.landlordId;
             if (landlordId) {
-              const rcRes = await axiosServices.get('/api/rent-collection', { params: { landlordId, leaseId, lifetime: false } });
-              if (rcRes.data?.success) setRentCollection(rcRes.data.data);
+              const rcRes = await axiosServices.get('/api/rent-collection', {
+                params: { landlordId, leaseId, lifetime: false }, headers: balanceRequestHeaders
+              });
+              if (rcRes.data?.success) collection = rcRes.data.data;
             }
-          } catch {
-            setRentCollection(null);
-          }
+          } catch { /* Keep the last loaded balance when both requests fail. */ }
         }
-      } catch {
-        setPayments([]);
+        if (requestId !== paymentRequestId.current) return false;
+        if (collection) setRentCollection(collection);
+        const records = collection?.rentRecords || collection?.RentRecords || [];
+        return Array.isArray(records) && records.some((record) => (record?.leaseId ?? record?.LeaseId) === leaseId);
       } finally {
-        setLoadingPayments(false);
+        if (requestId === paymentRequestId.current) setLoadingPayments(false);
       }
     },
     [leases]
@@ -205,40 +223,23 @@ export default function TenantPayments() {
   useEffect(() => {
     setHistoryPage(0);
     if (selectedLeaseId) fetchPaymentData(selectedLeaseId);
+    return () => { paymentRequestId.current += 1; };
   }, [selectedLeaseId, fetchPaymentData]);
 
-  useEffect(() => {
-    if (!selectedLeaseId) return undefined;
-    let active = true;
-    const leaseId = selectedLeaseId;
-    setCharges([]);
-    setChargeResultLeaseId(null);
-    setChargesError('');
-    setChargesLoading(true);
-    axiosServices.get(`/api/payment/${leaseId}/tenant-charges`)
-      .then((response) => { if (active) { setCharges(readChargesResponse(response.data)); setChargeResultLeaseId(leaseId); } })
-      .catch((err) => { if (active) setChargesError(err?.response?.data?.message || 'Charge information is unavailable.'); })
-      .finally(() => { if (active) setChargesLoading(false); });
-    return () => { active = false; };
-  }, [selectedLeaseId, chargeRefresh]);
-
-  const refreshBalances = () => {
-    fetchPaymentData(selectedLeaseId);
-    setChargeRefresh((count) => count + 1);
-  };
+  const refreshBalances = useCallback(() => refreshLeaseBalances(
+    fetchPaymentData(selectedLeaseId),
+    refreshTenantCharges(() => fetchTenantCharges(chargeKey), { revalidate: false })
+  ), [chargeKey, fetchPaymentData, refreshTenantCharges, selectedLeaseId]);
 
   // Refetch after payment modal closes
   useEffect(() => {
     if (wasModalOpen.current && !modal.openPayment && selectedLeaseId) {
-      const timer = setTimeout(() => {
-        fetchPaymentData(selectedLeaseId);
-        setChargeRefresh((count) => count + 1);
-      }, 300);
+      const timer = setTimeout(refreshBalances, 300);
       wasModalOpen.current = false;
       return () => clearTimeout(timer);
     }
     if (modal.openPayment) wasModalOpen.current = true;
-  }, [modal.openPayment, selectedLeaseId, fetchPaymentData]);
+  }, [modal.openPayment, selectedLeaseId, refreshBalances]);
 
   // Summary stats
   const summary = useMemo(() => {
@@ -340,7 +341,7 @@ export default function TenantPayments() {
   };
 
   const openPaymentForFee = (charge) => {
-    if (!canInvoke || !selectedLease || chargesLoading || chargesError || chargeResultLeaseId !== selectedLease.id) return;
+    if (!canInvoke || !selectedLease || chargesLoading || chargesError) return;
     const current = charges.find((row) => row.chargeId === charge.chargeId);
     const selection = feeCheckoutSelection(current);
     if (!selection) return; // Invalid fee selectors must never fall back to rent.
@@ -508,12 +509,13 @@ export default function TenantPayments() {
               </Paper>
 
               <LeaseChargeList
-                charges={chargeResultLeaseId === selectedLeaseId ? charges : []}
+                key={selectedLeaseId}
+                charges={chargesError ? [] : charges}
                 rentBalance={loadingPayments ? null : summary.amountDue}
                 rentBalanceLoading={loadingPayments}
-                loading={chargesLoading || (chargeResultLeaseId !== selectedLeaseId && !chargesError)}
-                error={chargeResultLeaseId === selectedLeaseId || !chargesLoading ? chargesError : ''}
-                onRetry={refreshBalances}
+                loading={chargesLoading}
+                error={chargesError ? 'Charge information is unavailable.' : ''}
+                onRetry={chargeKey ? refreshBalances : undefined}
                 onPayFee={openPaymentForFee}
                 canPayFee={canInvoke && !chargesLoading && !chargesError}
               />
@@ -780,7 +782,7 @@ export default function TenantPayments() {
           open={modal.openPayment}
           rent={modal.selectedRent}
           onClose={modal.closePaymentModal}
-          onSuccess={() => { fetchPaymentData(selectedLeaseId); setChargeRefresh((count) => count + 1); }}
+          onSuccess={refreshBalances}
           defaultAmount={selectedLease?.rentAmount}
         />
       )}

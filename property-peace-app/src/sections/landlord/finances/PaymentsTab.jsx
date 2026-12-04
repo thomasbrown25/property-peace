@@ -41,7 +41,7 @@ import {
 } from 'utils/paymentsTab';
 import PaymentRow from './PaymentRow';
 import LeaseChargeList from 'components/payments/LeaseChargeList';
-import { leaseChargeOptions, readChargesResponse, readLeaseRentBalance } from 'utils/leaseCharges';
+import { leaseChargeOptions, readChargesResponse, readLeaseRentBalance, refreshLeaseBalances } from 'utils/leaseCharges';
 
 const PAGE_SIZE = 10;
 const PAYMENT_SORT_OPTIONS = [
@@ -90,14 +90,14 @@ const errorMessage = (error) => {
 
 const fetchLeaseCharges = async ([, organizationId, leaseId]) => {
   const { data } = await axiosServices.get(`/api/payment/${leaseId}/charges`, {
-    headers: { 'X-Organization-Id': String(organizationId) }
+    headers: { 'X-Organization-Id': String(organizationId), 'Cache-Control': 'no-cache, no-store' }
   });
   return readChargesResponse(data);
 };
 
 const fetchRentBalance = async ([, organizationId, leaseId, propertyId]) => {
   const { data } = await axiosServices.get('/api/rent-collection', {
-    headers: { 'X-Organization-Id': String(organizationId) },
+    headers: { 'X-Organization-Id': String(organizationId), 'Cache-Control': 'no-cache, no-store' },
     params: { propertyId, leaseId }
   });
   return readLeaseRentBalance(data, leaseId);
@@ -112,10 +112,13 @@ export default function PaymentsTab({
   sharedTo,
   mutationVersion,
   onMutation,
+  onPaymentSaved,
   registrationKey,
   registerExport,
   payments = [],
+  hasPaymentsSnapshot,
   loading,
+  refreshing,
   error,
   onRetry
 }) {
@@ -139,16 +142,18 @@ export default function PaymentsTab({
   const leaseOptions = useMemo(() => leaseChargeOptions(properties, propertyId, unitId), [properties, propertyId, unitId]);
   const [chargeLeaseId, setChargeLeaseId] = useState(null);
   const selectedLease = leaseOptions.find((lease) => String(lease.id) === String(chargeLeaseId)) ?? leaseOptions[0];
-  const balanceScope = selectedLease && organizationId && [organizationId, selectedLease.id, selectedLease.propertyId, mutationVersion];
+  const balanceScope = selectedLease && organizationId ? [organizationId, selectedLease.id, selectedLease.propertyId, mutationVersion] : null;
+  const rentKey = balanceScope && ['finances-lease-rent', ...balanceScope];
+  const chargesKey = balanceScope && ['finances-lease-charges', ...balanceScope];
   const { data: charges = [], error: chargesError, isLoading: chargesLoading, isValidating: chargesRefreshing, mutate: refreshCharges } =
-    useSWR(balanceScope && ['finances-lease-charges', ...balanceScope], fetchLeaseCharges, { revalidateOnFocus: false });
+    useSWR(chargesKey, fetchLeaseCharges, { revalidateOnFocus: false });
   const { data: rentBalance, error: rentError, isLoading: rentLoading, isValidating: rentRefreshing, mutate: refreshRent } =
-    useSWR(balanceScope && ['finances-lease-rent', ...balanceScope], fetchRentBalance, { revalidateOnFocus: false });
+    useSWR(rentKey, fetchRentBalance, { revalidateOnFocus: false });
 
-  const refreshBalances = () => {
-    void refreshRent();
-    void refreshCharges();
-  };
+  const refreshBalances = balanceScope ? () => refreshLeaseBalances(
+    refreshRent(() => fetchRentBalance(rentKey), { revalidate: false }),
+    refreshCharges(() => fetchLeaseCharges(chargesKey), { revalidate: false })
+  ) : undefined;
 
   const scopeChanged = previousScopeKeyRef.current !== scopeKey;
   const requestedPage = scopeChanged ? 1 : page;
@@ -187,15 +192,15 @@ export default function PaymentsTab({
   const exportState = useMemo(() => ({
     label: 'Export payments',
     onExport: exportFilteredRows,
-    disabled: loading || Boolean(error) || filteredPayments.length === 0,
-    disabledReason: loading
+    disabled: loading || refreshing || Boolean(error) || filteredPayments.length === 0,
+    disabledReason: loading || refreshing
       ? 'Payments are still loading.'
       : error
         ? 'Payment records are unavailable.'
         : filteredPayments.length === 0
           ? 'There are no payments to export.'
           : ''
-  }), [error, exportFilteredRows, filteredPayments.length, loading]);
+  }), [error, exportFilteredRows, filteredPayments.length, loading, refreshing]);
   useLayoutEffect(() => registerExport('payments', registrationKey, exportState), [exportState, registerExport, registrationKey]);
 
   const sharedPeriodOptions = useMemo(() => [{
@@ -269,6 +274,7 @@ export default function PaymentsTab({
             </Select>
           </FormControl>
           <LeaseChargeList
+            key={balanceScope?.join(':')}
             charges={chargesError ? [] : charges}
             rentBalance={rentError ? null : rentBalance}
             rentBalanceLoading={rentLoading}
@@ -313,18 +319,24 @@ export default function PaymentsTab({
         data-testid="finance-payment-table"
         sx={{ ...tableStyles.container, minHeight: 300 }}
       >
+      {refreshing && <Typography role="status" variant="body2" color="text.secondary" sx={{ px: 2, py: 1 }}>
+        Updating payment records…
+      </Typography>}
+      {!loading && error && (
+        <Box sx={{ p: 2 }}>
+          <Alert severity="warning" action={<Button color="inherit" onClick={onRetry}>Try again</Button>}>
+            <Typography fontWeight={700}>
+              {hasPaymentsSnapshot ? 'Payment records could not be refreshed' : 'Payment records could not be loaded'}
+            </Typography>
+            {hasPaymentsSnapshot ? 'Showing the last loaded records. ' : ''}{errorMessage(error)}
+          </Alert>
+        </Box>
+      )}
       {loading ? (
         <Box role="status" aria-live="polite" aria-label="Loading payment records" sx={{ minHeight: 280, display: 'grid', placeItems: 'center' }}>
           <CircularProgress />
         </Box>
-      ) : error ? (
-        <Box sx={{ p: 2 }}>
-          <Alert severity="warning" action={<Button color="inherit" onClick={onRetry}>Try again</Button>}>
-            <Typography fontWeight={700}>Payment records could not be loaded</Typography>
-            {errorMessage(error)} This is not confirmation that there are no payments in the selected scope.
-          </Alert>
-        </Box>
-      ) : visiblePayments.length === 0 ? (
+      ) : error && !hasPaymentsSnapshot ? null : visiblePayments.length === 0 ? (
         <Box role="status" aria-live="polite" sx={{ px: 3, py: 7, textAlign: 'center' }}>
           <Avatar sx={{ width: 52, height: 52, mx: 'auto', bgcolor: alpha(theme.palette.success.main, 0.1), color: 'success.main' }}><AppIcon name="dollarCircle" /></Avatar>
           <Typography variant="h6" sx={{ mt: 1.5 }}>
@@ -354,7 +366,7 @@ export default function PaymentsTab({
         </>
       )}
 
-      {!loading && !error && totalPages > 1 && (
+      {!loading && totalPages > 1 && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="space-between" alignItems="center" sx={{ p: 2, borderTop: `1px solid ${alpha(theme.palette.divider, 0.14)}` }}>
           <Typography sx={{ fontSize: '0.78rem', color: 'text.secondary' }}>
             Showing {(selection.page - 1) * PAGE_SIZE + 1}–{Math.min(selection.page * PAGE_SIZE, totalCount)} of {totalCount}
@@ -368,7 +380,7 @@ export default function PaymentsTab({
         payment={editPayment}
         open={Boolean(editPayment)}
         onClose={() => setEditPayment(null)}
-        onUpdateSuccess={onMutation}
+        onUpdateSuccess={onPaymentSaved}
       />
       <Dialog open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Delete payment</DialogTitle>
@@ -402,10 +414,13 @@ PaymentsTab.propTypes = {
   sharedTo: PropTypes.string.isRequired,
   mutationVersion: PropTypes.number,
   onMutation: PropTypes.func.isRequired,
+  onPaymentSaved: PropTypes.func.isRequired,
   registrationKey: PropTypes.string.isRequired,
   registerExport: PropTypes.func.isRequired,
   payments: PropTypes.arrayOf(PropTypes.object).isRequired,
+  hasPaymentsSnapshot: PropTypes.bool.isRequired,
   loading: PropTypes.bool.isRequired,
+  refreshing: PropTypes.bool,
   error: PropTypes.oneOfType([PropTypes.string, PropTypes.array, PropTypes.object]),
   onRetry: PropTypes.func.isRequired
 };

@@ -83,8 +83,10 @@ public sealed class WrenSourceProvenanceTests
     [InlineData("Is there any overdue rent for this property?", 1275, true, false)]
     [InlineData("Is rent overdue at 2325 W Arbors Dr?", 1275, false, true)]
     [InlineData("Does 2325 W Arbors Dr have overdue rent?", 1275, false, true)]
+    [InlineData("How much rent is overdue for TEST QA House?", 5700, false, true, "TEST QA House")]
+    [InlineData("How much rent is overdue for TEST QA House?", 0, false, true, "TEST QA House")]
     public async Task Chat_OverdueRentStatusRequest_UsesCanonicalRentCollection(
-        string question, int overdueAmount, bool usePageProperty, bool namesProperty)
+        string question, int overdueAmount, bool usePageProperty, bool namesProperty, string propertyName = "2325 W Arbors Dr")
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -93,7 +95,7 @@ public sealed class WrenSourceProvenanceTests
             Id = 101,
             OrganizationId = OrganizationId,
             LandlordId = UserId,
-            Name = "2325 W Arbors Dr",
+            Name = propertyName,
             StreetAddress = "2325 W Arbors Dr"
         });
         db.SaveChanges();
@@ -101,7 +103,7 @@ public sealed class WrenSourceProvenanceTests
         var properties = new Mock<IPropertyRepository>(MockBehavior.Strict);
         if (namesProperty)
             properties.Setup(repository => repository.GetPropertiesByOrganizationId(OrganizationId)).ReturnsAsync(
-                [new() { Id = 101, OrganizationId = OrganizationId, Name = "2325 W Arbors Dr", StreetAddress = "2325 W Arbors Dr" }]);
+                [new() { Id = 101, OrganizationId = OrganizationId, Name = propertyName, StreetAddress = "2325 W Arbors Dr" }]);
         var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
         var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
         var model = new Mock<IOpenAIService>(MockBehavior.Strict);
@@ -115,8 +117,8 @@ public sealed class WrenSourceProvenanceTests
                 [
                     new()
                     {
-                        LeaseId = 501, PropertyId = 101, PropertyName = "2325 W Arbors Dr", UnitName = "Unit 1",
-                        RentDue = 1500m, RentDueIsOverdue = overdueAmount > 0, OverdueAmount = overdueAmount
+                        LeaseId = 501, PropertyId = 101, PropertyName = propertyName, UnitName = "Unit 1",
+                        RentDue = Math.Max(1500m, overdueAmount), RentDueIsOverdue = overdueAmount > 0, OverdueAmount = overdueAmount
                     }
                 ]
             }));
@@ -133,19 +135,43 @@ public sealed class WrenSourceProvenanceTests
         var data = result.Data!;
         if (overdueAmount > 0)
         {
-            data.Content.Should().ContainAll("2325 W Arbors Dr", "$1,275");
-            data.VoiceReply.Should().Contain("$1,275");
-            data.Items.Should().ContainSingle(item => item.Title == "2325 W Arbors Dr" && item.Value == "$1,275");
+            var amount = "$" + overdueAmount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+            data.Content.Should().ContainAll(propertyName, amount);
+            data.VoiceReply.Should().Contain(amount);
+            data.Items.Should().ContainSingle(item => item.Title == propertyName && item.Value == amount);
         }
         else
         {
-            data.Content.Should().Contain("have overdue rent right now");
+            if (scopedProperty.HasValue)
+                data.Content.Should().Be($"{propertyName} has no overdue rent right now.");
+            else
+                data.Content.Should().Contain("have overdue rent right now");
             data.Content.Should().NotContain("$1,500");
             data.Items.Should().BeEmpty();
         }
         data.Metrics.Should().ContainEquivalentOf(new WrenMetricDto { Label = "Overdue leases", Value = overdueAmount > 0 ? "1" : "0" });
         data.Metrics.Should().ContainEquivalentOf(new WrenMetricDto { Label = "Total overdue", Value = $"{overdueAmount}.00", Money = true });
         data.Sources.Should().ContainSingle(source => source.Kind == "rent-collection" && source.WorkflowRoute == "/landlord/leases?view=overdue");
+        if (scopedProperty.HasValue)
+        {
+            var reopened = await service.GetConversationAsync(OrganizationId, UserId, data.ConversationId);
+            reopened.Data!.Messages.Last().Content.Should().Be(data.Content);
+        }
+
+        var membership = await db.OrganizationMembers.SingleAsync();
+        membership.Role = "Unknown";
+        await db.SaveChangesAsync();
+
+        var restricted = await service.GetConversationAsync(OrganizationId, UserId, data.ConversationId);
+        var restrictedReply = restricted.Data!.Messages.Last();
+        restrictedReply.Content.Should().Be("This rent status is no longer available to you.");
+        restrictedReply.Metrics.Should().BeEmpty();
+        restrictedReply.Items.Should().BeEmpty();
+        restrictedReply.Sources.Should().BeEmpty();
+
+        var summaries = await service.ListConversationsAsync(OrganizationId, UserId);
+        summaries.Data!.Single().LastMessagePreview.Should().Be("Rent status reply");
+
         rentCollection.Verify(source => source.GetRentCollection(OrganizationId, scopedProperty, null, true, null), Times.Once);
         model.VerifyNoOtherCalls();
         leases.VerifyNoOtherCalls();
@@ -1139,7 +1165,8 @@ public sealed class WrenSourceProvenanceTests
         });
 
         result.Success.Should().BeTrue(result.Message);
-        result.Data!.Sources.Should().ContainSingle(source => source.Kind == "rent-collection");
+        result.Data!.Content.Should().Be("Shannon House has no overdue rent right now.");
+        result.Data.Sources.Should().ContainSingle(source => source.Kind == "rent-collection");
         rentCollection.VerifyAll();
     }
 

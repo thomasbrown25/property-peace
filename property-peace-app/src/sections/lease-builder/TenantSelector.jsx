@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 import PropTypes from 'prop-types';
 
 // material-ui
@@ -35,6 +35,7 @@ import { getAllTenants } from 'store/tenant/tenant.action';
 import useFetchAllTenants from 'hooks/useFetchAllTenants';
 import { openSnackbar } from 'api/snackbar';
 import axiosServices from 'utils/axios';
+import { setupId } from './leaseSetup.mjs';
 
 // ==============================|| TENANT SELECTOR ||============================== //
 
@@ -46,8 +47,7 @@ export default function TenantSelector({
 }) {
   const dispatch = useDispatch();
   const { isLoading } = useFetchAllTenants(); // Ensure tenants are loaded and get loading state
-  const allTenants = useSelector(selectTenants) || [];
-  const [availableTenants, setAvailableTenants] = useState([]);
+  const allTenants = useSelector(selectTenants);
   const [error, setError] = useState(null);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -58,66 +58,21 @@ export default function TenantSelector({
     phoneNumber: ''
   });
 
-  useEffect(() => {
-    // Filter tenants to show only those who are not currently on a lease
-    // This includes: tenants with no lease, or tenants whose lease has ended
-    // Excludes: tenants with active leases or leases that haven't started yet
-    if (allTenants && allTenants.length > 0) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0); // Set to start of day for comparison
-      
-      const filtered = allTenants.filter(tenant => {
-        // Get lease info (handle both camelCase and PascalCase)
-        const leaseId = tenant.leaseId || tenant.LeaseId;
-        const leaseStartDate = tenant.leaseStartDate || tenant.LeaseStartDate;
-        const leaseEndDate = tenant.leaseEndDate || tenant.LeaseEndDate;
-        
-        // If tenant has no lease, include them
-        if (!leaseId) {
-          return true;
-        }
-        
-        // If no lease dates, exclude (shouldn't happen, but safety check)
-        if (!leaseStartDate || !leaseEndDate) {
-          return false;
-        }
-        
-        // Convert to Date objects for comparison
-        const startDate = new Date(leaseStartDate);
-        const endDate = new Date(leaseEndDate);
-        startDate.setHours(0, 0, 0, 0);
-        endDate.setHours(0, 0, 0, 0);
-        
-        // Include only if lease has ended (endDate < today)
-        // This excludes:
-        // - Active leases (startDate <= today && endDate >= today)
-        // - Future leases (startDate > today) - these are excluded because if startDate > today, then endDate > today too
-        return endDate < today;
-      });
-      
-      setAvailableTenants(filtered);
-    } else {
-      setAvailableTenants([]);
+  const availableTenants = useMemo(() => {
+    // Tenants can be included in more than one lease. Keep selected tenants visible
+    // while the organization list refreshes, without duplicating them in the picker.
+    const tenantsById = new Map();
+    for (const tenant of [...(allTenants || []), ...selectedTenants]) {
+      const id = setupId(tenant);
+      if (id && !tenantsById.has(id)) tenantsById.set(id, tenant);
     }
-  }, [allTenants]);
-
-  // Ensure selected tenants are always in availableTenants (for newly created tenants)
-  useEffect(() => {
-    if (selectedTenants && selectedTenants.length > 0) {
-      setAvailableTenants(prev => {
-        const existingIds = new Set(prev.map(t => t.id));
-        const missingTenants = selectedTenants.filter(t => t.id && !existingIds.has(t.id));
-        if (missingTenants.length > 0) {
-          return [...prev, ...missingTenants];
-        }
-        return prev;
-      });
-    }
-  }, [selectedTenants]);
+    return [...tenantsById.values()];
+  }, [allTenants, selectedTenants]);
+  const selectedTenantIds = selectedTenants.map(setupId);
 
   const handleTenantChange = (event) => {
     const value = event.target.value;
-    const selected = availableTenants.filter(t => value.includes(t.id));
+    const selected = availableTenants.filter((tenant) => value.includes(setupId(tenant)));
     onSelectTenants(selected);
   };
 
@@ -142,13 +97,13 @@ export default function TenantSelector({
     // Check if tenant with this email already exists (if email provided)
     if (inviteForm.email) {
       const emailToCheck = inviteForm.email.trim().toLowerCase();
-      const existingTenant = allTenants.find(
+      const existingTenant = allTenants?.find(
         t => t.email && t.email.toLowerCase() === emailToCheck
       );
 
       if (existingTenant) {
         // Tenant already exists - add them to selected tenants if not already selected
-        const isAlreadySelected = selectedTenants.some(t => t.id === existingTenant.id);
+        const isAlreadySelected = selectedTenantIds.includes(setupId(existingTenant));
         if (!isAlreadySelected) {
           const newSelectedTenants = [...selectedTenants, existingTenant];
           onSelectTenants(newSelectedTenants);
@@ -215,18 +170,8 @@ export default function TenantSelector({
         unitId: savedTenant.unitId || savedTenant.UnitId || unitId || null
       };
 
-      // Add the new tenant to availableTenants immediately so it shows in the Select
-      setAvailableTenants(prev => {
-        // Check if tenant already exists in the list
-        const exists = prev.some(t => t.id === tenantToAdd.id);
-        if (exists) {
-          return prev;
-        }
-        return [...prev, tenantToAdd];
-      });
-
       // Add tenant to selected tenants - this will make it show as selected
-      const isAlreadySelected = selectedTenants.some(t => t.id === tenantToAdd.id);
+      const isAlreadySelected = selectedTenantIds.includes(setupId(tenantToAdd));
       if (!isAlreadySelected) {
         const newSelectedTenants = [...selectedTenants, tenantToAdd];
         onSelectTenants(newSelectedTenants);
@@ -271,7 +216,7 @@ export default function TenantSelector({
         Select Tenants (Optional)
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Select one or more tenants for this lease agreement. You can skip this step and add tenants later.
+        Select one or more tenants for this lease. Tenants with existing leases can also be selected. You can add tenants later.
       </Typography>
 
       <Grid container spacing={3}>
@@ -281,14 +226,13 @@ export default function TenantSelector({
               <InputLabel>Select Tenants</InputLabel>
               <Select
                 multiple
-                value={selectedTenants.map(t => t.id)}
+                value={selectedTenantIds}
                 label="Select Tenants"
                 onChange={handleTenantChange}
                 renderValue={(selected) => (
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                     {selected.map((id) => {
-                      // First check selectedTenants, then availableTenants
-                      const tenant = selectedTenants.find(t => t.id === id) || availableTenants.find(t => t.id === id);
+                      const tenant = availableTenants.find((tenant) => setupId(tenant) === id);
                       return tenant ? (
                         <Chip key={id} label={`${tenant.firstname || tenant.Firstname || ''} ${tenant.lastname || tenant.Lastname || ''}`} size="small" />
                       ) : null;
@@ -300,11 +244,11 @@ export default function TenantSelector({
                   <MenuItem disabled>No tenants available in your organization</MenuItem>
                 ) : (
                   availableTenants.map((tenant) => (
-                    <MenuItem key={tenant.id} value={tenant.id}>
-                      <Checkbox checked={selectedTenants.some(t => t.id === tenant.id)} />
+                    <MenuItem key={setupId(tenant)} value={setupId(tenant)}>
+                      <Checkbox checked={selectedTenantIds.includes(setupId(tenant))} />
                       <ListItemText
-                        primary={`${tenant.firstname} ${tenant.lastname}`}
-                        secondary={tenant.email || tenant.phoneNumber}
+                        primary={`${tenant.firstname || tenant.Firstname || ''} ${tenant.lastname || tenant.Lastname || ''}`}
+                        secondary={tenant.email || tenant.Email || tenant.phoneNumber || tenant.PhoneNumber}
                       />
                     </MenuItem>
                   ))
@@ -330,7 +274,7 @@ export default function TenantSelector({
                   Selected Tenants ({selectedTenants.length})
                 </Typography>
                 {selectedTenants.map((tenant) => (
-                  <Typography key={tenant.id} variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+                  <Typography key={setupId(tenant)} variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
                     • {tenant.firstname} {tenant.lastname}
                     {tenant.email && ` (${tenant.email})`}
                   </Typography>

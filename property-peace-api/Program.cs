@@ -639,6 +639,7 @@ services.AddScoped<IScheduledNotificationService, ScheduledNotificationService>(
 services.AddScoped<brownstone_hub_api.Services.AnnouncementService.IAnnouncementService, brownstone_hub_api.Services.AnnouncementService.AnnouncementService>();
 services.AddScoped<IActivityService, ActivityService>();
 services.AddScoped<IExpenseService, ExpenseService>();
+services.AddScoped<brownstone_hub_api.Services.AccountExport.AccountExportService>();
 services.AddScoped<brownstone_hub_api.Services.MoneyCenter.IMoneyCenterDataSource, brownstone_hub_api.Services.MoneyCenter.EfMoneyCenterDataSource>();
 services.AddScoped<brownstone_hub_api.Services.MoneyCenter.IMoneyCenterService, brownstone_hub_api.Services.MoneyCenter.MoneyCenterService>();
 services.AddScoped<IVendorService, VendorService>();

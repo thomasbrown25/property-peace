@@ -1,3 +1,5 @@
+import { calendarLeaseMonths } from '../../utils/leaseTermProgress.js';
+
 // Operational lease fields only. Agreement clauses and completion flags belong to the agreement builder.
 export const readSetup = (object, key) => object?.[key] ?? object?.[key[0].toUpperCase() + key.slice(1)];
 export const setupId = (object) => Number(readSetup(object, 'id')) || null;
@@ -40,15 +42,13 @@ export function setupPayload(values, existing = null, organizationId = null) {
   }
   const { termType, ...fields } = values;
   const fixed = termType === 'fixed';
-  const start = new Date(`${values.startDate}T00:00:00Z`);
-  const end = fixed ? new Date(`${values.endDate}T00:00:00Z`) : null;
   const autoRenew = fixed && values.autoRenewLease;
   const payload = {
     ...preserved, ...fields, id: setupId(existing) || 0,
     organizationId: readSetup(existing, 'organizationId') ?? organizationId,
     propertyId: Number(values.propertyId), unitId: Number(values.unitId), name: values.name.trim() || null,
     startDate: `${values.startDate}T00:00:00`, endDate: fixed ? `${values.endDate}T00:00:00` : null,
-    leaseLength: fixed ? Math.max(1, (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth()) : -1,
+    leaseLength: fixed ? Math.max(1, calendarLeaseMonths(values.startDate, values.endDate) || 0) : -1,
     customDateSelected: fixed, isActive: readSetup(existing, 'isActive') ?? true,
     rentAmount: numeric(values.rentAmount), rentDueDay: Number(values.rentDueDay),
     depositAmount: numeric(values.depositAmount), petDepositAmount: numeric(values.petDepositAmount),

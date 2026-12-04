@@ -2,10 +2,11 @@ import { alpha, Box, Button, Chip, Divider, LinearProgress, Stack, Typography, u
 import { FileTextOutlined } from '@ant-design/icons';
 import MainCard from 'components/MainCard';
 import { useNavigate } from 'react-router-dom';
-import { format, parseISO, differenceInDays } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { formatCurrency } from 'utils/formatters';
 import { useDrawer } from 'contexts/DrawerContext';
 import { isStartedActiveLease } from 'utils/leaseStatus';
+import { getLeaseTermProgress } from 'utils/leaseTermProgress';
 import { darkModeActionButtonSx, propertyAccentCardSx } from './propertyAccentSx';
 
 export default function PropertyActiveLease({ property }) {
@@ -72,17 +73,11 @@ export default function PropertyActiveLease({ property }) {
   }, 0);
 
   // Progress
-  let progress = 0;
-  let monthsIn = 0;
-  let monthsRemaining = 0;
-  if (startDate && endDate && isActive) {
-    const total = differenceInDays(parseISO(endDate), parseISO(startDate));
-    const elapsed = differenceInDays(new Date(), parseISO(startDate));
-    progress = Math.min(100, Math.max(0, (elapsed / total) * 100));
-    const totalMonths = leaseLength || Math.round(total / 30);
-    monthsIn = Math.floor((elapsed / total) * totalMonths);
-    monthsRemaining = Math.max(0, totalMonths - monthsIn);
-  }
+  const term = isActive ? getLeaseTermProgress(lease) : null;
+  const progress = term?.progress || 0;
+  const monthsIn = term?.current || 0;
+  const monthsRemaining = Math.max(0, (term?.total || 0) - monthsIn);
+  const displayLeaseLength = term?.total || leaseLength;
 
   return (
     <MainCard
@@ -105,8 +100,8 @@ export default function PropertyActiveLease({ property }) {
         {endDate ? format(parseISO(endDate), 'MMM d, yyyy') : '—'}
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ mb: 1.5, display: 'block', fontSize: '0.78rem' }}>
-        {leaseLength ? `${leaseLength} month term` : ''}
-        {leaseLength && ` · auto-renew ${autoRenew ? 'on' : 'off'}`}
+        {displayLeaseLength ? `${displayLeaseLength} month term` : ''}
+        {displayLeaseLength && ` · auto-renew ${autoRenew ? 'on' : 'off'}`}
       </Typography>
 
       {/* Progress bar */}

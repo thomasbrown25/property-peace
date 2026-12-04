@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
+import { calendarLeaseMonths } from 'utils/leaseTermProgress';
 import {
   Box,
   Container,
@@ -240,10 +241,7 @@ export default function LeaseSpecificsPage({ embedded = false, onSaved } = {}) {
 
       let calculatedLeaseLength = null;
       if (leaseTermType === 'fixed-term' && startDate && endDate) {
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        const monthsDiff = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-        calculatedLeaseLength = monthsDiff > 0 ? monthsDiff : null;
+        calculatedLeaseLength = calendarLeaseMonths(startDate, endDate);
       }
 
       const renewalLeaseLength = calculatedLeaseLength ?? lease?.autoRenewLeaseLength ?? lease?.AutoRenewLeaseLength ?? lease?.leaseLength ?? lease?.LeaseLength ?? 12;
@@ -369,10 +367,7 @@ export default function LeaseSpecificsPage({ embedded = false, onSaved } = {}) {
       // Calculate lease length in months for fixed-term leases
       let calculatedLeaseLength = null;
       if (leaseTermType === 'fixed-term' && startDate && endDate) {
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        const monthsDiff = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-        calculatedLeaseLength = monthsDiff > 0 ? monthsDiff : null;
+        calculatedLeaseLength = calendarLeaseMonths(startDate, endDate);
       }
       const renewalLeaseLength = calculatedLeaseLength ?? lease?.autoRenewLeaseLength ?? lease?.AutoRenewLeaseLength ?? lease?.leaseLength ?? lease?.LeaseLength ?? 12;
 

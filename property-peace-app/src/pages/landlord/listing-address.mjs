@@ -1,17 +1,19 @@
+import { parseGoogleAddressComponents } from '../../utils/googleAddress.mjs';
+
 // Google Places returns longText/shortText (new API) or long_name/short_name (legacy API).
 export function parseListingAddress(place) {
-  const components = place?.addressComponents || [];
+  const components = place?.addressComponents || place?.address_components || [];
   const find = (type, short = false) => {
     const item = components.find((part) => part.types?.includes(type));
     return (short ? item?.shortText ?? item?.short_name : item?.longText ?? item?.long_name) || '';
   };
-  const postalCode = find('postal_code');
+  const parsed = parseGoogleAddressComponents(components, place?.formattedAddress ?? place?.formatted_address);
   return {
-    streetAddress: [find('street_number'), find('route')].filter(Boolean).join(' '),
+    streetAddress: parsed.streetAddress,
     unit: find('subpremise'),
-    city: find('locality') || find('postal_town') || find('sublocality_level_1'),
-    state: find('administrative_area_level_1', true),
-    zipCode: postalCode.match(/^\d{5}/)?.[0] || postalCode,
+    city: parsed.city,
+    state: parsed.state,
+    zipCode: parsed.zipCode.match(/^\d{5}/)?.[0] || parsed.zipCode,
     country: find('country', true)
   };
 }

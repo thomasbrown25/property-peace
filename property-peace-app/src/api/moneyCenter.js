@@ -1,14 +1,15 @@
 import axiosServices from 'utils/axios';
 
 const ROOT = '/api/money-center';
+const freshReadHeaders = { 'Cache-Control': 'no-cache, no-store' };
 const unwrap = (response) => response?.data?.data ?? response?.data;
 const contractParams = ({ from, to, propertyId, unitId, upcomingDays }) => ({
   from, to, ...(propertyId ? { propertyId } : {}), ...(unitId ? { unitId } : {}), upcomingDays
 });
 
 export const moneyCenterAPI = {
-  overview: (params, signal) => axiosServices.get(ROOT, { params: contractParams(params), signal }).then(unwrap),
-  items: (params, signal) => axiosServices.get(`${ROOT}/items`, { params: { ...contractParams(params), limit: 1000 }, signal }).then(unwrap),
+  overview: (params, signal) => axiosServices.get(ROOT, { params: contractParams(params), signal, headers: freshReadHeaders }).then(unwrap),
+  items: (params, signal) => axiosServices.get(`${ROOT}/items`, { params: { ...contractParams(params), limit: 1000 }, signal, headers: freshReadHeaders }).then(unwrap),
   export: (params) => axiosServices.get(`${ROOT}/export`, { params: contractParams(params), responseType: 'blob' })
 };
 

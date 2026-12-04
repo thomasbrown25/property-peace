@@ -66,3 +66,13 @@ test('implicit create idempotency keys do not cross organization scopes', async 
   assert.equal(headers[0]['Idempotency-Key'], 'generated-1');
   assert.equal(headers[1]['Idempotency-Key'], 'generated-2');
 });
+
+test('maintenance lists show each request ID once and retain separate requests with matching details', async () => {
+  const first = { id: 14, title: 'Leak', description: 'Under the sink' };
+  const second = { ...first, id: 15 };
+  const { maintenanceWorkflowAPI } = await workflowWith({
+    get: async () => ({ data: { data: [first, { ...first, id: '14' }, second] } })
+  });
+
+  assert.deepEqual(await maintenanceWorkflowAPI.list(), [first, second]);
+});

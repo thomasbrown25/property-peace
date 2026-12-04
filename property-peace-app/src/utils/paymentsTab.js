@@ -32,6 +32,26 @@ export function buildPaymentEditPayload(values, originalPaymentDate) {
   };
 }
 
+export function applySavedPayment(payments, savedPayment) {
+  const id = getPaymentId(savedPayment);
+  if (id == null) return payments;
+
+  return payments.map((payment) => {
+    if (String(getPaymentId(payment)) !== String(id)) return payment;
+
+    // The edit response doesn't load every display relation used by the ledger.
+    const updated = { ...payment };
+    for (const field of ['amount', 'paymentDate', 'method', 'reference', 'depositId']) {
+      const legacyField = field[0].toUpperCase() + field.slice(1);
+      if (Object.hasOwn(savedPayment, field) || Object.hasOwn(savedPayment, legacyField)) {
+        updated[field] = Object.hasOwn(savedPayment, field) ? savedPayment[field] : savedPayment[legacyField];
+        delete updated[legacyField];
+      }
+    }
+    return updated;
+  });
+}
+
 export function buildFinancesPaymentRequestScope(propertyId, unitId) {
   const params = {
     ...(propertyId ? { propertyId } : {}),
@@ -122,9 +142,15 @@ export const parsePaymentTimestamp = (value) => {
 
 const paymentTimestamp = (payment) => parsePaymentTimestamp(readPayment(payment, 'paymentDate', 'PaymentDate'));
 
-const isInSharedScope = (payment, { propertyId, unitId, from, to }) => {
+const isInPaymentLocation = (payment, { propertyId, unitId }) => {
   if (propertyId && Number(readPayment(payment, 'propertyId', 'PropertyId')) !== Number(propertyId)) return false;
   if (unitId && Number(readPayment(payment, 'unitId', 'UnitId')) !== Number(unitId)) return false;
+  return true;
+};
+
+const isInSharedScope = (payment, scope) => {
+  if (!isInPaymentLocation(payment, scope)) return false;
+  const { from, to } = scope;
   const fromTimestamp = Date.parse(from || '');
   const toTimestamp = Date.parse(to || '');
   if (Number.isNaN(fromTimestamp) && Number.isNaN(toTimestamp)) return true;
@@ -134,6 +160,26 @@ const isInSharedScope = (payment, { propertyId, unitId, from, to }) => {
   if (!Number.isNaN(toTimestamp) && timestamp >= toTimestamp) return false;
   return true;
 };
+
+export function getAdjacentPaymentDates(payments, scope) {
+  const from = Date.parse(scope.from);
+  const to = Date.parse(scope.to);
+  let earlier = -Infinity;
+  let later = Infinity;
+
+  for (const payment of list(payments)) {
+    if (!isInPaymentLocation(payment, scope)) continue;
+    const timestamp = paymentTimestamp(payment);
+    if (timestamp === null) continue;
+    if (timestamp < from) earlier = Math.max(earlier, timestamp);
+    if (timestamp >= to) later = Math.min(later, timestamp);
+  }
+
+  return {
+    earlier: Number.isFinite(earlier) ? new Date(earlier).toISOString().slice(0, 10) : null,
+    later: Number.isFinite(later) ? new Date(later).toISOString().slice(0, 10) : null
+  };
+}
 
 const searchText = (payment) => [
   getPaymentTitle(payment),

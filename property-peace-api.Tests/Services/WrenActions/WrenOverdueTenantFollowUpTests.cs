@@ -98,7 +98,7 @@ public sealed class WrenOverdueTenantFollowUpTests
             ClientRequestId = "late-rent-offer", Message = "Which tenants are behind on rent?", PropertyId = propertyId
         });
         first.Success.Should().BeTrue();
-        first.Data!.Content.Should().Be("None of your tenants are behind on rent.");
+        first.Data!.Content.Should().Be("Edgemont has no tenants behind on rent right now.");
         first.Data.FollowUpQuestion.Should().Be(RecentLateRentQuestion);
 
         var accepted = await service.ChatAsync(OrganizationId, UserId, new()

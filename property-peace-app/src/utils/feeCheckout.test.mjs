@@ -54,7 +54,8 @@ test('tenant fee action is scoped, gate-checked and ledger refreshed after submi
   const modal = await source('../components/drawers/PaymentModal.jsx');
   assert.match(tenant, /onPayFee=\{openPaymentForFee\}/);
   assert.match(tenant, /if \(!canInvoke\) return/);
-  assert.match(tenant, /setChargeRefresh\(\(count\) => count \+ 1\)/);
+  assert.match(tenant, /onSuccess=\{refreshBalances\}/);
+  assert.match(tenant, /refreshLeaseBalances\(\s*fetchPaymentData\(selectedLeaseId\),\s*refreshTenantCharges/);
   assert.match(list, /onPayFee && charge\.canPayFee/);
   assert.match(modal, /feeIntentPayload/);
   // Once an intent exists, the fee amount must remain the original idempotent attempt.

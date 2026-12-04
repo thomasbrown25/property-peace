@@ -12,6 +12,11 @@ export function readChargesResponse(response) {
   return charges;
 }
 
+export async function refreshLeaseBalances(rentRequest, chargesRequest) {
+  const [rent, charges] = await Promise.allSettled([rentRequest, chargesRequest]);
+  return rent.status === 'fulfilled' && rent.value !== false && charges.status === 'fulfilled';
+}
+
 export function readLeaseRentBalance(response, leaseId) {
   const records = response?.success === true ? response.data?.rentRecords : null;
   const lease = Array.isArray(records) ? records.find((record) => String(record?.leaseId) === String(leaseId)) : null;

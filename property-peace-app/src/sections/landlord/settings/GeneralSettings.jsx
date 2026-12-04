@@ -23,6 +23,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { getSettings, saveSettings } from 'store/user/user.action';
 import { selectUserSettings } from 'store/user/user.selector';
 import { openSnackbar } from 'api/snackbar';
+import { accountExportAPI, downloadAccountExport } from 'api/accountExport';
 import { buildTimezoneOptions, DEFAULT_TIMEZONE, getBrowserTimezone } from 'utils/browserTimezone';
 
 // ==============================|| GENERAL SETTINGS ||============================== //
@@ -33,6 +34,7 @@ export default function GeneralSettings() {
   const userSettings = useSelector(selectUserSettings);
   
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [success, setSuccess] = useState(false);
   const validLanguages = ['en', 'fr', 'ro', 'zh'];
   const getDefaultLanguage = () => {
@@ -130,9 +132,29 @@ export default function GeneralSettings() {
     await handleChange('language', lang);
   };
 
-  const handleExportData = () => {
-    // TODO: Implement data export functionality
-    alert('Data export functionality will be implemented here');
+  const handleExportData = async () => {
+    try {
+      setExporting(true);
+      const response = await accountExportAPI.export(settings.exportFormat);
+      downloadAccountExport(response, settings.exportFormat);
+      openSnackbar({
+        open: true,
+        message: 'Your data export is downloading.',
+        variant: 'alert',
+        alert: { color: 'success' }
+      });
+    } catch (error) {
+      openSnackbar({
+        open: true,
+        message: error?.status === 403
+          ? 'You need owner or manager access to export this organization’s data.'
+          : 'Could not export your data. Please try again.',
+        variant: 'alert',
+        alert: { color: 'error' }
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const timezones = buildTimezoneOptions(settings.timezone || DEFAULT_TIMEZONE);
@@ -259,16 +281,17 @@ export default function GeneralSettings() {
                 Export Data
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Download a copy of your account data including properties, tenants, leases, and financial records.
+                Download properties, units, tenants, leases, payments, expenses, deposits, and lease fees for your active organization.
               </Typography>
-              <FormControl fullWidth sx={{ mb: 2 }}>
-                <InputLabel>Export Format</InputLabel>
+              <FormControl fullWidth disabled={exporting} sx={{ mb: 2 }}>
+                <InputLabel id="account-export-format-label">Export Format</InputLabel>
                 <Select
+                  labelId="account-export-format-label"
                   value={settings.exportFormat}
                   onChange={(e) => handleChange('exportFormat', e.target.value)}
                   label="Export Format"
                 >
-                  <MenuItem value="csv">CSV</MenuItem>
+                  <MenuItem value="csv">CSV (.zip)</MenuItem>
                   <MenuItem value="excel">Excel (.xlsx)</MenuItem>
                   <MenuItem value="json">JSON</MenuItem>
                 </Select>
@@ -277,8 +300,10 @@ export default function GeneralSettings() {
                 variant="outlined"
                 startIcon={<DownloadOutlined />}
                 onClick={handleExportData}
+                disabled={exporting}
+                aria-busy={exporting}
               >
-                Export Data
+                {exporting ? 'Preparing Export...' : 'Export Data'}
               </Button>
             </Box>
 

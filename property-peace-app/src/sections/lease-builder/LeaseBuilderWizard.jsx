@@ -32,6 +32,7 @@ import useFetchProperties from 'hooks/useFetchProperties';
 import LeaseCreatedSuccessDialog from 'components/dialogs/LeaseCreatedSuccessDialog';
 import { getActiveOrganizationId } from 'utils/impersonationSession';
 import { leaseTermError } from 'utils/successorLease.mjs';
+import { calendarLeaseMonths } from 'utils/leaseTermProgress';
 
 // ==============================|| LEASE BUILDER WIZARD ||============================== //
 
@@ -157,13 +158,7 @@ export default function LeaseBuilderWizard({ leaseId, onComplete, initialPropert
         }
       }
 
-      // Calculate lease length in months (default to 12 if dates not provided)
-      let monthsDiff = 12;
-      if (leaseTerms.startDate && leaseTerms.endDate) {
-        const start = new Date(leaseTerms.startDate);
-        const end = new Date(leaseTerms.endDate);
-        monthsDiff = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-      }
+      const monthsDiff = calendarLeaseMonths(leaseTerms.startDate, leaseTerms.endDate) || 12;
       
       const state = store.getState();
       const currentOrganizationId = getActiveOrganizationId(state?.auth?.user) || selectedProperty?.organizationId;
@@ -179,7 +174,7 @@ export default function LeaseBuilderWizard({ leaseId, onComplete, initialPropert
         DepositAmount: leaseTerms.securityDeposit || 0,
         RentDueDay: leaseTerms.rentDueDay || 1,
         RentFrequency: 'Monthly',
-        LeaseLength: monthsDiff || 12,
+        LeaseLength: monthsDiff,
         CustomDateSelected: !!(leaseTerms.startDate && leaseTerms.endDate),
         IsActive: true,
         MarkPastPaymentsAsPaid: leaseTerms.markPastPaymentsAsPaid || false,

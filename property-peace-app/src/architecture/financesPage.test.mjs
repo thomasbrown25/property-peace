@@ -96,6 +96,21 @@ test('Payments offers a bookmarkable Stripe transactions view alongside the exis
   assert.match(page, /if \(showStripeTransactions\) \{[\s\S]*?disabled: true,[\s\S]*?Select Payment ledger to export payment records/);
   assert.match(settings, /if \(requestedTab === 'transactions'\) \{\s*return <Navigate to=\{buildLegacyOnlinePaymentsRedirect\(searchParams\)\} replace \/>/);
 });
+
+test('payment save replaces the recorded row immediately and revalidates the totals', async () => {
+  const [page, tab, drawer, hook, api] = await Promise.all([
+    source('pages/landlord/finances.jsx'), source('sections/landlord/finances/PaymentsTab.jsx'),
+    source('components/drawers/PaymentEditDrawer.jsx'), source('hooks/useFinancesPayments.js'), source('api/moneyCenter.js')
+  ]);
+
+  assert.match(drawer, /const \{ data: savedPayment \} = await axios\.put/);
+  assert.match(drawer, /onUpdateSuccess\?\.\(savedPayment\)/);
+  assert.match(tab, /onUpdateSuccess=\{onPaymentSaved\}/);
+  assert.match(page, /paymentsData\.applyEdit\(savedPayment\);\s*drawer\.notifyFinanceMutation\(\);/);
+  assert.match(page, /<PaymentsTab[\s\S]*?onPaymentSaved=\{handlePaymentSaved\}[\s\S]*?loading=\{\(paymentsData\.loading \|\| paymentsScopeChanged\) && !paymentsData\.hasPaymentsSnapshot\}/);
+  assert.match(hook, /headers:\s*\{ 'Cache-Control': 'no-cache, no-store' \}/);
+  assert.match(api, /'Cache-Control': 'no-cache, no-store'/);
+});
 test('Needs review renders and exports real review records without fabricating bank connection rows', async () => {
   const [page, review] = await Promise.all([
     source('pages/landlord/finances.jsx'),
@@ -296,8 +311,8 @@ test('Payments keeps the complete editable list while the page owns its one shar
   assert.match(page, /<PaymentsTab/);
   assert.match(page, /<PaymentsTab[\s\S]*?unitId=\{scopedQuery\.unitId\}/);
   assert.match(page, /payments=\{paymentsData\.payments\}/);
-  assert.match(page, /loading=\{paymentsData\.loading/);
-  assert.match(page, /error=\{paymentsData\.error\}/);
+  assert.match(page, /refreshing=\{\(paymentsData\.loading \|\| paymentsScopeChanged\) && paymentsData\.hasPaymentsSnapshot\}/);
+  assert.match(page, /error=\{paymentsScopeChanged \? '' : paymentsData\.error\}/);
   assert.match(page, /onRetry=\{paymentsData\.retry\}/);
   assert.match(page, /mutationVersion=\{drawer\.financeMutationVersion\}/);
   assert.match(page, /onMutation=\{drawer\.notifyFinanceMutation\}/);

@@ -13,13 +13,11 @@ namespace brownstone_hub_api.Services.TaxReportService
     public class TaxReportService(
         IExpenseRepository expenseRepository,
         ILogger<TaxReportService> logger,
-        IMoneyCenterDataSource paymentSource,
-        TimeProvider? timeProvider = null) : ITaxReportService
+        IMoneyCenterDataSource paymentSource) : ITaxReportService
     {
         private readonly IExpenseRepository _expenseRepository = expenseRepository;
         private readonly ILogger<TaxReportService> _logger = logger;
         private readonly IMoneyCenterDataSource _paymentSource = paymentSource;
-        private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
 
         public async Task<ServiceResponse<TaxYearReportDto>> GetTaxYearReport(long organizationId, int year)
         {
@@ -421,9 +419,7 @@ namespace brownstone_hub_api.Services.TaxReportService
         private async Task<List<LoadPaymentDto>> GetYearPayments(long organizationId, DateTime startDate, DateTime endDate)
         {
             var payments = await _paymentSource.LoadPaymentsAsync(organizationId, null, null, CancellationToken.None);
-            var currentUtc = _clock.GetUtcNow().UtcDateTime;
-            var through = currentUtc < endDate ? currentUtc : endDate;
-            return payments.Where(p => p.OccurredAt.UtcDateTime >= startDate && p.OccurredAt.UtcDateTime < through
+            return payments.Where(p => p.OccurredAt.UtcDateTime >= startDate && p.OccurredAt.UtcDateTime < endDate
                     && PaymentCashBasisPolicy.IsFinalized(p.Status))
                 .Select(p => new LoadPaymentDto
                 {

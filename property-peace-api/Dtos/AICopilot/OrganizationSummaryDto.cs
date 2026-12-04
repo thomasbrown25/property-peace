@@ -4,6 +4,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
     {
         public List<PropertySummaryDto> Properties { get; set; } = [];
         public List<TenantSummaryDto> Tenants { get; set; } = [];
+        public int TenantCount { get; set; }
         public RentStatusSummaryDto RentStatus { get; set; } = new();
         public List<MaintenanceRequestSummaryDto> MaintenanceRequests { get; set; } = [];
         public List<ApplicationSummaryDto> Applications { get; set; } = [];
