@@ -24,7 +24,7 @@ import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
 import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
-import { parseWrenVoiceConfirmation } from 'utils/wrenVoiceConfirmation';
+import { isTenantMessageConfirmation, latestWrenConfirmation, parseWrenVoiceConfirmation } from 'utils/wrenVoiceConfirmation';
 import { getWrenChecklistCameraIntent } from 'utils/wrenChecklistCamera';
 import { chooseWrenPropertyContext, readWrenPropertyContextChoice } from 'utils/wrenPropertyContext';
 import axiosServices from 'utils/axios';
@@ -130,6 +130,7 @@ const mapMessage = (value) => {
     metrics: hasDetails ? metrics : [],
     items,
     checklistPhoto: readChecklistPhoto(readField(value, 'checklistPhoto', 'ChecklistPhoto')),
+    tenantMessageDraft: readField(value, 'tenantMessageDraft', 'TenantMessageDraft'),
     pendingConfirmation: mapConfirmation(readField(value, 'pendingConfirmation', 'PendingConfirmation'))
   };
 };
@@ -145,6 +146,7 @@ const mapChatResponse = (value) =>
     metrics: readField(value, 'metrics', 'Metrics'),
     items: readField(value, 'items', 'Items'),
     checklistPhoto: readField(value, 'checklistPhoto', 'ChecklistPhoto'),
+    tenantMessageDraft: readField(value, 'tenantMessageDraft', 'TenantMessageDraft'),
     pendingConfirmation: readField(value, 'pendingConfirmation', 'PendingConfirmation')
   });
 
@@ -273,15 +275,7 @@ export function WrenConversationProvider({ children }) {
       }
     }
     if (propertyChoiceRef.current?.pageContextKey === pageContextKey) return handleSend(transcript, { voiceMode: true });
-    const pendingMessages = messages.filter((message) => {
-      const confirmation = message.pendingConfirmation;
-      return message.role === 'assistant' && confirmation?.status?.toLowerCase() === 'pending'
-        && (!confirmation.expiresAt || Date.parse(confirmation.expiresAt) > Date.now());
-    });
-    const latestMessage = messages.at(-1);
-    const pendingMessage = pendingMessages.length === 1 && pendingMessages[0].id === latestMessage?.id
-      ? pendingMessages[0]
-      : null;
+    const pendingMessage = latestWrenConfirmation(messages);
     const confirmation = pendingMessage?.pendingConfirmation;
     const confirm = parseWrenVoiceConfirmation(transcript, confirmation?.actionLabel);
     const paymentReview = drawer.paymentAddInitialSelection?.wrenPayment;
@@ -503,6 +497,19 @@ export function WrenConversationProvider({ children }) {
       propertyChoiceRef.current = null;
     }
 
+    if (!voiceMode && !acceptedPropertyChoice) {
+      const pending = latestWrenConfirmation(messages);
+      const confirmation = pending?.pendingConfirmation;
+      if (isTenantMessageConfirmation(confirmation) && confirmation.id) {
+        const decision = parseWrenVoiceConfirmation(prompt, confirmation.actionLabel);
+        if (decision !== null) {
+          if (suggestedPrompt == null) setInput('');
+          if (!confirmationLoading[confirmation.id]) return handleResolveConfirmation(pending.id, confirmation.id, decision);
+          return;
+        }
+      }
+    }
+
     const scopeRequest = scopeGuardRef.current.capture(aiScope);
     const version = selectionVersionRef.current;
     const conversationId = conversationIdRef.current;
@@ -638,6 +645,10 @@ export function WrenConversationProvider({ children }) {
           if (switchedConversationProperty && message.role === 'assistant' &&
             message.pendingConfirmation?.status?.toLowerCase() === 'pending') {
             return { ...message, pendingConfirmation: { ...message.pendingConfirmation, status: 'declined' } };
+          }
+          if (isTenantMessageConfirmation(message.pendingConfirmation) &&
+            message.pendingConfirmation.status?.toLowerCase() === 'pending') {
+            return { ...message, pendingConfirmation: { ...message.pendingConfirmation, status: 'stale' } };
           }
           return message;
         })

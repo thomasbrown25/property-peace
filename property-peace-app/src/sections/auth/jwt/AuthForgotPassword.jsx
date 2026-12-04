@@ -15,19 +15,17 @@ import * as Yup from 'yup';
 import { Formik } from 'formik';
 
 // project imports
-import { APP_AUTH, AuthProvider } from 'config';
 import useAuth from 'hooks/useAuth';
 import { MailOutlined } from '@ant-design/icons';
 import { authFieldSx, authLabelSx, authPrimaryButtonSx } from './authFormStyles';
+import { passwordRecoveryPaths } from './passwordRecoveryPaths';
 
 // ============================|| JWT - FORGOT PASSWORD ||============================ //
 
 export default function AuthForgotPassword() {
   const navigate = useNavigate();
 
-  const { isLoggedIn, resetPassword } = useAuth();
-
-  const checkMailPath = isLoggedIn ? '/auth/check-mail' : APP_AUTH === AuthProvider.JWT ? '/check-mail' : '/jwt/check-mail?auth=jwt';
+  const { resetPassword } = useAuth();
 
   return (
     <Formik
@@ -39,7 +37,7 @@ export default function AuthForgotPassword() {
         setStatus(undefined);
         try {
           await resetPassword(email.trim());
-          navigate(checkMailPath, { replace: true });
+          navigate(passwordRecoveryPaths.checkMail, { replace: true });
         } catch (error) {
           setStatus(
             error?.status === 429

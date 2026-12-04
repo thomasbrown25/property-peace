@@ -1,28 +1,65 @@
-// material-ui
-import { Grid } from '@mui/material';
-import { Stack } from '@mui/material';
-import { Typography } from '@mui/material';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Button } from '@mui/material';
 
-// project imports
-import AuthWrapper from 'sections/auth/AuthWrapper';
 import AuthResetPassword from 'sections/auth/jwt/AuthResetPassword';
-
-// ================================|| JWT - RESET PASSWORD ||================================ //
+import PasswordRecoveryLayout from 'sections/auth/jwt/PasswordRecoveryLayout';
+import { authPrimaryButtonSx } from 'sections/auth/jwt/authFormStyles';
+import { passwordRecoveryPaths } from 'sections/auth/jwt/passwordRecoveryPaths';
 
 export default function ResetPassword() {
+  const [searchParams] = useSearchParams();
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  const token = searchParams.get('token')?.trim();
+
+  // After the server accepts or rejects a token, remove it from the browser URL and history entry.
+  const finishReset = (passwordResetComplete) => {
+    navigate(passwordRecoveryPaths.resetPassword, { replace: true, state: { passwordResetComplete } });
+  };
+
+  if (!token && state?.passwordResetComplete) {
+    return (
+      <PasswordRecoveryLayout title="Password reset" description="Sign in to Property Peace with your new password." focusTitle>
+        <Button
+          component={Link}
+          to={passwordRecoveryPaths.signIn}
+          disableElevation
+          fullWidth
+          size="large"
+          variant="contained"
+          sx={authPrimaryButtonSx}
+        >
+          Sign in
+        </Button>
+      </PasswordRecoveryLayout>
+    );
+  }
+
+  if (!token) {
+    return (
+      <PasswordRecoveryLayout
+        title="Request a new reset link"
+        description="This password reset link is missing, invalid, or expired."
+        focusTitle
+      >
+        <Button
+          component={Link}
+          to={passwordRecoveryPaths.forgotPassword}
+          disableElevation
+          fullWidth
+          size="large"
+          variant="contained"
+          sx={authPrimaryButtonSx}
+        >
+          Request a new link
+        </Button>
+      </PasswordRecoveryLayout>
+    );
+  }
+
   return (
-    <AuthWrapper>
-      <Grid container spacing={3}>
-        <Grid size={12}>
-          <Stack sx={{ gap: 1, mb: { xs: -0.5, sm: 0.5 } }}>
-            <Typography variant="h3">Reset Password</Typography>
-            <Typography color="secondary">Please choose your new password</Typography>
-          </Stack>
-        </Grid>
-        <Grid size={12}>
-          <AuthResetPassword />
-        </Grid>
-      </Grid>
-    </AuthWrapper>
+    <PasswordRecoveryLayout title="Reset your password" description="Choose a new password for your Property Peace account.">
+      <AuthResetPassword key={token} token={token} onSuccess={() => finishReset(true)} onInvalidLink={() => finishReset(false)} />
+    </PasswordRecoveryLayout>
   );
 }

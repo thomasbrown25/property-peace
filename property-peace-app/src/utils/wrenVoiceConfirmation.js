@@ -42,7 +42,20 @@ const operationAliases = new Map([
   ['remove', 'delete'], ['extend', 'renew']
 ]);
 
-const operationConfirmation = /^(?:(?<no>no),?\s+(?:don't|do not)\s+|(?:(?:yes|yeah|yep|sure|okay),?\s+|go ahead(?:\s+and)?\s+)?(?:please\s+)?)(?<verb>record|log|add|update|edit|change|publish|create|renew|extend|delete|remove|rename|complete)\s+(?:it|(?:this|that|the)\s+(?:(?:rent|maintenance)\s+)?(?<record>payment|expense|lease|listing|property|unit|request))$/;
+export const isTenantMessageConfirmation = (confirmation) => confirmation?.actionLabel === 'Send tenant message';
+
+export const latestWrenConfirmation = (messages, now = Date.now()) => {
+  const latest = messages.at(-1);
+  const pending = messages.filter((message) => {
+    const confirmation = message.pendingConfirmation;
+    return message.role === 'assistant' && confirmation?.status?.toLowerCase() === 'pending' &&
+      (message === latest || !isTenantMessageConfirmation(confirmation)) &&
+      (!confirmation.expiresAt || Date.parse(confirmation.expiresAt) > now);
+  });
+  return pending.length === 1 && pending[0] === latest ? latest : null;
+};
+
+const operationConfirmation = /^(?:(?<no>no),?\s+(?:don't|do not)\s+|(?:(?:yes|yeah|yep|sure|okay),?\s+|go ahead(?:\s+and)?\s+)?(?:please\s+)?)(?<verb>record|log|add|update|edit|change|publish|create|renew|extend|delete|remove|rename|complete|send)\s+(?:it|(?:this|that|the)\s+(?:(?:rent|maintenance|tenant)\s+)?(?<record>payment|expense|lease|listing|property|unit|request|message))$/;
 
 // Callers must still enforce the single, latest pending-action guard before using
 // these natural-language confirmations to mutate a record.

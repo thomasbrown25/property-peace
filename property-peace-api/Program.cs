@@ -616,6 +616,7 @@ services.AddScoped<ILandlordInviteService, LandlordInviteService>();
 services.AddScoped<IApplicationInviteService, ApplicationInviteService>();
 services.AddScoped<IDashboardService, DashboardService>();
 services.AddScoped<IAICopilotService, AICopilotService>();
+services.AddScoped<IWrenTenantMessageSender, WrenTenantMessageSender>();
 services.AddScoped<brownstone_hub_api.Services.ActionSuppressionService.IActionSuppressionService, brownstone_hub_api.Services.ActionSuppressionService.ActionSuppressionService>();
 services.AddScoped<brownstone_hub_api.Services.AIFollowUpService.IAIFollowUpService, brownstone_hub_api.Services.AIFollowUpService.AIFollowUpService>();
 services.AddScoped<IRentCollectionService, RentCollectionService>();

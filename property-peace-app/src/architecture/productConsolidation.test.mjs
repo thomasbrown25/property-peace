@@ -273,3 +273,11 @@ test('Wren floats in the launcher, welcome screen, and assistant replies and str
   assert.doesNotMatch(aiCenter, /\{thinking && \(\s*<Stack direction="row" spacing=\{1\.5\}/);
   assert.doesNotMatch(aiCenter, /RobotOutlined/);
 });
+test('Wren keeps an editable tenant draft on the draft-only chat path', async () => {
+  const [workspace, session] = await Promise.all([source('pages/landlord/ai-center.jsx'), source('contexts/WrenConversationContext.jsx')]);
+  assert.match(session, /tenantMessageDraft: readField\(value, 'tenantMessageDraft', 'TenantMessageDraft'\)/);
+  assert.match(workspace, /label="Message draft"/);
+  assert.match(workspace, /onClick=\{\(\) => onReviseDraft\(draftText\)\}/);
+  assert.match(workspace, /onReviseDraft=\{message\.id === messages\.at\(-1\)\?\.id/);
+  assert.match(workspace, /handleSend\(`Replace the draft with:\\n\$\{text\}`\)/);
+});

@@ -47,6 +47,15 @@ public static class WrenVoiceReply
         WrenDataBoundary.SanitizeResponse(speech, sensitiveValues, allowedLabels);
 
         var pending = string.Equals(response.PendingConfirmation?.Status, "pending", StringComparison.OrdinalIgnoreCase);
+        if (pending && response.PendingConfirmation?.Prompt == "Send it?")
+        {
+            var preview = Sentence(SpokenWhitespace.Replace(speech.Content, " "));
+            return preview.Length > 0 && preview.Length + " Send it?".Length <= MaxReplyLength &&
+                !PrivateOrOpaqueText.IsMatch(preview) && !NonSpeechMarkup.IsMatch(speech.Content)
+                ? $"{preview} Send it?"
+                : "Review the full message, recipient, and channel in the chat before deciding whether to send it.";
+        }
+
         var lastPart = pending ? Confirm : Sentence(SpeechClauses(speech.FollowUpQuestion).FirstOrDefault());
         var budget = MaxReplyLength - (lastPart.Length == 0 ? 0 : lastPart.Length + 1);
         var spoken = string.Empty;

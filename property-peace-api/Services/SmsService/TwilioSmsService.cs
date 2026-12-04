@@ -127,7 +127,7 @@ namespace brownstone_hub_api.Services.SmsService
             {
                 _logger.LogError("Unexpected {ExceptionType} sending SMS via Twilio to {To} from {From}",
                     ex.GetType().Name, maskedTo, maskedFrom);
-                return false;
+                return new SmsSubmissionResult(false, "twilio", null, SmsSubmissionResult.UnknownOutcomeErrorCode);
             }
         }
 

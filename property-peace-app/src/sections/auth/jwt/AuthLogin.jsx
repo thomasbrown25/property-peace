@@ -29,6 +29,7 @@ import { EyeOutlined, EyeInvisibleOutlined, KeyOutlined, MailOutlined } from '@a
 import useAuth from 'hooks/useAuth';
 import MfaLoginChallenge from './MfaLoginChallenge';
 import { authFieldSx, authLabelSx, authPasswordAdornmentSx, authPasswordToggleSx, authPrimaryButtonSx, authSecondaryButtonSx } from './authFormStyles';
+import { passwordRecoveryPaths } from './passwordRecoveryPaths';
 
 const GOOGLE_OAUTH_MESSAGE_TYPE = 'GOOGLE_OAUTH_TOKEN';
 
@@ -113,7 +114,7 @@ GoogleSignInButton.propTypes = {
   isGoogleAuthInProgress: PropTypes.bool
 };
 
-export default function AuthLogin({ isDemo = false }) {
+export default function AuthLogin() {
   const [googleError, setGoogleError] = useState(null);
   const [emailExistsError, setEmailExistsError] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -153,7 +154,6 @@ export default function AuthLogin({ isDemo = false }) {
   };
 
   const [searchParams] = useSearchParams();
-  const auth = searchParams.get('auth');
   const errorParam = searchParams.get('error');
   const emailParam = searchParams.get('email');
   const inviteToken = searchParams.get('inviteToken');
@@ -412,7 +412,7 @@ export default function AuthLogin({ isDemo = false }) {
                       />
                       <Link
                         component={RouterLink}
-                        to={isDemo ? '/auth/forgot-password' : auth ? `/${auth}/forgot-password?auth=jwt` : '/forgot-password'}
+                        to={passwordRecoveryPaths.forgotPassword}
                         sx={{
                           color: 'primary.main',
                           textDecoration: 'none',
@@ -491,5 +491,3 @@ export default function AuthLogin({ isDemo = false }) {
     </>
   );
 }
-
-AuthLogin.propTypes = { isDemo: PropTypes.bool };

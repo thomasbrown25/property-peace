@@ -44,6 +44,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public WrenNavigationDto? Navigation { get; set; }
         public WrenPropertyContextChoiceDto? PropertyContextChoice { get; set; }
         public WrenRecordPaymentPreviewDto? RecordPaymentPreview { get; set; }
+        public WrenTenantMessageDraftDto? TenantMessageDraft { get; set; }
         public WrenChecklistPhotoDto? ChecklistPhoto { get; set; }
         public long? ChangedHandoffChecklistId { get; set; }
         public WrenPendingConfirmationDto? PendingConfirmation { get; set; }
@@ -62,6 +63,8 @@ namespace brownstone_hub_api.Dtos.AICopilot
         string? Reference, string? PropertyName, string? UnitName, bool IsReadyForConfirmation);
 
     public sealed record WrenChecklistPhotoDto(long ChecklistId, long ItemId, string ItemLabel);
+
+    public sealed record WrenTenantMessageDraftDto(string RecipientName, string Message);
 
     public class WrenMetricDto
     {
@@ -126,6 +129,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public List<WrenSourceDto> Sources { get; set; } = [];
         public WrenPendingConfirmationDto? PendingConfirmation { get; set; }
         public WrenChecklistPhotoDto? ChecklistPhoto { get; set; }
+        public WrenTenantMessageDraftDto? TenantMessageDraft { get; set; }
     }
 
     public class WrenPendingConfirmationDto

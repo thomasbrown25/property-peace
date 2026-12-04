@@ -34,6 +34,7 @@ public static class WrenActionTypes
     public const string RecordMaintenanceTroubleshootingOutcome = "maintenance.troubleshooting.outcome.record";
     public const string DraftLeadFollowUp = "lead.follow_up.draft";
     public const string DraftLeaseOutreach = "lease.outreach.draft";
+    public const string SendTenantMessage = "tenant.message.send";
 
     public const string CollectionsForceFollowUp = "collections.force_followup.lease";
     public const string CollectionsOrganizationFollowUp = "collections.follow_up.organization";
@@ -73,6 +74,7 @@ public static class WrenActionTypes
         RecordMaintenanceTroubleshootingOutcome,
         DraftLeadFollowUp,
         DraftLeaseOutreach,
+        SendTenantMessage,
         CollectionsForceFollowUp,
         CollectionsOrganizationFollowUp,
         ScreeningDecision,

@@ -499,72 +499,97 @@ public sealed class WrenSourceProvenanceTests
     }
 
     [Theory]
-    [InlineData("Going well. Can you give me a status update on the Shannon House property?", true, null)]
-    [InlineData("Status update for Shannon House, please.", false, 102L)]
-    [InlineData("Can you give me a status update on this property?", true, 101L)]
-    public async Task Chat_PropertyStatusUpdate_ReadsOnlyTheRequestedPropertyInAnExistingGeneralChat(string message, bool voiceMode, long? contextPropertyId)
+    [InlineData("Hey Wren, what’s the status on my Shannonhouse property?", true, null, true, "Shannon House Property", false, true)]
+    [InlineData("Status update for Shannonhouse, please.", false, 102L, true, "Shannon House Property", false, true)]
+    [InlineData("Can you give me a status update on this property?", true, 101L, true, "Shannon House Property", false, true)]
+    [InlineData("Give me a status update on Shannonhouse property.", false, null, true, "Shannon House Property", false, true)]
+    [InlineData("What’s the status on my Shannonhouse property?", false, null, false, "Shannon House Property", false, false)]
+    [InlineData("Give me a status update on Edgemont", false, null, false, "Edgemont", true, true)]
+    [InlineData("What’s the status on my Edgemont property?", false, null, false, "Edgemont", true, true)]
+    public async Task Chat_PropertyStatusUpdate_ReadsOnlyTheRequestedProperty(string message, bool voiceMode,
+        long? contextPropertyId, bool hasRecordedPayment, string propertyName, bool freshChat, bool hasScheduledRent)
     {
         await using var db = Db();
         SeedAuthority(db);
         (await db.OrganizationMembers.SingleAsync()).CanManageMaintenance = true;
-        var shannon = new Property { Id = 101, OrganizationId = OrganizationId, Name = "Shannon House Property" };
+        var target = new Property { Id = 101, OrganizationId = OrganizationId, Name = propertyName };
         var other = new Property { Id = 102, OrganizationId = OrganizationId, Name = "Other Property" };
         var conversation = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Existing chat" };
-        db.Properties.AddRange(shannon, other);
-        db.WrenConversations.Add(conversation);
+        db.Properties.AddRange(target, other);
+        if (!freshChat) db.WrenConversations.Add(conversation);
         await db.SaveChangesAsync();
         db.MaintenanceRequests.AddRange(
-            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = shannon.Id, Title = "Open sink repair", Status = EMaintenanceStatus.Assigned },
-            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = shannon.Id, Title = "Completed roof work", Status = EMaintenanceStatus.Resolved },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = target.Id, Title = "Open sink repair", Status = EMaintenanceStatus.Assigned },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = target.Id, Title = "Completed roof work", Status = EMaintenanceStatus.Resolved },
             new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = other.Id, Title = "Other property repair", Status = EMaintenanceStatus.Assigned });
+        if (freshChat)
+            db.MaintenanceRequests.Add(new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = target.Id,
+                Title = "Front door keypad code 2739", Status = EMaintenanceStatus.Assigned });
         await db.SaveChangesAsync();
 
         var properties = new Mock<IPropertyRepository>(MockBehavior.Strict);
         properties.Setup(x => x.GetPropertiesByOrganizationId(OrganizationId)).ReturnsAsync(
         [
-            new LoadPropertyDto { Id = shannon.Id, OrganizationId = OrganizationId, Name = shannon.Name, Units = [new() { RentAmount = 1715 }] },
+            new LoadPropertyDto { Id = target.Id, OrganizationId = OrganizationId, Name = target.Name, Units = [new() { RentAmount = 2100 }] },
             new LoadPropertyDto { Id = other.Id, OrganizationId = OrganizationId, Name = other.Name, Units = [new() { RentAmount = 2845 }] }
         ]);
         var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
         leases.Setup(x => x.GetLeasesByOrganizationId(OrganizationId, false)).ReturnsAsync(
         [
-            new LoadLeaseDto { Id = 301, PropertyId = shannon.Id, IsActive = true, RentAmount = 1875 },
+            new LoadLeaseDto { Id = 301, PropertyId = target.Id, IsActive = true, RentAmount = hasScheduledRent ? 2100m : null },
             new LoadLeaseDto { Id = 302, PropertyId = other.Id, IsActive = true, RentAmount = 2650 }
         ]);
         var payments = new Mock<IPaymentRepository>(MockBehavior.Strict);
         payments.Setup(x => x.GetLifetimeRentPaymentsByOrganizationId(OrganizationId)).ReturnsAsync(
-        [
-            new LoadPaymentDto { LeaseId = 301, PropertyId = shannon.Id, Amount = 1125, Status = "Completed" },
-            new LoadPaymentDto { LeaseId = 302, PropertyId = other.Id, Amount = 2460, Status = "Completed" }
-        ]);
-        const string answer = "This property has one active lease at $1,875 and an open sink repair.";
-        string? modelPrompt = null;
+            hasRecordedPayment
+                ? [new LoadPaymentDto { LeaseId = 301, PropertyId = target.Id, Amount = 1125, Status = "Completed", PaymentDate = new DateTime(2026, 11, 5) },
+                    new LoadPaymentDto { LeaseId = 302, PropertyId = other.Id, Amount = 2460, Status = "Completed", PaymentDate = new DateTime(2026, 11, 12) }]
+                : [new LoadPaymentDto { LeaseId = 302, PropertyId = other.Id, Amount = 2460, Status = "Completed", PaymentDate = new DateTime(2026, 11, 12) }]);
         var model = new Mock<IOpenAIService>(MockBehavior.Strict);
-        model.Setup(x => x.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800))
-            .Callback<string, int>((prompt, _) => modelPrompt = prompt)
-            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new() { Content = answer }));
         var service = Service(db, properties.Object, model.Object, leases.Object, payments.Object);
 
         var result = await service.ChatAsync(OrganizationId, UserId,
             new WrenChatRequestDto
             {
-                ClientRequestId = "property-status", ConversationId = conversation.Id, Message = message, VoiceMode = voiceMode,
+                ClientRequestId = "property-status", ConversationId = freshChat ? null : conversation.Id, Message = message, VoiceMode = voiceMode,
                 ContextPropertyId = contextPropertyId
             });
 
         result.Success.Should().BeTrue();
-        result.Data!.Content.Should().Be(answer);
+        result.Data!.Content.Should().ContainAll("Occupancy: 1 of 1 unit occupied", freshChat ? "Open repairs: 2" : "Open repairs: 1", "Open sink repair");
         result.Data.Sources.Select(source => source.Kind).Should().BeEquivalentTo(["portfolio", "rent-payments", "maintenance"]);
-        result.Data.VoiceReply.Should().Be(voiceMode ? answer : null);
-        modelPrompt.Should().ContainAll("Selected property only", "1715", "1875", "1125", "Open sink repair");
-        modelPrompt.Should().NotContainAny("Shannon House", "2845", "2650", "2460", "Other property repair", "Completed roof work");
+        result.Data.VoiceReply.Should().Be(voiceMode ? result.Data.Content : null);
+        if (hasScheduledRent)
+        {
+            result.Data.Content.Should().Contain("Scheduled monthly rent: $2,100.00");
+            result.Data.Metrics.Should().Contain(metric => metric.Label == "Scheduled monthly rent" && metric.Value == "2100.00" && metric.Money);
+        }
+        else
+        {
+            result.Data.Content.Should().Contain("Scheduled monthly rent: unavailable");
+            result.Data.Metrics.Should().NotContain(metric => metric.Label == "Scheduled monthly rent");
+        }
+        if (hasRecordedPayment)
+        {
+            result.Data.Content.Should().Contain("Recorded payments: $1,125.00 for November 5, 2026");
+            result.Data.Metrics.Should().Contain(metric => metric.Label == "Recorded payments" && metric.Value == "1125.00" && metric.Money);
+        }
+        else
+        {
+            result.Data.Content.Should().Contain("Recorded payments: no recorded payments are available");
+            result.Data.Items.Should().Contain(item => item.Title == "Recorded payments" && item.Detail.Contains("No recorded payments"));
+        }
+        result.Data.Content.Should().NotContainAny("Other property repair", "Completed roof work", "$2,650.00", "$2,460.00", "$0.00", "2739");
         (await db.WrenConversations.SingleAsync()).PropertyId.Should().BeNull();
         properties.Verify(x => x.GetPropertiesByOrganizationId(OrganizationId), Times.Once);
+        model.VerifyNoOtherCalls();
     }
 
     [Theory]
     [InlineData("Give me a status update on Cross Org Secret", "couldn't match")]
     [InlineData("Give me a status update on Shannon House", "more than one property")]
+    [InlineData("What’s the status on my missing property?", "couldn't match")]
+    [InlineData("What’s the status on my Shannon House property?", "more than one property")]
     public async Task Chat_AmbiguousOrOutsideWorkspaceStatus_DoesNotReadPropertyDetails(string message, string expected)
     {
         await using var db = Db();
@@ -750,6 +775,61 @@ public sealed class WrenSourceProvenanceTests
             Message = "What property is it for?", VoiceMode = true
         });
         followUp.Data!.Content.Should().Be(response.Data.Content);
+    }
+
+    [Theory]
+    [InlineData("Anything still broke over there?", true, false, false)]
+    [InlineData("What’s still up in the air at Edgemont?", false, false, false)]
+    [InlineData("Any tickets nobody’s picked up yet?", true, true, false)]
+    [InlineData("Any open tickets for my properties?", false, false, true)]
+    public async Task Chat_CasualOpenMaintenanceQuestions_UseThePropertyScopeAndExcludeClosedTickets(string question, bool usePropertyContext,
+        bool unassignedOnly, bool portfolio)
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var member = await db.OrganizationMembers.SingleAsync();
+        member.CanManageMaintenance = true;
+        var edgemont = new Property { OrganizationId = OrganizationId, LandlordId = UserId, Name = "Edgemont" };
+        var other = new Property { OrganizationId = OrganizationId, LandlordId = UserId, Name = "Other property" };
+        db.Properties.AddRange(edgemont, other);
+        await db.SaveChangesAsync();
+        db.MaintenanceRequests.AddRange(
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = edgemont.Id, Title = "Open kitchen leak", Status = EMaintenanceStatus.Reported },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = edgemont.Id, Title = "Assigned faucet repair",
+                Status = EMaintenanceStatus.Assigned, AssignedToType = EAssignedToType.Vendor },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = edgemont.Id, Title = "Closed roof repair", Status = EMaintenanceStatus.Resolved },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = other.Id, Title = "Side gate hinge", Status = EMaintenanceStatus.Reported });
+        await db.SaveChangesAsync();
+        string? prompt = null;
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        model.Setup(service => service.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800))
+            .Callback<string, int>((value, _) => prompt = value)
+            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new() { Content = "There is one open repair." }));
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), model.Object);
+
+        long? conversationId = null;
+        if (question.StartsWith("Anything", StringComparison.Ordinal))
+        {
+            var previous = await service.ChatAsync(OrganizationId, UserId, new WrenChatRequestDto
+            {
+                ClientRequestId = "seed-maintenance-property-focus", Message = "What’s still up in the air at Edgemont?"
+            });
+            previous.Success.Should().BeTrue(previous.Message);
+            conversationId = previous.Data!.ConversationId;
+        }
+        var result = await service.ChatAsync(OrganizationId, UserId, new WrenChatRequestDto
+        {
+            ClientRequestId = $"casual-maintenance-{Guid.NewGuid():N}", Message = question,
+            ConversationId = conversationId, ContextPropertyId = usePropertyContext && conversationId == null ? edgemont.Id : null
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Sources.Should().ContainSingle(source => source.Kind == "maintenance");
+        prompt.Should().Contain("Open kitchen leak").And.NotContain("Closed roof repair");
+        if (unassignedOnly) prompt.Should().NotContain("Assigned faucet repair");
+        else prompt.Should().Contain("Assigned faucet repair");
+        if (portfolio) prompt.Should().Contain("Side gate hinge");
+        else prompt.Should().NotContain("Side gate hinge");
     }
 
     [Theory]
