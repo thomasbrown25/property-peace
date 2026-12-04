@@ -9,11 +9,13 @@ const source = readFileSync(new URL('../src/features/tenants/tenantForm.ts', imp
 const exports = {};
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports });
 const { validateTenant, tenantPayload } = exports;
-test('tenant requires names and valid email, trims optional phone', () => {
+test('tenant requires names and one valid contact method, trims optional phone', () => {
   const linked = { propertyId: 4, unitId: 9 };
   assert.match(validateTenant({ firstName: ' A ', lastName: ' B ', email: 'bad', phoneNumber: '', ...linked }), /email/i);
+  assert.match(validateTenant({ firstName: ' A ', lastName: ' B ', email: '', phoneNumber: '', ...linked }), /email address or phone/i);
   assert.match(validateTenant({ firstName: ' ', lastName: ' B ', email: 'a@example.com', phoneNumber: '', ...linked }), /first name/i);
   assert.match(validateTenant({ firstName: ' A ', lastName: ' B ', email: 'a@example.com', phoneNumber: '' }), /property/i);
   assert.equal(validateTenant({ firstName: ' A ', lastName: ' B ', email: ' a@example.com ', phoneNumber: '', ...linked }), null);
+  assert.equal(validateTenant({ firstName: ' A ', lastName: ' B ', email: '', phoneNumber: ' 555 ', ...linked }), null);
   assert.deepEqual(JSON.parse(JSON.stringify(tenantPayload({ firstName: ' A ', lastName: ' B ', email: ' A@EXAMPLE.COM ', phoneNumber: ' 555 ' }))), { firstname: 'A', lastname: 'B', email: 'A@EXAMPLE.COM', phoneNumber: '555', unitId: null, leaseId: null, isActive: true });
 });

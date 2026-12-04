@@ -49,7 +49,7 @@ import useFetchAllTenants from 'hooks/useFetchAllTenants';
 import useFetchAllPayments from 'hooks/useFetchAllPayments';
 import { selectAllPayments } from 'store/payment/payment.selector';
 import RentRevenueChart from '../../components/charts/RentRevenueChart';
-import { getRentCollection } from 'store/rent-collection/rent-collection.action';
+import useFetchRentCollection from 'hooks/useFetchRentCollection';
 import useFetchExpenses from 'hooks/useFetchExpenses';
 import useFetchNotifications from 'hooks/useFetchNotifications';
 import useFetchTasks from 'hooks/useFetchTasks';
@@ -85,9 +85,7 @@ export default function DashboardOverview({ embedded = false }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Get rent collection data from Redux store
-  const rentCollectionState = useSelector((state) => state.rentCollection);
-  const { summary, rentRecords, lifetimeSummary, lifetimeRentRecords, loading: rentLoading } = rentCollectionState;
+  const { summary, rentRecords, loading: rentLoading, error: rentError } = useFetchRentCollection(null, false, true);
 
   // State for property profitability data
   const [profitabilityData, setProfitabilityData] = useState([]);
@@ -298,14 +296,9 @@ export default function DashboardOverview({ embedded = false }) {
     }
   };
 
-  // Fetch rent collection data on mount and after successful finance mutations.
+  // Refresh the other dashboard data after successful finance mutations.
   useEffect(() => {
     if (!userId) return;
-
-    // Fetch current month data (lifetime=false) - OrganizationId sent via header
-    dispatch(getRentCollection(null, false));
-    // Fetch lifetime data (lifetime=true)
-    dispatch(getRentCollection(null, true));
 
     if (drawer.financeMutationVersion > 0) {
       refetchAllPayments();
@@ -317,7 +310,7 @@ export default function DashboardOverview({ embedded = false }) {
     fetchProfitabilityData(null, null);
     // fetchProfitabilityData intentionally remains local to this dashboard request cycle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, dispatch, drawer.financeMutationVersion, refetchAllPayments]);
+  }, [userId, drawer.financeMutationVersion, refetchAllPayments]);
 
   const handleAddLease = () => {
     navigate('/landlord/leases');
@@ -414,7 +407,7 @@ export default function DashboardOverview({ embedded = false }) {
                 rentSummary={summary}
                 rentRecords={rentRecords}
                 rentLoading={rentLoading}
-                rentError={Boolean(rentCollectionState.error)}
+                rentError={Boolean(rentError)}
                 rentReady={summary != null}
                 maintenanceRequests={dashboardSummaryData?.maintenanceRequests?.maintenanceRequests}
                 attentionLoading={dashboardLoading || tasksLoading}
@@ -690,7 +683,6 @@ export default function DashboardOverview({ embedded = false }) {
                       <AnimateIn direction="bottom" delay={250} distance={120} style={{ display: 'flex', width: '100%' }}>
                         <MoneySummary
                         summary={summary}
-                        lifetimeSummary={lifetimeSummary}
                         totalExpenses={totalExpenses}
                         allPayments={allPayments}
                         expenses={expenses}

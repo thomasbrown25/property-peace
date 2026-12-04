@@ -1,12 +1,11 @@
 using System.Globalization;
 using System.Text;
+using brownstone_hub_api.Utils;
 
 namespace brownstone_hub_api.Services.MoneyCenter;
 
 public sealed class MoneyCenterService(IMoneyCenterDataSource source, TimeProvider clock) : IMoneyCenterService
 {
-    private static readonly HashSet<string> FinalizedStatuses = new(StringComparer.OrdinalIgnoreCase)
-        { "Completed", "Paid", "PartiallyRefunded", "Refunded", "Disputed" };
     private readonly IMoneyCenterDataSource _source = source;
     private readonly TimeProvider _clock = clock;
 
@@ -153,8 +152,8 @@ public sealed class MoneyCenterService(IMoneyCenterDataSource source, TimeProvid
         var items = new List<MoneyCenterItem>();
         foreach (var payment in data.Payments)
         {
-            var finalized = FinalizedStatuses.Contains(payment.Status);
-            var net = payment.Amount < 0 ? payment.Amount : Math.Max(0m, payment.Amount - payment.RefundedAmount - payment.UnrecoveredDisputeAmount);
+            var finalized = PaymentCashBasisPolicy.IsFinalized(payment.Status);
+            var net = PaymentCashBasisPolicy.NetReceiptAmount(payment.Amount, payment.RefundedAmount, payment.UnrecoveredDisputeAmount);
             var included = finalized && !payment.IsDeposit;
             var direction = included ? "cameIn" : "excluded";
             items.Add(new($"payment:{payment.Id}", "payment", payment.OccurredAt, direction,
@@ -235,8 +234,8 @@ public sealed class MoneyCenterService(IMoneyCenterDataSource source, TimeProvid
         var scheduledLeaseIds = data.Leases.Select(x => x.Id).ToHashSet();
         var credited = data.Payments.Where(x => scheduledLeaseIds.Contains(x.LeaseId)
                 && !x.IsDeposit && x.Description.Equals("Rent", StringComparison.OrdinalIgnoreCase)
-                && FinalizedStatuses.Contains(x.Status) && x.OccurredAt <= now)
-            .Sum(x => x.Amount < 0 ? x.Amount : Math.Max(0m, x.Amount - x.RefundedAmount - x.UnrecoveredDisputeAmount));
+                && PaymentCashBasisPolicy.IsFinalized(x.Status) && x.OccurredAt <= now)
+            .Sum(x => PaymentCashBasisPolicy.NetReceiptAmount(x.Amount, x.RefundedAmount, x.UnrecoveredDisputeAmount));
         return Math.Max(0m, scheduled - credited);
     }
 

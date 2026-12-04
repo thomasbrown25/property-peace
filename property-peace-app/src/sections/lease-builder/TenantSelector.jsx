@@ -23,9 +23,7 @@ import {
   DialogContent,
   DialogActions,
   TextField,
-  Stack,
-  Divider,
-  FormControlLabel
+  Stack
 } from '@mui/material';
 import { UserAddOutlined } from '@ant-design/icons';
 
@@ -36,7 +34,6 @@ import { TENANT_ACTION_TYPES } from 'store/tenant/tenant.types';
 import { getAllTenants } from 'store/tenant/tenant.action';
 import useFetchAllTenants from 'hooks/useFetchAllTenants';
 import { openSnackbar } from 'api/snackbar';
-import { tenantInviteAPI } from 'api';
 import axiosServices from 'utils/axios';
 
 // ==============================|| TENANT SELECTOR ||============================== //
@@ -58,8 +55,7 @@ export default function TenantSelector({
     firstname: '',
     lastname: '',
     email: '',
-    phoneNumber: '',
-    sendInvite: true // Default to sending invite
+    phoneNumber: ''
   });
 
   useEffect(() => {
@@ -132,9 +128,8 @@ export default function TenantSelector({
       return;
     }
 
-    // Email is required if sending invite
-    if (inviteForm.sendInvite && !inviteForm.email) {
-      openSnackbar('error', 'Email is required when sending an invite');
+    if (!inviteForm.email?.trim() && !inviteForm.phoneNumber?.trim()) {
+      openSnackbar('error', 'Enter an email address or phone number');
       return;
     }
 
@@ -167,8 +162,7 @@ export default function TenantSelector({
           firstname: '',
           lastname: '',
           email: '',
-          phoneNumber: '',
-          sendInvite: true
+          phoneNumber: ''
         });
         setInviteDialogOpen(false);
         return;
@@ -207,20 +201,6 @@ export default function TenantSelector({
         });
       }
 
-      // Send invite if requested and email is provided
-      if (inviteForm.sendInvite && inviteForm.email) {
-        try {
-          await tenantInviteAPI.createTenantInvite({
-            tenantId: tenantId,
-            email: inviteForm.email.trim()
-          });
-        } catch (inviteError) {
-          // Log error but don't fail the tenant creation
-          console.error('Error sending invite:', inviteError);
-          openSnackbar('warning', 'Tenant created but failed to send invite. You can send it later.');
-        }
-      }
-
       // Refresh tenant list to include the new tenant
       await dispatch(getAllTenants());
 
@@ -252,25 +232,19 @@ export default function TenantSelector({
         onSelectTenants(newSelectedTenants);
       }
 
-      // Show success message
-      if (inviteForm.sendInvite && inviteForm.email) {
-        openSnackbar('success', `Tenant created and invite sent to ${inviteForm.email}`);
-      } else {
-        openSnackbar('success', 'Tenant created successfully');
-      }
+      openSnackbar('success', 'Tenant created successfully');
       
       // Reset form and close dialog
       setInviteForm({
         firstname: '',
         lastname: '',
         email: '',
-        phoneNumber: '',
-        sendInvite: true
+        phoneNumber: ''
       });
       setInviteDialogOpen(false);
-    } catch (inviteError) {
-      console.error('Error creating tenant or sending invite:', inviteError);
-      openSnackbar('error', inviteError?.response?.data?.message || 'Failed to create tenant or send invite');
+    } catch (error) {
+      console.error('Error creating tenant:', error);
+      openSnackbar('error', error?.response?.data?.message || 'Failed to create tenant');
     } finally {
       setInviting(false);
     }
@@ -373,7 +347,7 @@ export default function TenantSelector({
         <DialogContent>
           <Stack spacing={3} sx={{ mt: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              Enter the tenant's information. You can optionally send them an invitation email to create an account.
+              Enter the tenant's information. Portal access can be invited after the tenant is saved.
             </Typography>
             <TextField
               fullWidth
@@ -395,32 +369,13 @@ export default function TenantSelector({
               type="email"
               value={inviteForm.email}
               onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
-              helperText={inviteForm.sendInvite ? "Required if sending invite" : "Optional"}
+              helperText="Optional when a phone number is provided"
             />
             <TextField
               fullWidth
               label="Phone Number"
               value={inviteForm.phoneNumber}
               onChange={(e) => setInviteForm({ ...inviteForm, phoneNumber: e.target.value })}
-            />
-            <Divider />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={inviteForm.sendInvite}
-                  onChange={(e) => setInviteForm({ ...inviteForm, sendInvite: e.target.checked })}
-                />
-              }
-              label={
-                <Box>
-                  <Typography variant="body2">
-                    Send invitation email to create account
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    The tenant will receive an email with a link to create their account
-                  </Typography>
-                </Box>
-              }
             />
           </Stack>
         </DialogContent>
@@ -431,13 +386,10 @@ export default function TenantSelector({
           <Button
             variant="contained"
             onClick={handleCreateTenant}
-            disabled={inviting || !inviteForm.firstname || !inviteForm.lastname || (inviteForm.sendInvite && !inviteForm.email)}
+            disabled={inviting || !inviteForm.firstname || !inviteForm.lastname || (!inviteForm.email?.trim() && !inviteForm.phoneNumber?.trim())}
             startIcon={inviting ? <CircularProgress size={16} /> : null}
           >
-            {inviting 
-              ? (inviteForm.sendInvite ? 'Creating & Sending Invite...' : 'Creating...')
-              : (inviteForm.sendInvite ? 'Create & Send Invite' : 'Create Tenant')
-            }
+            {inviting ? 'Creating...' : 'Create Tenant'}
           </Button>
         </DialogActions>
       </Dialog>

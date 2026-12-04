@@ -271,7 +271,10 @@ export default function RenterProfilePage() {
   const insuranceDocuments = insuranceDocumentsForRenter(documents);
   const generalDocuments = documents.filter((document) => !insuranceDocuments.includes(document));
   const portalConnected = Boolean(read(renter, 'userId', 'UserId'));
+  const pendingInviteId = read(renter, 'pendingInviteId', 'PendingInviteId');
   const renterEmail = read(renter, 'email', 'Email');
+  const portalStatusLabel = portalConnected ? 'Active' : pendingInviteId ? 'Invite pending' : 'No account yet';
+  const portalStatusColor = portalConnected ? 'success' : pendingInviteId ? 'warning' : 'default';
   const renterPhone = read(renter, 'phoneNumber', 'PhoneNumber') || read(renter, 'phone', 'Phone');
   const propertyName = read(activeLease, 'propertyName', 'PropertyName') || read(renter, 'propertyName', 'PropertyName');
   const unitName = read(activeLease, 'unitName', 'UnitName') || read(renter, 'unitName', 'UnitName');
@@ -294,9 +297,12 @@ export default function RenterProfilePage() {
     if (!renterEmail) return;
     try {
       setSendingInvite(true);
-      const response = await tenantInviteAPI.createTenantInvite({ tenantId: numericRenterId, email: renterEmail });
+      const response = pendingInviteId
+        ? await tenantInviteAPI.resendInvite(pendingInviteId)
+        : await tenantInviteAPI.createTenantInvite({ tenantId: numericRenterId, email: renterEmail });
       if (response?.success === false) throw new Error(response.message || 'Unable to send invite.');
-      openSnackbar({ open: true, message: 'Portal invite sent.', variant: 'alert', alert: { color: 'success' } });
+      await fetchRenter();
+      openSnackbar({ open: true, message: pendingInviteId ? 'Portal invite resent.' : 'Portal invite sent.', variant: 'alert', alert: { color: 'success' } });
     } catch (error) {
       openSnackbar({ open: true, message: error?.response?.data?.message || error?.message || 'Unable to send invite.', variant: 'alert', alert: { color: 'error' } });
     } finally { setSendingInvite(false); }
@@ -327,7 +333,7 @@ export default function RenterProfilePage() {
               <Grid size={{ xs: 12, sm: 6 }}><InfoField label="Email" value={renterEmail} href={renterEmail ? `mailto:${renterEmail}` : null} /></Grid>
               <Grid size={{ xs: 12, sm: 6 }}><InfoField label="Phone" value={renterPhone ? formatPhoneInput(renterPhone) : null} href={renterPhone ? `tel:${renterPhone}` : null} /></Grid>
               <Grid size={{ xs: 12, sm: 6 }}><InfoField label="Date of birth" value={read(application, 'dateOfBirth', 'DateOfBirth') ? formatDate(read(application, 'dateOfBirth', 'DateOfBirth')) : null} /></Grid>
-              <Grid size={{ xs: 12, sm: 6 }}><InfoField label="Portal access" value={portalConnected ? 'Connected' : renterEmail ? 'Ready to invite' : null} /></Grid>
+              <Grid size={{ xs: 12, sm: 6 }}><InfoField label="Portal access" value={portalStatusLabel} /></Grid>
             </Grid>
           </Section>
           <Section title="Forwarding address">
@@ -515,7 +521,14 @@ export default function RenterProfilePage() {
               </Box>
               <Box sx={{ minWidth: 0, textAlign: { md: 'center' }, flex: { xs: 1, md: 'initial' } }}>
                 <Typography variant={isMobile ? 'h5' : 'h4'} fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>{fullName}</Typography>
-                <Chip size="small" label={portalConnected ? 'Portal connected' : renterEmail ? 'Ready to invite' : 'Email needed'} color={portalConnected ? 'success' : renterEmail ? 'warning' : 'default'} variant="outlined" sx={{ mt: 0.75, fontWeight: 700 }} />
+                    <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
+                      <Chip size="small" label={portalStatusLabel} color={portalStatusColor} variant="outlined" sx={{ fontWeight: 700 }} />
+                      {!portalConnected && renterEmail && (
+                        <Button size="small" variant="text" disabled={sendingInvite} onClick={sendInvite}>
+                          {sendingInvite ? 'Sending…' : pendingInviteId ? 'Resend invite' : 'Send invite'}
+                        </Button>
+                      )}
+                    </Stack>
               </Box>
             </Stack>
             <Stack spacing={1.15} sx={{ mt: 2.25 }}>
@@ -546,7 +559,6 @@ export default function RenterProfilePage() {
             </Stack>
             <Menu id="renter-actions-menu" anchorEl={actionsAnchor} open={Boolean(actionsAnchor)} onClose={() => setActionsAnchor(null)} slotProps={{ list: { 'aria-labelledby': 'renter-actions-button' } }}>
               <MenuItem onClick={() => { setActionsAnchor(null); drawer.openTenantEditDrawer(renter); }}><AppIcon name="edit" size={18} style={{ marginRight: 10 }} />Edit renter</MenuItem>
-              {!portalConnected && renterEmail && <MenuItem disabled={sendingInvite} onClick={() => { setActionsAnchor(null); sendInvite(); }}><AppIcon name="send" size={18} style={{ marginRight: 10 }} />{sendingInvite ? 'Sending invite…' : 'Invite to portal'}</MenuItem>}
             </Menu>
             <Divider />
             <Tabs value={RENTER_PROFILE_TABS.indexOf(activeTab)} onChange={changeTab} variant="scrollable" scrollButtons="auto" aria-label="Renter profile sections" sx={{ px: { xs: 1, md: 2 }, minHeight: 52, '& .MuiTab-root': { minHeight: 52, textTransform: 'none', fontWeight: 750 } }}>

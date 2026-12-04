@@ -22,6 +22,7 @@ import {
 import TenantPaymentSelector from './TenantPaymentSelector';
 import PaymentLeaseConfirmation from './PaymentLeaseConfirmation';
 import PaymentEntryForm from './PaymentEntryForm';
+import { canRecordManualPayment, manualPaymentAllocation } from './manualPaymentAllocation.mjs';
 import axiosServices from 'utils/axios';
 import { openSnackbar } from 'api/snackbar';
 import useAuth from 'hooks/useAuth';
@@ -60,7 +61,7 @@ export default function RecordPaymentWizard({ onComplete }) {
     paymentDate: new Date(),
     amount: 0,
     amountDisplay: '',
-    paymentAllocation: null // 'rent' or fee ID if applicable
+    paymentAllocation: null
   });
 
   const handleNext = async () => {
@@ -80,8 +81,8 @@ export default function RecordPaymentWizard({ onComplete }) {
       return;
     }
 
-    if (!paymentData.amount || parseFloat(paymentData.amount) <= 0) {
-      setError('Please enter a valid payment amount');
+    if (!canRecordManualPayment(paymentData)) {
+      setError('Check the payment details before recording.');
       return;
     }
 
@@ -93,7 +94,8 @@ export default function RecordPaymentWizard({ onComplete }) {
         leaseId: selectedLease.id,
         amount: parseFloat(paymentData.amount),
         paymentDate: formatLocalDateTime(paymentData.paymentDate),
-        createdByUserId: user?.id || user?.Id || null
+        createdByUserId: user?.id || user?.Id || null,
+        ...manualPaymentAllocation(paymentData.paymentAllocation)
       });
 
       if (response.data && response.data.success) {
@@ -139,7 +141,7 @@ export default function RecordPaymentWizard({ onComplete }) {
       case 1:
         return selectedLease !== null;
       case 2:
-        return paymentData.amount && parseFloat(paymentData.amount) > 0;
+        return canRecordManualPayment(paymentData);
       default:
         return true;
     }
@@ -169,7 +171,12 @@ export default function RecordPaymentWizard({ onComplete }) {
             selectedProperty={selectedProperty}
             selectedUnit={selectedUnit}
             selectedLease={selectedLease}
-            onConfirmLease={setSelectedLease}
+            onConfirmLease={(lease) => {
+              if (lease?.id !== selectedLease?.id) {
+                setPaymentData((current) => ({ paymentDate: current.paymentDate, amount: 0, amountDisplay: '', paymentAllocation: null }));
+              }
+              setSelectedLease(lease);
+            }}
           />
         );
       case 2:

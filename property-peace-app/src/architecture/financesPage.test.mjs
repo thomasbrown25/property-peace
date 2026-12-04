@@ -54,7 +54,7 @@ test('unified Finances shell keeps the approved navigation, actions, and right r
   assert.match(page, /onRecordPayment=\{\(\) => drawer\.openPaymentAddDrawer\(\)\}/);
   assert.match(page, /exportState=\{activeExport\}/);
 
-  assert.match(page, /useFinancesMoneyData\(effectiveSearchParams, drawer\.financeMutationVersion\)/);
+  assert.match(page, /useFinancesMoneyData\(scopedQuery, drawer\.financeMutationVersion\)/);
   assert.match(page, /useFinancesPayments\(propertyId, scopedQuery\.unitId, drawer\.financeMutationVersion\)/);
   assert.match(page, /localSelectedProperty=\{selectedProperty \|\| ALL_PROPERTIES_SCOPE\}/);
   assert.match(page, /updateFinancesPropertyScope\(searchParams, property\?\.id\)/);

@@ -1941,6 +1941,9 @@ namespace brownstone_hub_api.Migrations
                     b.Property<bool>("HeldInEscrow")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsManualPaymentReceipt")
+                        .HasColumnType("bit");
+
                     b.Property<long>("LeaseId")
                         .HasColumnType("bigint");
 

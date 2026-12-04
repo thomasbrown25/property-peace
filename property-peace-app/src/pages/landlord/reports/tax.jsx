@@ -45,6 +45,7 @@ import ExpenseEditDrawer from 'components/expense/ExpenseEditDrawer';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
 import { useTheme } from '@mui/material/styles';
 import useAuth from 'hooks/useAuth';
+import { useDrawer } from 'contexts/DrawerContext';
 import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import { expenseAPI } from 'api';
 import { openSnackbar } from 'api/snackbar';
@@ -58,6 +59,7 @@ const currency = (value) => `$${(value || 0).toLocaleString(undefined, { minimum
 
 export default function TaxReports() {
   const { user } = useAuth();
+  const drawer = useDrawer();
   const theme = useTheme();
   const navigate = useNavigate();
 
@@ -100,7 +102,7 @@ export default function TaxReports() {
     if (landlordId) {
       fetchTaxData();
     }
-  }, [landlordId, taxYear]);
+  }, [landlordId, taxYear, drawer.financeMutationVersion]);
 
   const fetchTaxData = async () => {
     if (!landlordId) return;

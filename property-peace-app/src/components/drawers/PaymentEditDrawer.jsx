@@ -7,7 +7,9 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Divider,
+  FormControlLabel,
   IconButton,
   MenuItem,
   Stack,
@@ -29,22 +31,12 @@ import CircularWithPath from 'components/@extended/progress/CircularWithPath';
 import { openSnackbar } from 'api/snackbar';
 import axios from 'utils/axios';
 import { formatCurrency } from 'utils/formatters';
+import { getFuturePaymentDateWarning } from 'utils/paymentDates';
+import { buildPaymentEditPayload, getPaymentDateInputValue, getPaymentType, isOnlinePayment } from 'utils/paymentsTab';
 
 const METHOD_OPTIONS = ['Manual Entry', 'Cash', 'Check', 'ACH', 'Online Payment', 'Other'];
 
 const getValue = (obj, camel, pascal, fallback = '') => obj?.[camel] ?? obj?.[pascal] ?? fallback;
-
-const toDateInputValue = (value) => {
-  if (!value) return new Date().toISOString().slice(0, 10);
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return new Date().toISOString().slice(0, 10);
-  return date.toISOString().slice(0, 10);
-};
-
-const toLocalMiddayIso = (dateValue) => {
-  const [year, month, day] = dateValue.split('-').map(Number);
-  return new Date(year, month - 1, day, 12, 0, 0).toISOString();
-};
 
 const getDisplayLocation = (payment) => {
   const propertyName = getValue(payment, 'propertyName', 'PropertyName', 'Property');
@@ -67,16 +59,22 @@ const PaymentEditDrawer = ({ payment, open, onClose, onUpdateSuccess }) => {
   const [submitting, setSubmitting] = useState(false);
 
   const paymentId = getValue(payment, 'id', 'Id', null);
+  const originalPaymentDate = getValue(payment, 'paymentDate', 'PaymentDate', null);
   const currentAmount = parseFloat(getValue(payment, 'amount', 'Amount', 0)) || 0;
   const locationLabel = getDisplayLocation(payment);
   const tenantName = getValue(payment, 'tenantName', 'TenantName', '');
+  const canReclassify = currentAmount > 0 && getPaymentType(payment) === 'rent' && !isOnlinePayment(payment) &&
+    String(getValue(payment, 'status', 'Status')).toLowerCase() === 'completed' &&
+    (getValue(payment, 'createdByUserId', 'CreatedByUserId') ||
+      String(getValue(payment, 'method', 'Method')).toLowerCase() === 'manual entry');
 
   const initialValues = useMemo(() => ({
     amount: currentAmount,
-    paymentDate: toDateInputValue(getValue(payment, 'paymentDate', 'PaymentDate', null)),
+    paymentDate: getPaymentDateInputValue(originalPaymentDate) || new Date().toISOString().slice(0, 10),
     method: getValue(payment, 'method', 'Method', '') || 'Manual Entry',
-    reference: getValue(payment, 'reference', 'Reference', '') || ''
-  }), [currentAmount, payment]);
+    reference: getValue(payment, 'reference', 'Reference', '') || '',
+    applyToSecurityDeposit: false
+  }), [currentAmount, originalPaymentDate, payment]);
 
   const formik = useFormik({
     initialValues,
@@ -98,10 +96,8 @@ const PaymentEditDrawer = ({ payment, open, onClose, onUpdateSuccess }) => {
         }
 
         await axios.put(`/api/payment/${paymentId}`, {
-          amount: parseFloat(values.amount),
-          paymentDate: toLocalMiddayIso(values.paymentDate),
-          method: values.method || null,
-          reference: values.reference?.trim() || ''
+          ...buildPaymentEditPayload(values, originalPaymentDate),
+          ...(canReclassify && values.applyToSecurityDeposit ? { applyToSecurityDeposit: true } : {})
         });
 
         openSnackbar({
@@ -192,6 +188,12 @@ const PaymentEditDrawer = ({ payment, open, onClose, onUpdateSuccess }) => {
               <Alert severity="info" sx={{ borderRadius: 1.5 }}>
                 This updates the existing payment record. The lease balance and accounting ledger entry will be refreshed after save.
               </Alert>
+              {Boolean(canReclassify) && (
+                <FormControlLabel
+                  control={<Checkbox name="applyToSecurityDeposit" checked={values.applyToSecurityDeposit} onChange={handleChange} />}
+                  label="Apply to security deposit"
+                />
+              )}
 
               <Stack spacing={0.75}>
                 <Typography variant="caption" fontWeight={600} color="text.secondary">
@@ -229,7 +231,7 @@ const PaymentEditDrawer = ({ payment, open, onClose, onUpdateSuccess }) => {
                   onChange={handleChange}
                   onBlur={handleBlur}
                   error={touched.paymentDate && Boolean(errors.paymentDate)}
-                  helperText={touched.paymentDate && errors.paymentDate}
+                  helperText={(touched.paymentDate && errors.paymentDate) || getFuturePaymentDateWarning(values.paymentDate)}
                   size="small"
                 />
               </Stack>

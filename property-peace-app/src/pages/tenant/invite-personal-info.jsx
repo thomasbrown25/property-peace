@@ -7,7 +7,7 @@ import { Grid, Stack, Typography, Box, Alert, CircularProgress, Button } from '@
 // project imports
 import useAuth from 'hooks/useAuth';
 import AuthWrapper from 'sections/auth/AuthWrapper';
-import TenantInvitePersonalInfoForm from 'sections/auth/tenant/TenantInvitePersonalInfoForm';
+import TenantInviteAcceptForm from 'sections/auth/tenant/TenantInviteAcceptForm';
 
 // ================================|| TENANT - INVITE PERSONAL INFO ||================================ //
 
@@ -97,7 +97,7 @@ export default function TenantInvitePersonalInfo() {
           </Alert>
         </Grid>
         <Grid size={12}>
-          <TenantInvitePersonalInfoForm inviteToken={token} inviteData={inviteData} />
+          <TenantInviteAcceptForm inviteToken={token} inviteData={inviteData} />
         </Grid>
       </Grid>
     </AuthWrapper>

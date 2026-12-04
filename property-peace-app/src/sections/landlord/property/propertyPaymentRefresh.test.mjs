@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseSync, transformFromAstSync } from '@babel/core';
 import { loadPaymentTimings } from './paymentTiming.mjs';
+import { canRecordManualPayment, manualPaymentAllocation } from '../../payment-recording/manualPaymentAllocation.mjs';
 
 // Exercise the actual saved handlers/effects without needing a browser or API.
 function source(path) {
@@ -35,19 +36,34 @@ const paymentEffect = extract('./PaymentsTab.jsx', n => n.type === 'CallExpressi
 const balanceEffect = extract('../../../pages/landlord/property.jsx', n => n.type === 'CallExpression' &&
   n.callee.name === 'useEffect' && n.arguments[1]?.elements?.some(e => e?.name === 'refetchRentCollection'));
 
-function saveHandler(response, reject = false) {
+function saveHandler(response, reject = false, allocation = 'rent') {
   let notifications = 0;
   const errors = [];
-  const handler = new Function('selectedLease', 'selectedTenant', 'paymentData', 'user', 'axiosServices',
+  const requests = [];
+  const handler = new Function('selectedLease', 'selectedTenant', 'paymentData', 'user', 'axiosServices', 'canRecordManualPayment', 'manualPaymentAllocation',
     'formatLocalDateTime', 'setLoading', 'setError', 'setLatestRentRecord', 'setIsComplete', 'openSnackbar', 'onSuccess',
     `return ${code(submit)}`)(
-    { id: 11 }, { id: 23 }, { amount: 690, paymentDate: new Date() }, { id: 1 },
-    { post: async () => { if (reject) throw new Error('Network failure'); return response; } },
+    { id: 11 }, { id: 23 }, { amount: 690, paymentDate: new Date(), paymentAllocation: allocation }, { id: 1 },
+    { post: async (url, data) => { requests.push({ url, data }); if (reject) throw new Error('Network failure'); return response; } },
+    canRecordManualPayment, manualPaymentAllocation,
     () => '2026-11-07T10:00:00', () => {}, value => errors.push(value), () => {}, () => {}, () => {},
     () => { notifications++; }
   );
-  return { handler, errors, get notifications() { return notifications; } };
+  return { handler, errors, requests, get notifications() { return notifications; } };
 }
+
+test('manual security deposit saves the selected allocation and refreshes the property', async () => {
+  const h = saveHandler({ data: { success: true } }, false, 'deposit');
+  await h.handler();
+  assert.deepEqual(h.requests, [{
+    url: '/api/rent-collection/payment',
+    data: {
+      leaseId: 11, tenantId: 23, amount: 690, paymentDate: '2026-11-07T10:00:00',
+      createdByUserId: 1, applyToSecurityDeposit: true
+    }
+  }]);
+  assert.equal(h.notifications, 1);
+});
 
 test('successful payment save emits refresh immediately, not only when drawer closes', async () => {
   const h = saveHandler({ data: { success: true, data: { rentDue: 0 } } });

@@ -5,24 +5,18 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Grid, Stack, Typography, Box, Alert, CircularProgress, Button } from '@mui/material';
 
 // project imports
-import useAuth from 'hooks/useAuth';
 import AuthWrapper from 'sections/auth/AuthWrapper';
 import { tenantInviteAPI } from 'api';
-import TenantInviteAcceptForm from 'sections/auth/tenant/TenantInviteAcceptForm';
 import TenantInviteExistingUserConfirm from 'sections/auth/tenant/TenantInviteExistingUserConfirm';
-import axiosServices from 'utils/axios';
 
 // ================================|| TENANT - INVITE ACCEPT ||================================ //
 
 export default function TenantInviteAccept() {
   const { token } = useParams();
   const navigate = useNavigate();
-  const { isLoggedIn } = useAuth();
   const [loading, setLoading] = useState(true);
   const [inviteData, setInviteData] = useState(null);
   const [error, setError] = useState(null);
-  const [existingUser, setExistingUser] = useState(null);
-  const [checkingExistingUser, setCheckingExistingUser] = useState(false);
 
   useEffect(() => {
     // Validate invite token
@@ -39,11 +33,6 @@ export default function TenantInviteAccept() {
 
         if (response.success && response.data?.isValid) {
           setInviteData(response.data);
-          
-          // Check if email matches an existing user
-          if (response.data?.email) {
-            await checkExistingUser(response.data.email);
-          }
         } else {
           setError(response.data?.message || 'Invalid or expired invite token.');
         }
@@ -56,16 +45,6 @@ export default function TenantInviteAccept() {
 
     validateToken();
   }, [token]);
-
-  const checkExistingUser = async (email) => {
-    // For now, we'll show the confirmation page if the tenant has a UserId (meaning it's a placeholder)
-    // Otherwise, we'll show the regular form
-    // The confirmation page will work for both existing and new users
-    if (inviteData?.tenant?.userId === null && inviteData?.tenant?.email) {
-      // This is a placeholder tenant for an existing user
-      setExistingUser({ email: inviteData.email });
-    }
-  };
 
   if (loading) {
     return (
@@ -114,9 +93,7 @@ export default function TenantInviteAccept() {
     );
   }
 
-  // Show existing user confirmation if this is a placeholder tenant (UserId is null)
-  // This indicates it's an invite for an existing user
-  if (inviteData?.tenant?.userId === null && inviteData?.tenant?.email) {
+  if (inviteData?.hasExistingAccount === true) {
     return (
       <AuthWrapper splitScreen>
         <Grid container spacing={3}>
@@ -124,7 +101,7 @@ export default function TenantInviteAccept() {
             <TenantInviteExistingUserConfirm 
               inviteToken={token} 
               inviteData={inviteData}
-              existingUser={existingUser}
+              existingUser={{ email: inviteData.email }}
             />
           </Grid>
         </Grid>

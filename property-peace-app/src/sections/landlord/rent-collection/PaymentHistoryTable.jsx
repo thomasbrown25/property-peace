@@ -58,7 +58,8 @@ export default function PaymentHistoryTable({ payments, deposits = [], onPayment
       id: p.id ?? p.Id
     }));
 
-    const depositItems = (deposits || []).map((d) => ({
+    const linkedDepositIds = new Set(paymentItems.map((p) => p.depositId ?? p.DepositId).filter((id) => id != null).map(String));
+    const depositItems = (deposits || []).filter((d) => !linkedDepositIds.has(String(d.id ?? d.Id))).map((d) => ({
       ...d,
       type: 'deposit',
       date: d.receivedDate,
@@ -251,7 +252,7 @@ export default function PaymentHistoryTable({ payments, deposits = [], onPayment
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2" color="text.secondary">
-                      {t.type === 'deposit'
+                      {t.type === 'deposit' || t.depositId != null || t.DepositId != null
                         ? 'Deposit'
                         : t.feeId != null || t.FeeId != null
                           ? t.feeName || t.FeeName || 'Fee'

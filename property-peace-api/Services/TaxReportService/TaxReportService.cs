@@ -3,7 +3,8 @@ using brownstone_hub_api.Dtos.Payment;
 using brownstone_hub_api.Dtos.Tax;
 using brownstone_hub_api.Enums;
 using brownstone_hub_api.Repositories.Expenses;
-using brownstone_hub_api.Repositories.Payments;
+using brownstone_hub_api.Services.MoneyCenter;
+using brownstone_hub_api.Utils;
 using System.Globalization;
 using System.Text;
 
@@ -11,12 +12,14 @@ namespace brownstone_hub_api.Services.TaxReportService
 {
     public class TaxReportService(
         IExpenseRepository expenseRepository,
-        IPaymentRepository paymentRepository,
-        ILogger<TaxReportService> logger) : ITaxReportService
+        ILogger<TaxReportService> logger,
+        IMoneyCenterDataSource paymentSource,
+        TimeProvider? timeProvider = null) : ITaxReportService
     {
         private readonly IExpenseRepository _expenseRepository = expenseRepository;
-        private readonly IPaymentRepository _paymentRepository = paymentRepository;
         private readonly ILogger<TaxReportService> _logger = logger;
+        private readonly IMoneyCenterDataSource _paymentSource = paymentSource;
+        private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
 
         public async Task<ServiceResponse<TaxYearReportDto>> GetTaxYearReport(long organizationId, int year)
         {
@@ -352,12 +355,9 @@ namespace brownstone_hub_api.Services.TaxReportService
                     category: null,
                     vendorId: null);
                 expenses = GetCashBasisExpenses(expenses, actualStartDate, actualEndDate);
-                var payments = await _paymentRepository.GetLifetimePaymentsByOrganizationId(organizationId);
-
-                if (actualStartDate.HasValue)
-                    payments = payments.Where(p => p.PaymentDate >= actualStartDate.Value).ToList();
-                if (actualEndDate.HasValue)
-                    payments = payments.Where(p => p.PaymentDate < actualEndDate.Value).ToList();
+                var payments = await GetYearPayments(organizationId,
+                    actualStartDate ?? DateTime.MinValue,
+                    actualEndDate ?? DateTime.MaxValue);
 
                 var incomePayments = payments.Where(IsTaxableIncomePayment).ToList();
                 var taxYear = year ?? DateTime.Now.Year;
@@ -420,8 +420,29 @@ namespace brownstone_hub_api.Services.TaxReportService
 
         private async Task<List<LoadPaymentDto>> GetYearPayments(long organizationId, DateTime startDate, DateTime endDate)
         {
-            var payments = await _paymentRepository.GetLifetimePaymentsByOrganizationId(organizationId);
-            return payments.Where(p => p.PaymentDate >= startDate && p.PaymentDate < endDate && IsCompletedPayment(p)).ToList();
+            var payments = await _paymentSource.LoadPaymentsAsync(organizationId, null, null, CancellationToken.None);
+            var currentUtc = _clock.GetUtcNow().UtcDateTime;
+            var through = currentUtc < endDate ? currentUtc : endDate;
+            return payments.Where(p => p.OccurredAt.UtcDateTime >= startDate && p.OccurredAt.UtcDateTime < through
+                    && PaymentCashBasisPolicy.IsFinalized(p.Status))
+                .Select(p => new LoadPaymentDto
+                {
+                    Id = p.Id,
+                    LeaseId = p.LeaseId,
+                    PropertyId = p.PropertyId,
+                    UnitId = p.UnitId,
+                    PaymentDate = p.OccurredAt.UtcDateTime,
+                    Amount = PaymentCashBasisPolicy.NetReceiptAmount(p.Amount, p.RefundedAmount, p.UnrecoveredDisputeAmount),
+                    Status = p.Status,
+                    Method = p.Method,
+                    Reference = p.Reference,
+                    FeeId = p.FeeId,
+                    DepositId = p.DepositId,
+                    TenantName = p.TenantName,
+                    PropertyName = p.PropertyName,
+                    UnitName = p.UnitName,
+                    FeeName = p.FeeName
+                }).ToList();
         }
 
         private static (DateTime StartDate, DateTime EndDate) GetYearRange(int year)
@@ -429,14 +450,8 @@ namespace brownstone_hub_api.Services.TaxReportService
             return (new DateTime(year, 1, 1), new DateTime(year + 1, 1, 1));
         }
 
-        private static bool IsCompletedPayment(LoadPaymentDto payment)
-        {
-            var status = payment.Status?.Trim().ToLowerInvariant();
-            // Loss accounting keeps the original positive receipt and writes a completed negative
-            // adjustment. Include both rows so refunds/disputes report the net cash settlement.
-            return string.IsNullOrEmpty(status) || status is "completed" or "paid" or "succeeded" or "success"
-                or "partiallyrefunded" or "refunded" or "disputed";
-        }
+        private static bool IsCompletedPayment(LoadPaymentDto payment) =>
+            PaymentCashBasisPolicy.IsFinalized(payment.Status);
 
         private static List<LoadExpenseDto> GetCashBasisExpenses(
             IEnumerable<LoadExpenseDto> expenses,

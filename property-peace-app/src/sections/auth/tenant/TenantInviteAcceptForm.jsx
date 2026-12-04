@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 // material-ui
-import { Button, FormControl, FormHelperText, Grid, InputLabel, OutlinedInput, Stack, Typography } from '@mui/material';
+import { Box, Button, FormControl, FormHelperText, Grid, InputLabel, OutlinedInput, Stack, Typography } from '@mui/material';
 
 // third-party
 import * as Yup from 'yup';
@@ -13,12 +13,17 @@ import AnimateButton from 'components/@extended/AnimateButton';
 import { openSnackbar } from 'api/snackbar';
 import axiosServices from 'utils/axios';
 import PropTypes from 'prop-types';
+import TurnstileCheckbox from 'components/auth/TurnstileCheckbox';
 
 // ============================|| TENANT - INVITE ACCEPT FORM ||============================ //
 
 export default function TenantInviteAcceptForm({ inviteToken, inviteData }) {
   const navigate = useNavigate();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [botChallengeToken, setBotChallengeToken] = useState(null);
+  const [botChallengeResetKey, setBotChallengeResetKey] = useState(0);
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() || '';
+  const turnstileRequired = Boolean(turnstileSiteKey);
 
   return (
     <>
@@ -42,13 +47,21 @@ export default function TenantInviteAcceptForm({ inviteToken, inviteData }) {
           phoneNumber: Yup.string().nullable()
         })}
         onSubmit={async (values, { setErrors, setStatus, setSubmitting }) => {
+          if (turnstileRequired && !botChallengeToken) {
+            setErrors({ submit: 'Please check the box to verify you are human.' });
+            setSubmitting(false);
+            return;
+          }
           try {
             setIsSubmitting(true);
             setSubmitting(true);
 
             // Send verification code
+            sessionStorage.removeItem('isExistingUserInvite');
+            sessionStorage.removeItem('pendingTenantInviteAccept');
             const verifyResponse = await axiosServices.post('/api/user/send-verification-code', {
-              email: values.email.trim()
+              email: values.email.trim(),
+              botChallengeToken: turnstileRequired ? botChallengeToken : null
             });
 
             if (verifyResponse.data?.success) {
@@ -90,6 +103,10 @@ export default function TenantInviteAcceptForm({ inviteToken, inviteData }) {
               alert: { color: 'error' }
             });
           } finally {
+            if (turnstileRequired) {
+              setBotChallengeToken(null);
+              setBotChallengeResetKey((current) => current + 1);
+            }
             setIsSubmitting(false);
             setSubmitting(false);
           }
@@ -185,9 +202,25 @@ export default function TenantInviteAcceptForm({ inviteToken, inviteData }) {
                 </Grid>
               )}
 
+              {turnstileRequired && (
+                <Grid size={12}>
+                  <Box>
+                    <Typography variant="body2" fontWeight={600} sx={{ mb: 1, textAlign: 'center' }}>
+                      Security check
+                    </Typography>
+                    <TurnstileCheckbox
+                      siteKey={turnstileSiteKey}
+                      resetKey={botChallengeResetKey}
+                      onToken={setBotChallengeToken}
+                      onError={() => setBotChallengeToken(null)}
+                    />
+                  </Box>
+                </Grid>
+              )}
+
               <Grid size={12}>
                 <AnimateButton>
-                  <Button disableElevation disabled={isSubmitting} fullWidth size="large" type="submit" variant="contained" color="primary">
+                  <Button disableElevation disabled={isSubmitting || (turnstileRequired && !botChallengeToken)} fullWidth size="large" type="submit" variant="contained" color="primary">
                     Continue
                   </Button>
                 </AnimateButton>

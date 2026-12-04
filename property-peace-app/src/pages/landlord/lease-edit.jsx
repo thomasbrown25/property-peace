@@ -17,17 +17,8 @@ import {
   IconButton,
   alpha,
   CircularProgress,
-  Switch,
-  FormControlLabel,
-  FormControl,
-  InputLabel,
-  OutlinedInput,
   InputAdornment,
-  FormHelperText,
   Chip,
-  RadioGroup,
-  Radio,
-  FormLabel,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -49,8 +40,6 @@ import {
   DeleteOutlined,
   SendOutlined,
   ReloadOutlined,
-  EyeOutlined,
-  EyeInvisibleOutlined,
   MailOutlined,
   PhoneOutlined,
   CheckOutlined,
@@ -77,7 +66,6 @@ import { useDrawer } from 'contexts/DrawerContext';
 import TenantEditDrawer from 'components/drawers/TenantEditDrawer';
 import AddTenantDialog from 'components/dialogs/AddTenantDialog';
 import { tenantInviteAPI } from 'api';
-import { strengthColor, strengthIndicator } from 'utils/password-strength';
 import axiosServices from 'utils/axios';
 import { getActiveOrganizationId } from 'utils/impersonationSession';
 import ConfirmationDialog from 'components/dialogs/ConfirmationDialog';
@@ -132,20 +120,13 @@ const LeaseSchema = Yup.object().shape({
       userId: Yup.number().nullable(),
       firstname: Yup.string().required('First name is required'),
       lastname: Yup.string().required('Last name is required'),
-      email: Yup.string()
-        .when(['createAccount', 'userId'], {
-          is: (createAccount, userId) => createAccount === true && !userId,
-          then: (schema) => schema.required('Email is required when creating an account').email('Invalid email'),
-          otherwise: (schema) => schema.email('Invalid email').nullable()
-        }),
-      phoneNumber: Yup.string().nullable(),
-      createAccount: Yup.boolean(),
-      password: Yup.string().when(['createAccount', 'userId'], {
-        is: (createAccount, userId) => createAccount === true && !userId,
-        then: (schema) => schema.required('Password is required').min(6, 'Password must be at least 6 characters'),
-        otherwise: (schema) => schema.nullable()
-      })
-    })
+      email: Yup.string().email('Invalid email').nullable(),
+      phoneNumber: Yup.string().nullable()
+    }).test(
+      'tenant-contact',
+      'At least an email address or phone number is required',
+      (tenant) => Boolean(tenant?.id || tenant?.email?.trim() || tenant?.phoneNumber?.trim())
+    )
   )
 });
 
@@ -166,20 +147,15 @@ export default function LeaseEditPage() {
   const theme = useTheme();
   const [loading, setLoading] = useState(true);
   const [sendingInvite, setSendingInvite] = useState({});
-  const [showPasswords, setShowPasswords] = useState({});
-  const [passwordLevels, setPasswordLevels] = useState({});
   const [editingTenantIndex, setEditingTenantIndex] = useState(null); // Track which tenant is being edited
-  const [tenantHasAccount, setTenantHasAccount] = useState({}); // Map of userId -> hasAccount (boolean)
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const [tenantToRemove, setTenantToRemove] = useState(null); // { index, tenant }
   const [tenantInvites, setTenantInvites] = useState({}); // Map of tenantId -> invites array
-  const [originalAccountMethods, setOriginalAccountMethods] = useState({}); // Map of tenantId -> 'invite' | 'create' | null
   const [resendingInvites, setResendingInvites] = useState({}); // Map of tenantId -> boolean
   const prevTenantEditDrawerOpen = useRef(drawer.isOpenTenantEdit);
   const [addTenantDialogOpen, setAddTenantDialogOpen] = useState(false);
   const [addExistingTenantDialogOpen, setAddExistingTenantDialogOpen] = useState(false);
   const [tenantSearchQuery, setTenantSearchQuery] = useState('');
-  const processedTenantsRef = useRef(new Map()); // Track tenants we've processed in current submission (key -> { userId })
 
   // Find the lease from properties
   const currentLease = useMemo(() => {
@@ -199,7 +175,7 @@ export default function LeaseEditPage() {
       ?.find((l) => l?.id?.toString() === leaseId);
   }, [properties, leaseId]);
 
-  // Set lease and property in Redux on mount, and check which tenants have accounts
+  // Set lease and property in Redux on mount.
   useEffect(() => {
     if (currentLease) {
       const property = properties?.find((p) => p.id === currentLease.propertyId);
@@ -215,23 +191,6 @@ export default function LeaseEditPage() {
       }
       dispatch(setLease(currentLease));
 
-      // Check which tenants have accounts (userId exists in UserRoles)
-      const checkTenantAccounts = async () => {
-        const tenantsWithUserId = (currentLease.tenants || []).filter((t) => t.userId).map((t) => t.userId);
-
-        if (tenantsWithUserId.length > 0) {
-          try {
-            const response = await axiosServices.post('/api/user/check-accounts', tenantsWithUserId);
-            if (response.data?.success && response.data?.data) {
-              setTenantHasAccount(response.data.data);
-            }
-          } catch (error) {
-            console.error('Error checking tenant accounts:', error);
-          }
-        }
-      };
-
-      checkTenantAccounts();
       setLoading(false);
     } else if (properties && properties.length > 0) {
       setLoading(false);
@@ -260,30 +219,25 @@ export default function LeaseEditPage() {
       leaseLength: currentLease.leaseLength ?? 12,
       rentAmount: currentLease.rentAmount ?? '',
       tenants: (currentLease.tenants || []).map((t) => {
-        const hasAccount = t.userId && tenantHasAccount[t.userId] === true;
         return {
           id: t.id,
           firstname: t.firstname || t.firstName || '',
           lastname: t.lastname || t.lastName || '',
           email: t.email || '',
           phoneNumber: t.phoneNumber || t.phone || '',
-          userId: t.userId || null,
-          createAccount: hasAccount || false, // Set to true if account exists
-          password: ''
+          userId: t.userId || null
         };
       })
     };
-  }, [currentLease, selectedProperty, tenantHasAccount]);
+  }, [currentLease, selectedProperty]);
 
   const formik = useFormik({
     initialValues,
     validationSchema: LeaseSchema,
     enableReinitialize: true,
-    onSubmit: async (values, { setSubmitting, setTouched, setFieldError, setFieldTouched }) => {
+    onSubmit: async (values, { setSubmitting, setTouched }) => {
       console.log('Form submission started', { values, currentLease });
       
-      // Clear processed tenants tracking for this submission
-      processedTenantsRef.current.clear();
       // Mark all fields as touched so validation errors show
       const allTouched = {};
       if (values.tenants) {
@@ -292,7 +246,6 @@ export default function LeaseEditPage() {
           allTouched[`tenants.${index}.lastname`] = true;
           allTouched[`tenants.${index}.email`] = true;
           allTouched[`tenants.${index}.phoneNumber`] = true;
-          allTouched[`tenants.${index}.password`] = true;
         });
       }
       setTouched(allTouched, false);
@@ -344,48 +297,8 @@ export default function LeaseEditPage() {
 
         await dispatch(addOrUpdateLease(payload));
 
-        // Validate email uniqueness before creating tenants
-        // Check all tenant emails against Users table and Tenants table
-        for (const tenant of values.tenants) {
-          if (tenant.email && tenant.email.trim()) {
-            const tenantEmail = tenant.email.trim();
-            
-            // Skip validation if this is an existing tenant with the same email
-            const existingUserId = tenant.userId || tenant.UserId;
-            if (tenant.id && existingUserId) {
-              // Existing tenant with account - skip email check
-              continue;
-            }
-            
-            try {
-              // Check if email exists in Users or Tenants table
-              const emailCheckResponse = await axiosServices.get(`/api/tenant/check-email/${encodeURIComponent(tenantEmail)}`);
-              
-              if (emailCheckResponse.data?.success && emailCheckResponse.data?.data === true) {
-                const tenantIndex = values.tenants.indexOf(tenant);
-                const errorMsg = 'A user or tenant with this email already exists.';
-                setFieldError(`tenants.${tenantIndex}.email`, errorMsg);
-                setFieldTouched(`tenants.${tenantIndex}.email`, true);
-                
-                openSnackbar({
-                  open: true,
-                  message: `Cannot add tenant: ${errorMsg}`,
-                  variant: 'alert',
-                  alert: { color: 'error' }
-                });
-                
-                setSubmitting(false);
-                return;
-              }
-            } catch (emailCheckError) {
-              // If there's an error checking email, log it but continue
-              // The backend will also validate during tenant creation
-              console.warn('Error checking email existence:', emailCheckError);
-            }
-          }
-        }
-
-        // Track which tenants were newly added (existing tenants with accounts)
+        // Tenant records stay independent from portal accounts. Tenants create their
+        // own accounts only after accepting an invitation.
         const newlyAddedTenants = [];
 
         // Update/add tenants
@@ -400,143 +313,14 @@ export default function LeaseEditPage() {
             PhoneNumber: tenant.phoneNumber || null
           };
 
-          // Preserve existing userId if tenant already has an account
-          const existingUserId = tenant.userId || tenant.UserId;
-          const wasExistingTenant = !!existingUserId;
-          if (existingUserId) {
-            tenantPayload.UserId = existingUserId;
-          }
-
-          // If createAccount is enabled and password is provided, create user account first
-          if (tenant.createAccount && tenant.password && tenant.email && !existingUserId) {
-            // Create a unique key for this tenant to prevent duplicate processing
-            const tenantKey = `${tenant.email}_${tenant.firstname}_${tenant.lastname}`;
-            
-            // Check if we already processed this tenant in this submission
-            if (processedTenantsRef.current.has(tenantKey)) {
-              console.log('Account already created for this tenant in this submission, skipping:', tenant.email);
-              // Get the userId from the ref
-              const savedData = processedTenantsRef.current.get(tenantKey);
-              if (savedData?.userId) {
-                tenantPayload.UserId = savedData.userId;
-              }
-            } else {
-              try {
-                console.log('Creating user account for tenant:', tenant.email);
-                // Get organization ID from current user (landlord)
-                const organizationId = getActiveOrganizationId(user);
-                const registerResponse = await axiosServices.post('/api/user/register', {
-                email: tenant.email.trim(),
-                password: tenant.password,
-                firstName: tenant.firstname,
-                lastName: tenant.lastname,
-                phoneNumber: tenant.phoneNumber || null,
-                roles: ['Tenant'],
-                organizationId: organizationId ? Number(organizationId) : null
-              });
-
-                // Handle both Id and id (case sensitivity)
-                const userId = registerResponse.data?.data?.Id || registerResponse.data?.data?.id;
-                if (registerResponse.data?.success && userId) {
-                  // Link the user to the tenant by including userId in the payload
-                  tenantPayload.UserId = userId;
-                  // Store in ref to prevent duplicate calls in this submission
-                  processedTenantsRef.current.set(tenantKey, { userId });
-                  console.log('✅ Created user account and linked to tenant:', { userId, tenantId: tenant.id });
-                } else {
-                // User registration didn't return a userId - this is an error
-                const errorMsg = registerResponse.data?.message || 'User account could not be created. No user ID returned.';
-                throw new Error(errorMsg);
-              }
-            } catch (userError) {
-              console.error('Error creating user account:', userError);
-              
-              // Extract error message from response
-              let errorMessage = 'User account could not be created.';
-              if (userError?.response?.data) {
-                const errorData = userError.response.data;
-                // Try to get detailed error message
-                if (errorData.errors) {
-                  const errors = errorData.errors;
-                  if (typeof errors === 'object' && errors !== null) {
-                    errorMessage = errors.message || errors.Message || errorData.message || errorData.Message || errorMessage;
-                  } else if (typeof errors === 'string') {
-                    errorMessage = errors;
-                  }
-                } else if (errorData.message || errorData.Message) {
-                  errorMessage = errorData.message || errorData.Message;
-                }
-              } else if (userError?.message) {
-                errorMessage = userError.message;
-              }
-
-              // Set formik error for the tenant's email field
-              const tenantIndex = values.tenants.indexOf(tenant);
-              if (tenantIndex >= 0) {
-                setFieldError(`tenants.${tenantIndex}.email`, errorMessage);
-              }
-
-              openSnackbar({
-                open: true,
-                message: `User account could not be created: ${errorMessage}`,
-                variant: 'alert',
-                alert: { color: 'error' }
-              });
-              
-                // Stop tenant creation if user account creation fails
-                setSubmitting(false);
-                return;
-              }
-            }
-          }
-
-          // Save tenant (with userId if account was created)
-          // The backend will check if email exists and return 400 if it does
+          // Existing account links are retained by the API. New tenant records do
+          // not supply a UserId and cannot create an account from this workflow.
           try {
             await dispatch(addOrUpdateTenant(tenantPayload));
           } catch (tenantError) {
-            // Check for email-related errors (email already exists, user already exists, etc.)
-            const errors = tenantError?.response?.data?.errors;
-            const errorMessage =
-              typeof errors === 'object' && errors !== null
-                ? errors.message || errors.Message || ''
-                : tenantError?.response?.data?.message || tenantError?.response?.data?.Message || '';
-
-            const errorMessageLower = String(errorMessage).toLowerCase();
-            
-            // Check for various email-related error messages
-            const isEmailError = tenantError?.response?.status === 400 && (
-              errorMessageLower.includes('email') && errorMessageLower.includes('already exists') ||
-              errorMessageLower.includes('user already exists') ||
-              errorMessageLower.includes('a user with that email') ||
-              errorMessageLower.includes('email already exists')
-            );
-
-            if (isEmailError) {
-              const tenantIndex = values.tenants.indexOf(tenant);
-              if (tenantIndex >= 0) {
-                const displayMessage = errorMessage || 'A user with this email already exists';
-                setFieldError(`tenants.${tenantIndex}.email`, displayMessage);
-                setFieldTouched(`tenants.${tenantIndex}.email`, true);
-              }
-              
-              openSnackbar({
-                open: true,
-                message: `Email validation failed: ${errorMessage || 'A user with this email already exists'}`,
-                variant: 'alert',
-                alert: { color: 'error' }
-              });
-              
-              // Skip this tenant, continue with others
-              continue;
-            }
-            // For other errors, re-throw to be handled by outer catch
             throw tenantError;
           }
         }
-
-        // Clear processed tenants tracking after successful submission
-        processedTenantsRef.current.clear();
 
         // Send lease added notifications to existing tenants who were newly added
         for (const { tenantId, leaseId } of newlyAddedTenants) {
@@ -551,24 +335,6 @@ export default function LeaseEditPage() {
         await mutate(dashboardEndpoints.summary(user.id));
         await propertiesRefetch();
 
-        // Refresh tenant account status after saving
-        if (currentLease) {
-          const tenantsWithUserId = (values.tenants || [])
-            .filter((t) => t.userId || t.UserId)
-            .map((t) => t.userId || t.UserId)
-            .filter((id) => id != null);
-
-          if (tenantsWithUserId.length > 0) {
-            try {
-              const response = await axiosServices.post('/api/user/check-accounts', tenantsWithUserId);
-              if (response.data?.success && response.data?.data) {
-                setTenantHasAccount(response.data.data);
-              }
-            } catch (error) {
-              console.error('Error checking tenant accounts:', error);
-            }
-          }
-        }
 
         openSnackbar({
           open: true,
@@ -592,13 +358,9 @@ export default function LeaseEditPage() {
       } catch (error) {
         console.error(error);
 
-        // Check if error is "User already exists" and show details, otherwise show generic message
-        const isUserExistsError = error?.errors?.message === 'User already exists';
-        const errorMessage = isUserExistsError ? error?.errors?.details : 'Failed to update lease.';
-
         openSnackbar({
           open: true,
-          message: errorMessage,
+          message: error?.response?.data?.message || 'Failed to update lease.',
           variant: 'alert',
           alert: { color: 'error' }
         });
@@ -617,20 +379,6 @@ export default function LeaseEditPage() {
     },
     [setFieldValue]
   );
-
-  // Update tenant createAccount values when tenantHasAccount is loaded
-  useEffect(() => {
-    if (values.tenants && Object.keys(tenantHasAccount).length > 0) {
-      values.tenants.forEach((tenant, index) => {
-        if (tenant.userId) {
-          const hasAccount = tenantHasAccount[tenant.userId] === true;
-          if (hasAccount && !tenant.createAccount) {
-            setFieldValue(`tenants.${index}.createAccount`, true);
-          }
-        }
-      });
-    }
-  }, [tenantHasAccount, setFieldValue, values.tenants]);
 
   // Recompute end date when start/length changes
   useEffect(() => {
@@ -725,9 +473,7 @@ export default function LeaseEditPage() {
             lastname: t.lastname || t.lastName || '',
             email: t.email || '',
             phoneNumber: t.phoneNumber || t.phone || '',
-            userId: t.userId || null,
-            createAccount: false,
-            password: ''
+            userId: t.userId || null
           }))
         };
         formik.setValues(updatedValues);
@@ -736,7 +482,7 @@ export default function LeaseEditPage() {
     prevTenantEditDrawerOpen.current = drawer.isOpenTenantEdit;
   }, [drawer.isOpenTenantEdit, propertiesRefetch, properties, leaseId, selectedProperty, formik]);
 
-  // Fetch invites when editing a tenant
+  // Fetch invites when editing a tenant so the landlord can explicitly send or resend one.
   useEffect(() => {
     const fetchTenantInvites = async () => {
       if (editingTenantIndex !== null && values.tenants && values.tenants[editingTenantIndex]?.id) {
@@ -751,26 +497,6 @@ export default function LeaseEditPage() {
               [tenantId]: response.data
             }));
 
-            // Determine original account creation method
-            const hasUserId = tenant.userId || tenant.UserId;
-            const hasInvites = response.data && response.data.length > 0;
-
-            if (hasUserId) {
-              setOriginalAccountMethods((prev) => ({
-                ...prev,
-                [tenantId]: 'create'
-              }));
-            } else if (hasInvites) {
-              setOriginalAccountMethods((prev) => ({
-                ...prev,
-                [tenantId]: 'invite'
-              }));
-            } else {
-              setOriginalAccountMethods((prev) => ({
-                ...prev,
-                [tenantId]: null
-              }));
-            }
           }
         } catch (error) {
           console.error('Error fetching tenant invites:', error);
@@ -855,9 +581,7 @@ export default function LeaseEditPage() {
       lastname: tenant.lastname || tenant.Lastname || '',
       email: tenant.email || tenant.Email || '',
       phoneNumber: tenant.phoneNumber || tenant.PhoneNumber || '',
-      userId: tenant.userId || tenant.UserId || null,
-      createAccount: !!(tenant.userId || tenant.UserId),
-      password: ''
+      userId: tenant.userId || tenant.UserId || null
     };
 
     setFieldValue('tenants', [...values.tenants, newTenant]);
@@ -1457,39 +1181,15 @@ export default function LeaseEditPage() {
                                     ) : (
                                       // Editable form view
                                       (() => {
-                                        const hasAccount = tenant.userId && tenantHasAccount[tenant.userId] === true;
+                                        const hasAccount = Boolean(tenant.userId || tenant.UserId);
                                         const tenantInvitesList = tenant.id ? (tenantInvites[tenant.id] || []) : [];
                                         const latestInvite = tenantInvitesList.length > 0 ? tenantInvitesList[0] : null;
-                                        const originalMethod = tenant.id ? (originalAccountMethods[tenant.id] || null) : null;
                                         const canResendInvite = !hasAccount && latestInvite && !latestInvite.isUsed;
-                                        const canSendInvite = !hasAccount && originalMethod === 'create' && tenant.id;
+                                        const canSendInvite = !hasAccount && !latestInvite && tenant.id;
 
                                         return (
                                           <Stack spacing={2}>
-                                            {/* Account Creation Method - Disabled, showing original selection */}
-                                            {isExistingTenant && originalMethod && (
-                                              <FormControl component="fieldset" disabled>
-                                                <FormLabel component="legend">Account Creation</FormLabel>
-                                                <RadioGroup
-                                                  row
-                                                  value={originalMethod}
-                                                  name={`tenants.${index}.accountCreationMethod`}
-                                                >
-                                                  <FormControlLabel
-                                                    value="invite"
-                                                    control={<Radio />}
-                                                    label="Send Invite Link"
-                                                  />
-                                                  <FormControlLabel
-                                                    value="create"
-                                                    control={<Radio />}
-                                                    label="Create Account Now"
-                                                  />
-                                                </RadioGroup>
-                                              </FormControl>
-                                            )}
-
-                                            {/* Re-send Invite or Send New Invite Button */}
+                                            {/* Portal access is always created by the tenant from an invite. */}
                                             {isExistingTenant && !hasAccount && (
                                               <Stack direction="row" spacing={2}>
                                                 {canResendInvite && (
@@ -1555,7 +1255,7 @@ export default function LeaseEditPage() {
                                               <Grid size={12}>
                                                 <FormInput
                                                   name={`tenants.${index}.email`}
-                                                  label={originalMethod === 'invite' ? 'Email' : 'Email'}
+                                                  label="Email"
                                                   type="email"
                                                   value={tenant.email}
                                                   setFieldValue={memoizedSetFieldValue}
@@ -1563,121 +1263,18 @@ export default function LeaseEditPage() {
                                                   errorText={typeof tenantErrors?.email === 'string' ? tenantErrors.email : undefined}
                                                 />
                                               </Grid>
-                                              {/* Only show phone number if originally "Create Account Now" or if new tenant */}
-                                              {(originalMethod === 'create' || !originalMethod) && (
-                                                <Grid size={12}>
-                                                  <FormInput
-                                                    name={`tenants.${index}.phoneNumber`}
-                                                    label="Phone Number"
-                                                    value={tenant.phoneNumber}
-                                                    setFieldValue={memoizedSetFieldValue}
-                                                    touched={submitCount > 0 && Boolean(tenantTouched?.phoneNumber)}
-                                                    errorText={submitCount > 0 ? tenantErrors?.phoneNumber : undefined}
-                                                    valueType="phone"
-                                                  />
-                                                </Grid>
-                                              )}
-
-                                              {/* Create Account Switch - only show for new tenants or if originally was "Create Account Now" */}
-                                              {!isExistingTenant && (
-                                                <Grid size={12}>
-                                                  <FormControlLabel
-                                                    control={
-                                                      <Switch
-                                                        checked={tenant.createAccount || false}
-                                                        onChange={(e) => {
-                                                          setFieldValue(`tenants.${index}.createAccount`, e.target.checked);
-                                                          if (!e.target.checked) {
-                                                            setFieldValue(`tenants.${index}.password`, '');
-                                                            setPasswordLevels((prev) => {
-                                                              const newLevels = { ...prev };
-                                                              delete newLevels[tenantId];
-                                                              return newLevels;
-                                                            });
-                                                          }
-                                                        }}
-                                                        color="primary"
-                                                      />
-                                                    }
-                                                    label="Create Account"
-                                                  />
-                                                </Grid>
-                                              )}
-
-                                              {/* Password Fields - only show if createAccount is enabled and tenant doesn't have account */}
-                                              {(() => {
-                                                const hasAccount = tenant.userId && tenantHasAccount[tenant.userId] === true;
-                                                return tenant.createAccount && !hasAccount;
-                                              })() && (
-                                                <>
-                                                  <Grid size={12}>
-                                              <FormControl
-                                                fullWidth
-                                                error={submitCount > 0 && Boolean(tenantTouched?.password && tenantErrors?.password)}
-                                              >
-                                                <InputLabel htmlFor={`password-${index}`}>Password</InputLabel>
-                                                <OutlinedInput
-                                                  id={`password-${index}`}
-                                                  type={showPasswords[`${tenantId}-password`] ? 'text' : 'password'}
-                                                  value={tenant.password || ''}
-                                                  name={`tenants.${index}.password`}
-                                                  onBlur={() => {}}
-                                                  onChange={(e) => {
-                                                    setFieldValue(`tenants.${index}.password`, e.target.value);
-                                                    const temp = strengthIndicator(e.target.value);
-                                                    setPasswordLevels((prev) => ({
-                                                      ...prev,
-                                                      [tenantId]: strengthColor(temp)
-                                                    }));
-                                                  }}
-                                                  endAdornment={
-                                                    <InputAdornment position="end">
-                                                      <IconButton
-                                                        aria-label="toggle password visibility"
-                                                        onClick={() => {
-                                                          setShowPasswords((prev) => ({
-                                                            ...prev,
-                                                            [`${tenantId}-password`]: !prev[`${tenantId}-password`]
-                                                          }));
-                                                        }}
-                                                        onMouseDown={(e) => e.preventDefault()}
-                                                        edge="end"
-                                                        size="large"
-                                                      >
-                                                        {showPasswords[`${tenantId}-password`] ? <EyeOutlined /> : <EyeInvisibleOutlined />}
-                                                      </IconButton>
-                                                    </InputAdornment>
-                                                  }
-                                                  label="Password"
-                                                />
-                                                {submitCount > 0 && tenantTouched?.password && tenantErrors?.password && (
-                                                  <FormHelperText error>{tenantErrors.password}</FormHelperText>
-                                                )}
-                                              </FormControl>
-                                            </Grid>
-
-                                            {tenant.password && passwordLevels[tenantId] && (
                                               <Grid size={12}>
-                                                <Stack spacing={1}>
-                                                  <Typography variant="body2">Password Strength</Typography>
-                                                  <Stack direction="row" spacing={1} alignItems="center">
-                                                    <Box
-                                                      sx={{
-                                                        width: '100%',
-                                                        height: 8,
-                                                        borderRadius: '4px',
-                                                        bgcolor: passwordLevels[tenantId]?.color || 'grey.300'
-                                                      }}
-                                                    />
-                                                  </Stack>
-                                                  <Typography variant="caption" color={passwordLevels[tenantId]?.color}>
-                                                    {passwordLevels[tenantId]?.label}
-                                                  </Typography>
-                                                </Stack>
+                                                <FormInput
+                                                  name={`tenants.${index}.phoneNumber`}
+                                                  label="Phone Number"
+                                                  value={tenant.phoneNumber}
+                                                  setFieldValue={memoizedSetFieldValue}
+                                                  touched={submitCount > 0 && Boolean(tenantTouched?.phoneNumber)}
+                                                  errorText={submitCount > 0 ? tenantErrors?.phoneNumber : undefined}
+                                                  valueType="phone"
+                                                />
                                               </Grid>
-                                                  )}
-                                                </>
-                                              )}
+
                                             </Grid>
                                           </Stack>
                                         );
@@ -1769,9 +1366,6 @@ export default function LeaseEditPage() {
                           firstname: t.firstname,
                           lastname: t.lastname,
                           email: t.email,
-                          createAccount: t.createAccount,
-                          hasPassword: !!t.password,
-                          passwordLength: t.password?.length || 0,
                           userId: t.userId
                         }))
                       });
@@ -1832,8 +1426,7 @@ export default function LeaseEditPage() {
                 Firstname: tenant.firstname || tenant.Firstname || '',
                 Lastname: tenant.lastname || tenant.Lastname || '',
                 Email: tenant.email || tenant.Email || null,
-                PhoneNumber: tenant.phoneNumber || tenant.PhoneNumber || null,
-                UserId: tenant.userId || tenant.UserId || null
+                PhoneNumber: tenant.phoneNumber || tenant.PhoneNumber || null
               };
               
               // Update tenant to link to lease

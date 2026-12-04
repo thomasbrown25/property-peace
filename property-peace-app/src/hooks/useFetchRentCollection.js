@@ -1,54 +1,51 @@
-import { useEffect, useCallback, useMemo } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
-import { getRentCollection } from 'store/rent-collection/rent-collection.action';
-import useAuth from './useAuth';
+import { useCallback } from 'react';
+import { useSelector } from 'react-redux';
+import useSWR from 'swr';
+import { useDrawer } from 'contexts/DrawerContext';
+import { useOrganization } from 'contexts/OrganizationContext';
 import { selectProperty } from 'store/property/property.selector';
+import axiosServices from 'utils/axios';
+import useAuth from './useAuth';
 
-// period: "current" | "6months" | "lifetime"
-// propertyId: number | null
+const emptyRentRecords = [];
+
+const fetchRentCollection = async ([url, { organizationId, propertyId, lifetime }]) => {
+  const { data } = await axiosServices.get(url, {
+    headers: { 'X-Organization-Id': organizationId },
+    params: { lifetime, ...(propertyId ? { propertyId } : {}) }
+  });
+  return data.data;
+};
+
 export default function useFetchRentCollection(propertyId = null, lifetime = false, ignoreSelectedProperty = false) {
-  const dispatch = useDispatch();
-  const { user } = useAuth();
-  const { summary, rentRecords, lifetimeSummary, lifetimeRentRecords, loading, error } = useSelector((state) => state.rentCollection);
-
+  const { user, isLoggedIn } = useAuth();
+  const { currentOrganization } = useOrganization();
+  const { financeMutationVersion } = useDrawer();
   const selectedProperty = useSelector(selectProperty);
 
-  // Get user roles - check if user is a tenant (and not a landlord or admin)
-  const isTenantOnly = useMemo(() => {
-    const userRoles = Array.isArray(user?.Roles) 
-      ? user?.Roles 
-      : Array.isArray(user?.roles) 
-      ? user?.roles 
-      : [];
-    const normalizedRoles = userRoles.map(r => String(r).toLowerCase().trim());
-    const hasTenantRole = normalizedRoles.includes('tenant');
-    const hasLandlordRole = normalizedRoles.includes('landlord');
-    const hasAdminRole = normalizedRoles.includes('admin');
-    
-    // Skip API call for tenants (they don't have rent collection data via this endpoint)
-    return hasTenantRole && !hasLandlordRole && !hasAdminRole;
-  }, [user?.Roles, user?.roles]);
+  const userId = user?.id ?? user?.Id;
+  const organizationId = currentOrganization?.id ?? currentOrganization?.Id;
+  const roles = Array.isArray(user?.Roles) ? user.Roles : user?.roles;
+  const normalizedRoles = Array.isArray(roles) ? roles.map((role) => String(role).trim().toLowerCase()) : [];
+  const tenantOnly = normalizedRoles.includes('tenant') && !normalizedRoles.includes('landlord') && !normalizedRoles.includes('admin');
+  const effectivePropertyId = ignoreSelectedProperty ? propertyId : selectedProperty?.id || propertyId;
+  const key = isLoggedIn && userId && organizationId && !tenantOnly
+    ? ['/api/rent-collection', {
+        organizationId: String(organizationId),
+        userId: String(userId),
+        propertyId: effectivePropertyId ? String(effectivePropertyId) : null,
+        lifetime,
+        financeMutationVersion
+      }]
+    : null;
 
-  // build query payload
-  const refetch = useCallback(() => {
-    if (!user?.id || isTenantOnly) return;
+  const { data, error, isLoading, mutate } = useSWR(key, fetchRentCollection);
+  const refetch = useCallback(() => mutate(), [mutate]);
 
-    // OrganizationId is sent via X-Organization-Id header
-    const effectivePropertyId = ignoreSelectedProperty ? propertyId : selectedProperty?.id || propertyId;
-    dispatch(getRentCollection(effectivePropertyId, lifetime));
-  }, [dispatch, user?.id, selectedProperty?.id, propertyId, lifetime, ignoreSelectedProperty, isTenantOnly]);
-
-  // fetch on mount + whenever landlordId, propertyId, or period changes
-  useEffect(() => {
-    if (isTenantOnly) return;
-    refetch();
-  }, [refetch, isTenantOnly]);
-
-  // Return the correct data based on lifetime flag
   return {
-    summary: lifetime ? lifetimeSummary : summary,
-    rentRecords: lifetime ? lifetimeRentRecords : rentRecords,
-    loading,
+    summary: data?.summary ?? null,
+    rentRecords: data?.rentRecords ?? emptyRentRecords,
+    loading: isLoading,
     error,
     refetch
   };

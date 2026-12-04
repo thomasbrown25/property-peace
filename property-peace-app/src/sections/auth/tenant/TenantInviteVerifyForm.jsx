@@ -16,6 +16,7 @@ import axiosServices from 'utils/axios';
 import PropTypes from 'prop-types';
 import { tenantInviteAPI } from 'api';
 import useAuth from 'hooks/useAuth';
+import TurnstileCheckbox from 'components/auth/TurnstileCheckbox';
 
 // ============================|| TENANT - INVITE VERIFY CODE FORM ||============================ //
 
@@ -24,14 +25,25 @@ export default function TenantInviteVerifyForm({ inviteToken, email }) {
   const { isLoggedIn, login } = useAuth();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
+  const [showResendChallenge, setShowResendChallenge] = useState(false);
+  const [resendToken, setResendToken] = useState(null);
+  const [tenantInviteResendChallenge, setTenantInviteResendChallenge] = useState(0);
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() || '';
   
   const isExistingUserInvite = sessionStorage.getItem('isExistingUserInvite') === 'true';
 
   const handleResendCode = async () => {
+    if (resending) return;
+    if (turnstileSiteKey && !showResendChallenge) {
+      setShowResendChallenge(true);
+      return;
+    }
+    if (turnstileSiteKey && !resendToken) return;
     try {
       setResending(true);
       const response = await axiosServices.post('/api/user/send-verification-code', {
-        email: email.trim()
+        email: email.trim(),
+        botChallengeToken: resendToken
       });
 
       if (response.data?.success) {
@@ -60,6 +72,11 @@ export default function TenantInviteVerifyForm({ inviteToken, email }) {
         alert: { color: 'error' }
       });
     } finally {
+      if (turnstileSiteKey) {
+        setResendToken(null);
+        setTenantInviteResendChallenge((current) => current + 1);
+        setShowResendChallenge(false);
+      }
       setResending(false);
     }
   };
@@ -240,16 +257,27 @@ export default function TenantInviteVerifyForm({ inviteToken, email }) {
                 </AnimateButton>
               </Grid>
               <Grid size={12}>
-                <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between' }}>
+                <Stack spacing={1} sx={{ alignItems: 'center' }}>
+                  {showResendChallenge && (
+                    <TurnstileCheckbox
+                      siteKey={turnstileSiteKey}
+                      resetKey={tenantInviteResendChallenge}
+                      onToken={setResendToken}
+                      onError={() => setResendToken(null)}
+                    />
+                  )}
+                  <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', width: '100%' }}>
                   <Typography>Did not receive the code? Check your spam filter, or</Typography>
-                  <Typography
-                    variant="body1"
-                    sx={{ minWidth: 85, ml: 2, textDecoration: 'none', cursor: 'pointer' }}
-                    color="primary"
+                  <Button
+                    type="button"
+                    size="small"
+                    sx={{ minWidth: 85, ml: 2, textTransform: 'none' }}
                     onClick={handleResendCode}
+                    disabled={resending || (showResendChallenge && !resendToken)}
                   >
                     {resending ? 'Sending...' : 'Resend code'}
-                  </Typography>
+                  </Button>
+                  </Stack>
                 </Stack>
               </Grid>
             </Grid>

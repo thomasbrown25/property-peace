@@ -2,7 +2,7 @@ import { rentalMode } from './rentalMode.js';
 import { getPropertyOccupancy, getUnitActiveLease, isActiveOccupancyLease } from './occupancy.mjs';
 import { getPropertyRentBalance } from './leaseHeaderSummary.js';
 import { isHighPriorityMaintenanceRequest } from './maintenanceStatus.js';
-import { normalizeRentCollectionMetrics } from './rentCollectionMetrics.js';
+import { getOverdueRent, normalizeRentCollectionMetrics } from './rentCollectionMetrics.js';
 import { isDetachedSingleUnitType } from './propertyType.js';
 
 const formatDollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -20,11 +20,10 @@ export function getOwnerRentOverview(summary) {
       read(summary, 'collectedThisMonth', 'CollectedThisMonth') == null) return null;
 
   const period = read(summary, 'period', 'Period');
-  const overdue = Number(read(summary, 'overdue', 'Overdue'));
   return {
     ...normalizeRentCollectionMetrics(summary),
     period: /^\d{4}-(0[1-9]|1[0-2])$/.test(period) ? period : null,
-    overdue: Number.isFinite(overdue) && overdue > 0 ? overdue : 0
+    overdue: getOverdueRent(summary) ?? 0
   };
 }
 

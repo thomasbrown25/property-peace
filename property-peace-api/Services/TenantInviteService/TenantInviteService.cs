@@ -51,13 +51,17 @@ namespace brownstone_hub_api.Services.TenantInviteService
                     .FirstOrDefaultAsync(t => t.Id == invite.TenantId && t.OrganizationId == organizationId && !t.IsDeleted);
                 if (tenant == null)
                     return ServiceResponse<LoadTenantInviteDto>.CreateError("Tenant not found", statusCode: 404);
+                if (tenant.UserId.HasValue)
+                    return ServiceResponse<LoadTenantInviteDto>.CreateError("This tenant already has portal access", statusCode: 409);
 
                 if (string.IsNullOrWhiteSpace(tenant.Email) || string.IsNullOrWhiteSpace(invite.Email)
                     || !string.Equals(tenant.Email.Trim(), invite.Email.Trim(), StringComparison.OrdinalIgnoreCase))
                     return ServiceResponse<LoadTenantInviteDto>.CreateError("Invite email must match the tenant's saved email address", statusCode: 400);
 
+                invite.Email = tenant.Email.Trim();
                 var existingInvites = await _tenantInviteRepository.GetInvitesByTenantId(invite.TenantId, organizationId);
-                var existingInvite = existingInvites.FirstOrDefault(i => !i.IsUsed && i.ExpiresAt > DateTime.UtcNow);
+                var existingInvite = existingInvites.FirstOrDefault(i => !i.IsUsed && i.ExpiresAt > DateTime.UtcNow
+                    && string.Equals(i.Email?.Trim(), invite.Email, StringComparison.OrdinalIgnoreCase));
                 if (existingInvite is not null)
                 {
                     // A surviving valid invite was delivered (failed deliveries are deleted). Retrying
@@ -182,7 +186,8 @@ namespace brownstone_hub_api.Services.TenantInviteService
                     Data = new ValidateInviteTokenDto
                     {
                         IsValid = true,
-                        Email = invite.Email,
+                        HasExistingAccount = await _userRepository.UserExists(invite.Email.Trim()),
+                        Email = invite.Email.Trim(),
                         TenantId = invite.TenantId,
                         Tenant = invite.Tenant,
                         PropertyName = propertyName,
@@ -248,10 +253,12 @@ namespace brownstone_hub_api.Services.TenantInviteService
                 if (!await CanManageTenantsAsync(userId, organizationId))
                     return ServiceResponse<bool>.CreateError("You do not have permission to manage tenants for this organization", statusCode: 403);
                 var invite = await _tenantInviteRepository.GetInviteById(inviteId, organizationId);
-                if (invite == null || invite.OrganizationId != organizationId || !await InviteMatchesCurrentTenantEmailAsync(invite))
+                if (invite == null || invite.OrganizationId != organizationId || !await InviteMatchesCurrentTenantEmailAsync(invite, requireUnlinked: true))
                     return ServiceResponse<bool>.CreateError("Invite not found", statusCode: 404);
+                if (invite.IsUsed)
+                    return ServiceResponse<bool>.CreateError("This invite has already been accepted", statusCode: 409);
 
-                var request = new AddTenantInviteDto { TenantId = invite.TenantId, Email = invite.Email };
+                var request = new AddTenantInviteDto { TenantId = invite.TenantId, Email = invite.Email.Trim() };
                 var token = GenerateSecureToken();
                 var replacement = await _tenantInviteRepository.CreateInvite(request, userId, organizationId, token, DateTime.UtcNow.AddDays(7));
                 if (!await SendInviteEmailAsync(replacement, token))
@@ -338,11 +345,12 @@ namespace brownstone_hub_api.Services.TenantInviteService
         private Task<bool> TenantBelongsToOrganizationAsync(long tenantId, long organizationId) =>
             _dataContext.Tenants.AsNoTracking().AnyAsync(t => t.Id == tenantId && t.OrganizationId == organizationId && !t.IsDeleted);
 
-        private async Task<bool> InviteMatchesCurrentTenantEmailAsync(LoadTenantInviteDto invite)
+        private async Task<bool> InviteMatchesCurrentTenantEmailAsync(LoadTenantInviteDto invite, bool requireUnlinked = false)
         {
             if (invite.OrganizationId <= 0 || string.IsNullOrWhiteSpace(invite.Email)) return false;
             var currentEmail = await _dataContext.Tenants.AsNoTracking()
-                .Where(t => t.Id == invite.TenantId && t.OrganizationId == invite.OrganizationId && !t.IsDeleted)
+                .Where(t => t.Id == invite.TenantId && t.OrganizationId == invite.OrganizationId && !t.IsDeleted
+                    && (!requireUnlinked || !t.UserId.HasValue))
                 .Select(t => t.Email)
                 .SingleOrDefaultAsync();
             return !string.IsNullOrWhiteSpace(currentEmail)

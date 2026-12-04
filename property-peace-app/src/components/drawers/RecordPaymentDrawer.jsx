@@ -13,9 +13,9 @@ import { useDrawer } from 'contexts/DrawerContext';
 import { openSnackbar } from 'api/snackbar';
 import TenantPaymentSelector from 'sections/payment-recording/TenantPaymentSelector';
 import PaymentEntryForm from 'sections/payment-recording/PaymentEntryForm';
+import { canRecordManualPayment, manualPaymentAllocation } from 'sections/payment-recording/manualPaymentAllocation.mjs';
 import axiosServices from 'utils/axios';
 import useAuth from 'hooks/useAuth';
-import { normalizeRentBalance } from 'utils/rentBalance';
 import { firstOfCycleMonth } from 'utils/leasePaymentTimeline';
 
 const DRAWER_WIDTH = 520;
@@ -120,6 +120,8 @@ export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelectio
   const [paymentData, setPaymentData] = useState({ paymentDate: new Date(), amount: 0, amountDisplay: '', paymentAllocation: null });
   const cycleSelection = open ? initialSelection : null;
   const viewingCyclePayments = Array.isArray(cycleSelection?.cyclePayments);
+  const cycleLeaseId = cycleSelection?.lease?.id ?? cycleSelection?.lease?.Id;
+  const cycleDueDate = cycleLeaseId === (detailLease?.id ?? detailLease?.Id) ? cycleSelection?.cycleDueDate : null;
 
   // Reset on close; hydrate preselected lease context on contextual opens
   useEffect(() => {
@@ -151,14 +153,12 @@ export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelectio
       setDetailLease(lease);
       setSwitchingLease(false);
       setSelectedTenant((lease?.tenants || lease?.Tenants || [])[0] || null);
-      const cycleDate = firstOfCycleMonth(initial.cycleDueDate);
-      if (cycleDate) setPaymentData({ paymentDate: cycleDate, amount: 0, amountDisplay: '', paymentAllocation: null });
     }
   }, [open, initialSelection]);
 
   const handleSubmit = async () => {
     if (!(selectedLease?.id ?? selectedLease?.Id)) { setError('Please select a lease'); return; }
-    if (!paymentData.amount || parseFloat(paymentData.amount) <= 0) { setError('Please enter a valid amount'); return; }
+    if (!canRecordManualPayment(paymentData)) { setError('Check the payment details before recording.'); return; }
     setLoading(true);
     setError(null);
     try {
@@ -167,7 +167,8 @@ export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelectio
         tenantId: selectedTenant?.id ?? selectedTenant?.Id ?? null,
         amount: parseFloat(paymentData.amount),
         paymentDate: formatLocalDateTime(paymentData.paymentDate),
-        createdByUserId: user?.id || user?.Id || null
+        createdByUserId: user?.id || user?.Id || null,
+        ...manualPaymentAllocation(paymentData.paymentAllocation)
       });
       if (res.data?.success) {
         setLatestRentRecord(res.data?.data || null);
@@ -185,22 +186,9 @@ export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelectio
   };
 
   const handleRecordAnother = () => {
-    const { rentDue } = normalizeRentBalance(latestRentRecord);
-    const fees = latestRentRecord?.unpaidFees ?? latestRentRecord?.UnpaidFees ?? [];
-    const amountDueNow = rentDue + fees.reduce(
-      (sum, fee) => sum + Number(fee.amountDue ?? fee.AmountDue ?? fee.amount ?? fee.Amount ?? 0),
-      0
-    );
-
     setIsComplete(false);
     setError(null);
-    setPaymentData({
-      paymentDate: new Date(),
-      amount: amountDueNow,
-      amountDisplay: amountDueNow > 0 ? formatCurrency(amountDueNow) : '',
-      paymentAllocation: null,
-      suppressAutoPrefill: amountDueNow <= 0
-    });
+    setPaymentData({ paymentDate: new Date(), amount: 0, amountDisplay: '', paymentAllocation: null });
   };
 
   const handleSelectLease = useCallback((lease) => {
@@ -337,6 +325,7 @@ export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelectio
                       paymentData={paymentData}
                       onPaymentDataChange={setPaymentData}
                       rentRecordOverride={latestRentRecord}
+                      cycleDueDate={cycleDueDate}
                     />
                   )}
                 </Collapse>
@@ -352,7 +341,7 @@ export function RecordPaymentOverlay({ open, onClose, onSuccess, initialSelectio
           <Button
             variant="contained"
             onClick={handleSubmit}
-            disabled={switchingLease || !paymentData.amount || parseFloat(paymentData.amount) <= 0 || loading}
+            disabled={switchingLease || !canRecordManualPayment(paymentData) || loading}
             startIcon={loading ? <CircularProgress size={14} color="inherit" /> : null}
             sx={{ borderRadius: 1.5, textTransform: 'none' }}
           >

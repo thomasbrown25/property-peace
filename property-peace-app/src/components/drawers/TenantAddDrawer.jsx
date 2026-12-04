@@ -13,23 +13,18 @@ import {
   Toolbar, 
   Typography, 
   Chip,
-  FormControlLabel,
   FormControl,
-  InputLabel,
-  OutlinedInput,
-  InputAdornment,
-  FormHelperText,
   TextField,
   alpha,
-  RadioGroup,
-  Radio,
+  MenuItem,
+  Select,
   useTheme
 } from '@mui/material';
 import CloseOutlined from '@ant-design/icons/CloseOutlined';
 import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
-import { UserOutlined, EyeOutlined, EyeInvisibleOutlined } from '@ant-design/icons';
+import { UserOutlined } from '@ant-design/icons';
 import { LocalizationProvider } from '@mui/x-date-pickers';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 
@@ -43,8 +38,6 @@ import CircularWithPath from 'components/@extended/progress/CircularWithPath';
 import FormInput from 'components/input/FormInput';
 import Autocomplete from 'components/@extended/AutoComplete';
 import { openSnackbar } from 'api/snackbar';
-import { strengthColor, strengthIndicator } from 'utils/password-strength';
-import axiosServices from 'utils/axios';
 
 // hooks
 import { useDispatch, useSelector } from 'react-redux';
@@ -56,8 +49,6 @@ import { dashboardEndpoints } from 'api/dashbord';
 
 // api
 import { addOrUpdateTenant } from 'store/tenant/tenant.action';
-import { TENANT_ACTION_TYPES } from 'store/tenant/tenant.types';
-import { tenantInviteAPI } from 'api';
 
 // selectors
 import { selectProperty } from 'store/property/property.selector';
@@ -66,36 +57,30 @@ import { selectProperty } from 'store/property/property.selector';
 const TenantSchema = Yup.object().shape({
   tenants: Yup.array().of(
     Yup.object().shape({
-      accountCreationMethod: Yup.string().oneOf(['create', 'invite']).required(),
-      email: Yup.string()
-        .email('Invalid email')
-        .required('Email is required'),
-      firstname: Yup.string().required('First name is required'),
-      lastname: Yup.string().required('Last name is required'),
+      email: Yup.string().trim().email('Invalid email').nullable(),
+      firstname: Yup.string().trim().required('First name is required'),
+      lastname: Yup.string().trim().required('Last name is required'),
       propertyUnitId: Yup.string().nullable(),
-      phoneNumber: Yup.string().nullable(),
-      createAccount: Yup.boolean(),
-      password: Yup.string().when('accountCreationMethod', {
-        is: 'create',
-        then: (schema) => schema
-          .required('Password is required when creating an account')
-          .test('no-leading-trailing-whitespace', 'Password cannot start or end with spaces', (value) => value === value.trim())
-          .min(8, 'Password must be at least 8 characters')
-          .max(50, 'Password must be less than 50 characters'),
-        otherwise: (schema) => schema.nullable()
-      })
-    })
+      leaseId: Yup.string().nullable(),
+      phoneNumber: Yup.string().nullable()
+    }).test('at-least-one-contact', 'Provide an email address or phone number', (tenant, context) =>
+      Boolean(tenant?.email?.trim() || tenant?.phoneNumber?.trim()) || context.createError({ path: `${context.path}.email` })
+    )
   )
 });
 
 const buildInitialValues = () => ({
   tenants: [
-    { firstname: '', lastname: '', email: '', propertyUnitId: null, phoneNumber: '', accountCreationMethod: 'invite', createAccount: false, password: '', tempId: Date.now() } // start with one tenant, invite pre-selected
+    { firstname: '', lastname: '', email: '', propertyUnitId: null, leaseId: null, phoneNumber: '', tempId: Date.now() }
   ]
 });
 
 const getPropertyId = (property) => property?.id ?? property?.Id ?? null;
 const getUnitId = (unit) => unit?.id ?? unit?.Id ?? null;
+const availableLeasesForUnit = (unit) => {
+  const leases = unit?.leases || unit?.Leases || [unit?.lease || unit?.Lease].filter(Boolean);
+  return leases.filter(Boolean);
+};
 const getPropertyUnits = (property) => property?.units || property?.Units || [];
 
 const isMultiUnitProperty = (property) => {
@@ -157,165 +142,35 @@ export default function TenantAddDrawer() {
 
   const [loading, setLoading] = useState(true);
   const [initialValues] = useState(buildInitialValues);
-  const [showPasswords, setShowPasswords] = useState({});
-  const [passwordLevels, setPasswordLevels] = useState({});
-  const processedTenantsRef = useRef(new Map());
+  const savedTenantRowsRef = useRef(new Set());
 
   useEffect(() => setLoading(false), []);
 
   const formik = useFormik({
     initialValues,
     validationSchema: TenantSchema,
-    onSubmit: async (values, { setSubmitting, resetForm, setFieldError }) => {
+    onSubmit: async (values, { setSubmitting, resetForm }) => {
       try {
-        processedTenantsRef.current.clear();
-
-        // Loop tenants and add each.
         for (const t of values.tenants) {
+          const tenantKey = t.tempId;
+          if (savedTenantRowsRef.current.has(tenantKey)) continue;
           const chosenOption = propertyUnitOptions.find((option) => option.id === t.propertyUnitId);
-          const chosenLease = chosenOption?.unit?.lease || chosenOption?.unit?.Lease;
+          const leases = availableLeasesForUnit(chosenOption?.unit);
+          const selectedLease = leases.find((lease) => String(lease.id ?? lease.Id) === String(t.leaseId)) || (leases.length === 1 ? leases[0] : null);
           const tenantPayload = {
             PropertyId: getPropertyId(chosenOption?.property),
             UnitId: getUnitId(chosenOption?.unit),
-            LeaseId: chosenLease?.id ?? chosenLease?.Id ?? null,
-            Firstname: t.firstname,
-            Lastname: t.lastname,
-            Email: t.email || null,
-            PhoneNumber: t.phoneNumber || null
+            LeaseId: selectedLease?.id ?? selectedLease?.Id ?? null,
+            Firstname: t.firstname.trim(),
+            Lastname: t.lastname.trim(),
+            Email: t.email?.trim() || null,
+            PhoneNumber: t.phoneNumber?.trim() || null
           };
-
-          // Handle account creation method
-          if (t.accountCreationMethod === 'invite') {
-            // Send invite link - need to save tenant first
-            if (!t.email) {
-              const tenantIndex = values.tenants.indexOf(t);
-              setFieldError(`tenants[${tenantIndex}].email`, 'Email is required to send an invite');
-              setSubmitting(false);
-              return;
-            }
-
-            // Save tenant first (needed for invite)
-            try {
-              // Make API call directly to get tenant ID
-              const saveResponse = await axiosServices.post('/api/tenant', tenantPayload);
-              const tenantId = saveResponse.data?.data?.Id || saveResponse.data?.data?.id;
-              const savedTenant = saveResponse.data?.data;
-
-              if (!tenantId) {
-                openSnackbar({
-                  open: true,
-                  message: 'Failed to create tenant. Cannot send invite.',
-                  variant: 'alert',
-                  alert: { color: 'error' }
-                });
-                setSubmitting(false);
-                return;
-              }
-
-              // Update Redux store with the saved tenant (without making another API call)
-              if (savedTenant) {
-                dispatch({
-                  type: TENANT_ACTION_TYPES.ADD_UPDATE_TENANT_SUCCESS,
-                  payload: savedTenant
-                });
-              }
-
-              await tenantInviteAPI.createTenantInvite({
-                tenantId: tenantId,
-                email: t.email.trim()
-              });
-
-              openSnackbar({
-                open: true,
-                message: `Invite sent to ${t.email}`,
-                variant: 'alert',
-                alert: { color: 'success' }
-              });
-            } catch (inviteError) {
-              console.error('Error creating tenant or sending invite:', inviteError);
-              const tenantIndex = values.tenants.indexOf(t);
-              setFieldError(`tenants[${tenantIndex}].email`, inviteError?.response?.data?.message || 'Failed to create tenant or send invite');
-              openSnackbar({
-                open: true,
-                message: inviteError?.response?.data?.message || 'Failed to create tenant or send invite',
-                variant: 'alert',
-                alert: { color: 'error' }
-              });
-              setSubmitting(false);
-              return;
-            }
-          } else if (t.accountCreationMethod === 'create' && t.password && t.email && t.firstname && t.lastname) {
-            // Create account directly (existing functionality)
-            const tenantKey = `${t.email}_${t.firstname}_${t.lastname}`;
-            
-            // Check if we already processed this tenant in this submission
-            if (processedTenantsRef.current.has(tenantKey)) {
-              const savedData = processedTenantsRef.current.get(tenantKey);
-              if (savedData?.userId) {
-                tenantPayload.UserId = savedData.userId;
-              }
-            } else {
-              try {
-                const registerResponse = await axiosServices.post('/api/user/register', {
-                  email: t.email.trim(),
-                  password: t.password,
-                  firstName: t.firstname,
-                  lastName: t.lastname,
-                  phoneNumber: t.phoneNumber || null,
-                  roles: ['Tenant']
-                });
-
-                const userId = registerResponse.data?.data?.Id || registerResponse.data?.data?.id;
-                if (registerResponse.data?.success && userId) {
-                  tenantPayload.UserId = userId;
-                  processedTenantsRef.current.set(tenantKey, { userId });
-                } else {
-                  const errorMsg = registerResponse.data?.message || 'User account could not be created. No user ID returned.';
-                  throw new Error(errorMsg);
-                }
-              } catch (userError) {
-                console.error('Error creating user account:', userError);
-                
-                let errorMessage = 'User account could not be created.';
-                if (userError?.response?.data) {
-                  const errorData = userError.response.data;
-                  if (errorData.errors) {
-                    const errors = errorData.errors;
-                    if (typeof errors === 'object' && errors !== null) {
-                      errorMessage = errors.message || errors.Message || errorData.message || errorData.Message || errorMessage;
-                    } else if (typeof errors === 'string') {
-                      errorMessage = errors;
-                    }
-                  } else if (errorData.message || errorData.Message) {
-                    errorMessage = errorData.message || errorData.Message;
-                  }
-                } else if (userError?.message) {
-                  errorMessage = userError.message;
-                }
-
-                const tenantIndex = values.tenants.indexOf(t);
-                if (tenantIndex >= 0) {
-                  setFieldError(`tenants[${tenantIndex}].email`, errorMessage);
-                }
-
-                openSnackbar({
-                  open: true,
-                  message: `User account could not be created: ${errorMessage}`,
-                  variant: 'alert',
-                  alert: { color: 'error' }
-                });
-                
-                setSubmitting(false);
-                return;
-              }
-            }
-
-            // Save tenant with userId
-            await dispatch(addOrUpdateTenant(tenantPayload));
-          } else {
-            // No account creation - just save tenant
-            await dispatch(addOrUpdateTenant(tenantPayload));
+          if (leases.length > 1 && !selectedLease) {
+            throw new Error('Select a lease for the chosen unit.');
           }
+          await dispatch(addOrUpdateTenant(tenantPayload));
+          savedTenantRowsRef.current.add(tenantKey);
         }
 
         await mutate(dashboardEndpoints.summary(user.id));
@@ -328,15 +183,14 @@ export default function TenantAddDrawer() {
           alert: { color: 'success' }
         });
 
-        setShowPasswords({});
-        setPasswordLevels({});
+        savedTenantRowsRef.current.clear();
         resetForm();
         drawer.closeTenantAddDrawer();
       } catch (error) {
         console.error(error);
         openSnackbar({
           open: true,
-          message: error?.response?.data?.message || 'Failed to add tenant(s).',
+          message: error?.response?.data?.message || error?.message || 'Failed to add tenant(s).',
           variant: 'alert',
           alert: { color: 'error' }
         });
@@ -444,76 +298,13 @@ export default function TenantAddDrawer() {
                             return (
                               <Box key={tenantId} sx={{ pt: index ? 2 : 0, borderTop: index ? `1px solid ${theme.palette.divider}` : 'none' }}>
                                 <Stack spacing={2}>
-                                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }} justifyContent="space-between">
-                                    <Typography variant="caption" color="text.secondary">
-                                      {tenant.accountCreationMethod === 'create' ? 'Account will be created now' : 'Invitation email will be sent'}
-                                    </Typography>
-                                    <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                                        <FormControl component="fieldset">
-                                          <RadioGroup
-                                            row
-                                            value={tenant.accountCreationMethod || 'invite'}
-                                            onChange={(e) => {
-                                              const method = e.target.value;
-                                              setFieldValue(`tenants.${index}.accountCreationMethod`, method);
-
-                                              if (method === 'create') {
-                                                setFieldValue(`tenants.${index}.phoneNumber`, '');
-                                              }
-
-                                              if (method === 'invite') {
-                                                setFieldValue(`tenants.${index}.password`, '');
-                                                setPasswordLevels((prev) => {
-                                                  const newLevels = { ...prev };
-                                                  delete newLevels[tenantId];
-                                                  return newLevels;
-                                                });
-                                              }
-                                            }}
-                                            sx={{
-                                              gap: 0.75,
-                                              flexWrap: 'wrap',
-                                              '& .MuiFormControlLabel-root': {
-                                                m: 0,
-                                                px: 0.75,
-                                                py: 0.25,
-                                                minHeight: 32,
-                                                borderRadius: 1,
-                                                border: `1px solid ${isDark ? alpha(theme.palette.common.white, 0.16) : theme.palette.divider}`,
-                                                bgcolor: 'transparent'
-                                              },
-                                              '& .MuiFormControlLabel-root:has(.Mui-checked)': {
-                                                borderColor: alpha(drawerAccent, 0.72),
-                                                bgcolor: alpha(drawerAccent, isDark ? 0.12 : 0.07)
-                                              },
-                                              '& .MuiRadio-root': { p: 0.5 },
-                                              '& .MuiFormControlLabel-label': {
-                                                fontWeight: 700,
-                                                fontSize: 12,
-                                                whiteSpace: 'nowrap'
-                                              }
-                                            }}
-                                          >
-                                            <FormControlLabel value="invite" control={<Radio size="small" />} label="Send invite" />
-                                            <FormControlLabel value="create" control={<Radio size="small" />} label="Create account" />
-                                          </RadioGroup>
-                                        </FormControl>
-                                        {values.tenants.length > 1 && (
-                                          <IconButton
-                                            size="small"
-                                            onClick={() => arrayHelpers.remove(index)}
-                                            sx={{
-                                              color: 'error.main',
-                                              border: `1px solid ${alpha(theme.palette.error.main, 0.28)}`,
-                                              borderRadius: 1
-                                            }}
-                                            title="Remove tenant"
-                                          >
-                                            <DeleteOutlined style={{ fontSize: 14 }} />
-                                          </IconButton>
-                                        )}
+                                  {values.tenants.length > 1 && (
+                                    <Stack direction="row" justifyContent="flex-end">
+                                      <IconButton size="small" onClick={() => arrayHelpers.remove(index)} sx={{ color: 'error.main', border: `1px solid ${alpha(theme.palette.error.main, 0.28)}`, borderRadius: 1 }} title="Remove tenant">
+                                        <DeleteOutlined style={{ fontSize: 14 }} />
+                                      </IconButton>
                                     </Stack>
-                                  </Stack>
+                                  )}
                                   <Grid container spacing={2}>
                                       {/* First and Last Name - always shown and required */}
                                       <Grid size={{ xs: 12, sm: 6 }}>
@@ -538,7 +329,7 @@ export default function TenantAddDrawer() {
                                         />
                                       </Grid>
 
-                                      {/* Email - always shown and required */}
+                                      {/* Email is optional when a phone number is provided */}
                                       <Grid size={12}>
                                         <FormInput
                                           name={`tenants.${index}.email`}
@@ -548,6 +339,17 @@ export default function TenantAddDrawer() {
                                           setFieldValue={setFieldValue}
                                           touched={(submitCount > 0 && Boolean(tenantTouched?.email)) || Boolean(tenantTouched?.email)}
                                           errorText={typeof tenantErrors?.email === 'string' ? tenantErrors.email : undefined}
+                                        />
+                                      </Grid>
+
+                                      <Grid size={12}>
+                                        <FormInput
+                                          name={`tenants.${index}.phoneNumber`}
+                                          label="Phone Number"
+                                          value={tenant.phoneNumber}
+                                          setFieldValue={setFieldValue}
+                                          touched={submitCount > 0 && Boolean(tenantTouched?.phoneNumber)}
+                                          errorText={submitCount > 0 ? tenantErrors?.phoneNumber : undefined}
                                         />
                                       </Grid>
 
@@ -561,7 +363,11 @@ export default function TenantAddDrawer() {
                                             options={propertyUnitOptions}
                                             width="100%"
                                             value={propertyUnitOptions.find((option) => option.id === tenant.propertyUnitId) || null}
-                                            onChange={(_, option) => setFieldValue(`tenants.${index}.propertyUnitId`, option?.id ?? null)}
+                                            onChange={(_, option) => {
+                                              const leases = availableLeasesForUnit(option?.unit);
+                                              setFieldValue(`tenants.${index}.propertyUnitId`, option?.id ?? null);
+                                              setFieldValue(`tenants.${index}.leaseId`, leases.length === 1 ? String(leases[0].id ?? leases[0].Id) : null);
+                                            }}
                                             isOptionEqualToValue={(option, value) => option.id === value.id}
                                             getOptionLabel={(option) => option?.label ?? ''}
                                             filterOptions={(options, state) => {
@@ -589,6 +395,22 @@ export default function TenantAddDrawer() {
                                               '& .MuiInputBase-input': { fontSize: '0.875rem' }
                                             }}
                                           />
+                                          {availableLeasesForUnit(chosenOption?.unit).length > 1 && (
+                                            <FormControl fullWidth>
+                                              <Typography variant="caption" fontWeight={600} color="text.secondary">Lease</Typography>
+                                              <Select
+                                                value={tenant.leaseId || ''}
+                                                onChange={(event) => setFieldValue(`tenants.${index}.leaseId`, event.target.value || null)}
+                                                displayEmpty
+                                                inputProps={{ 'aria-label': 'Lease' }}
+                                              >
+                                                <MenuItem value="" disabled>Select a lease</MenuItem>
+                                                {availableLeasesForUnit(chosenOption?.unit).map((lease) => (
+                                                  <MenuItem key={lease.id ?? lease.Id} value={String(lease.id ?? lease.Id)}>{lease.name || lease.Name || `Lease ${lease.id ?? lease.Id}`}</MenuItem>
+                                                ))}
+                                              </Select>
+                                            </FormControl>
+                                          )}
                                           {existingTenants.length > 0 && (
                                             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                                               <Typography variant="caption" color="text.secondary">Existing tenants:</Typography>
@@ -605,75 +427,6 @@ export default function TenantAddDrawer() {
                                         </Stack>
                                       </Grid>
 
-                                      {tenant.accountCreationMethod === 'create' && (
-                                        <>
-                                          <Grid size={12}>
-                                            <FormControl
-                                              fullWidth
-                                              error={submitCount > 0 && Boolean(tenantTouched?.password && tenantErrors?.password)}
-                                            >
-                                              <InputLabel htmlFor={`password-${index}`} shrink sx={{ position: "static", transform: "none", mb: 0.75, fontSize: "0.75rem", fontWeight: 600, color: "text.secondary" }}>Password</InputLabel>
-                                              <OutlinedInput
-                                                id={`password-${index}`}
-                                                type={showPasswords[`${tenantId}-password`] ? 'text' : 'password'}
-                                                value={tenant.password || ''}
-                                                name={`tenants.${index}.password`}
-                                                onBlur={() => {}}
-                                                onChange={(e) => {
-                                                  setFieldValue(`tenants.${index}.password`, e.target.value);
-                                                  const temp = strengthIndicator(e.target.value);
-                                                  setPasswordLevels((prev) => ({
-                                                    ...prev,
-                                                    [tenantId]: strengthColor(temp)
-                                                  }));
-                                                }}
-                                                endAdornment={
-                                                  <InputAdornment position="end">
-                                                    <IconButton
-                                                      aria-label="toggle password visibility"
-                                                      onClick={() => {
-                                                        setShowPasswords((prev) => ({
-                                                          ...prev,
-                                                          [`${tenantId}-password`]: !prev[`${tenantId}-password`]
-                                                        }));
-                                                      }}
-                                                      onMouseDown={(e) => e.preventDefault()}
-                                                      edge="end"
-                                                      size="large"
-                                                    >
-                                                      {showPasswords[`${tenantId}-password`] ? <EyeOutlined /> : <EyeInvisibleOutlined />}
-                                                    </IconButton>
-                                                  </InputAdornment>
-                                                }
-                                              />
-                                              {submitCount > 0 && tenantTouched?.password && tenantErrors?.password && (
-                                                <FormHelperText error>{tenantErrors.password}</FormHelperText>
-                                              )}
-                                            </FormControl>
-                                          </Grid>
-
-                                          {tenant.password && passwordLevels[tenantId] && (
-                                            <Grid size={12}>
-                                              <Stack spacing={1}>
-                                                <Typography variant="body2">Password Strength</Typography>
-                                                <Stack direction="row" spacing={1} alignItems="center">
-                                                  <Box
-                                                    sx={{
-                                                      width: '100%',
-                                                      height: 8,
-                                                      borderRadius: '4px',
-                                                      bgcolor: passwordLevels[tenantId]?.color || 'grey.300'
-                                                    }}
-                                                  />
-                                                </Stack>
-                                                <Typography variant="caption" color={passwordLevels[tenantId]?.color}>
-                                                  {passwordLevels[tenantId]?.label}
-                                                </Typography>
-                                              </Stack>
-                                            </Grid>
-                                          )}
-                                        </>
-                                      )}
                                     </Grid>
 
                                   {/* Display validation errors after a submit attempt */}
@@ -725,9 +478,7 @@ export default function TenantAddDrawer() {
                                   email: '',
                                   phoneNumber: '',
                                   propertyUnitId: null,
-                                  accountCreationMethod: 'invite',
-                                  createAccount: false,
-                                  password: '',
+                                  leaseId: null,
                                   tempId: Date.now()
                                 })
                               }
@@ -740,7 +491,7 @@ export default function TenantAddDrawer() {
                           <Button
                             startIcon={<PlusOutlined />}
                             variant="outlined"
-                            onClick={() => arrayHelpers.push({ firstname: '', lastname: '', email: '', propertyUnitId: null, phoneNumber: '', accountCreationMethod: 'invite', createAccount: false, password: '', tempId: Date.now() })}
+                            onClick={() => arrayHelpers.push({ firstname: '', lastname: '', email: '', propertyUnitId: null, leaseId: null, phoneNumber: '', tempId: Date.now() })}
                             sx={{
                               py: 1.15,
                               borderRadius: 1,

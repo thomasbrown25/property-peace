@@ -18,7 +18,9 @@ export default function useFetchTenants({ refreshOnMount = false } = {}) {
   const refetch = useCallback(() => {
     if (!user?.id) return;
     setIsLoading(true);
-    dispatch(getAllTenants()).finally(() => setIsLoading(false));
+    const request = dispatch(getAllTenants());
+    request.finally(() => setIsLoading(false));
+    return request;
   }, [dispatch, user?.id]);
 
   useEffect(() => {

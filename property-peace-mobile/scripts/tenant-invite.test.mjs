@@ -8,7 +8,7 @@ const ts = require('typescript');
 const source = readFileSync(new URL('../src/features/tenants/tenantInvite.ts', import.meta.url), 'utf8');
 const exports = {};
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports });
-const { invitationStatus, inviteEmail, inviteError } = exports;
+const { invitationStatus, inviteEmail, inviteError, portalAccessStatus } = exports;
 
 test('validates saved email and distinguishes records from portal accounts', () => {
   assert.equal(inviteEmail({ email: ' PERSON@Example.com ' }), 'PERSON@Example.com');
@@ -24,6 +24,12 @@ test('invites must be unconsumed, unexpired, belong to this tenant and match sav
     assert.equal(invitationStatus(tenant, [bad], Date.parse('2029-01-01')), null);
   }
   assert.equal(invitationStatus({ ...tenant, userId: 6 }, [good], Date.parse('2029-01-01')), null);
+});
+test('portal access status distinguishes active, pending, and no account tenants', () => {
+  const invite = { id: 17, tenantId: 4, email: 'person@example.com', isUsed: false, expiresAt: '2030-01-01T00:00:00Z' };
+  assert.equal(portalAccessStatus({ id: 4, userId: 8, email: 'person@example.com' }, [], Date.parse('2029-01-01')), 'Active');
+  assert.equal(portalAccessStatus({ id: 4, email: 'person@example.com' }, [invite], Date.parse('2029-01-01')), 'Invite pending');
+  assert.equal(portalAccessStatus({ id: 4, email: 'person@example.com' }, [], Date.parse('2029-01-01')), 'No account yet');
 });
 test('API errors preserve server explanation rather than claiming delivery', () => {
   assert.equal(inviteError({ message: 'Forbidden' }), 'Forbidden');
@@ -43,6 +49,18 @@ test('detail uses invite endpoints, status loading and resend without tenant for
   assert.match(detail, /TenantInviteAPI\.createInvite/);
   assert.match(detail, /TenantInviteAPI\.resendInvite/);
   assert.match(detail, /invitationStatus\(tenant, invites\)/);
+  assert.match(detail, /portalAccessStatus/);
   assert.match(detail, /TenantAssociationFields form=\{form\}/);
   assert.doesNotMatch(detail, /To manage portal invitations, use the web app/);
+});
+test('tenant list displays portal status and supports direct invite actions using pending invite ids', () => {
+  const list = readFileSync(new URL('../src/screens/landlord/TenantsScreen.tsx', import.meta.url), 'utf8');
+  assert.match(list, /portalAccessStatus/);
+  assert.match(list, /pendingInviteId/);
+  assert.match(list, /TenantInviteAPI\.createInvite/);
+  assert.match(list, /TenantInviteAPI\.resendInvite/);
+  assert.match(list, /Send invite/);
+  assert.match(list, /Resend invite/);
+  assert.match(list, /profileButton/);
+  assert.match(list, /inviteAction/);
 });

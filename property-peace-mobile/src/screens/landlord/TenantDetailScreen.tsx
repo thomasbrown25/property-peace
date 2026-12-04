@@ -8,7 +8,7 @@ import TenantInviteAPI, { type TenantInvite } from '../../api/tenantInviteAPI';
 import LeaseAPI, { type Lease } from '../../api/leaseAPI';
 import ConversationAPI from '../../api/conversationAPI';
 import { emptyTenantForm, formFromTenant, tenantPayload, validateTenant, type TenantForm } from '../../features/tenants/tenantForm';
-import { invitationStatus, inviteEmail, inviteError } from '../../features/tenants/tenantInvite';
+import { invitationStatus, inviteEmail, inviteError, pendingInviteId, portalAccessStatus } from '../../features/tenants/tenantInvite';
 import TenantAssociationFields from './TenantAssociationFields';
 import type { TenantsStackParamList } from '../../navigation/types';
 import { useAppTheme } from '../../theme/AppTheme';
@@ -114,11 +114,12 @@ export default function TenantDetailScreen() {
     const address = inviteEmail(tenant);
     if (!address) return;
     const existing = invitationStatus(tenant, invites);
+    const existingInviteId = existing?.id ?? pendingInviteId(tenant);
     let alreadySent = false;
     setSendingInvite(true);
     try {
       // Server validates organization ownership and the saved tenant email.
-      if (existing) await TenantInviteAPI.resendInvite(existing.id);
+      if (existingInviteId) await TenantInviteAPI.resendInvite(existingInviteId);
       else {
         const response = await TenantInviteAPI.createInvite(tenantId, address);
         if (response.data?.email?.trim().toLowerCase() !== address.toLowerCase()) {
@@ -139,9 +140,9 @@ export default function TenantDetailScreen() {
       setInviteState('error');
     } finally {
       setSendingInvite(false);
-      Alert.alert(existing ? 'Invitation resent' : alreadySent ? 'Invitation already pending' : 'Invitation sent',
+      Alert.alert(existingInviteId ? 'Invitation resent' : alreadySent ? 'Invitation already pending' : 'Invitation sent',
         alreadySent ? `An active portal invitation already exists for ${address}. No new email was sent.` :
-          `A portal invitation email was ${existing ? 'resent' : 'sent'} to ${address}. This does not create or change the tenant record or connect a portal account.`);
+          `A portal invitation email was ${existingInviteId ? 'resent' : 'sent'} to ${address}. This does not create or change the tenant record or connect a portal account.`);
     }
   };
 
@@ -180,6 +181,7 @@ export default function TenantDetailScreen() {
   const unit = tenant ? read(tenant, 'unitName', 'UnitName') : null;
   const connected = Boolean(tenant && validId(read(tenant, 'userId', 'UserId')));
   const pendingInvite = tenant ? invitationStatus(tenant, invites) : null;
+  const portalStatus = tenant ? portalAccessStatus(tenant, invites) : 'No account yet';
   const activeLeases = leases.filter(lease => read(lease, 'archived', 'Archived') !== true && read(lease, 'isActive', 'IsActive') === true && read(lease, 'isDrafted', 'IsDrafted') !== true);
   const row = (icon: keyof typeof Ionicons.glyphMap, label: string, value: string, last = false) => (
     <View style={[styles.row, { borderBottomColor: colors.border }, last && styles.last]}>
@@ -226,7 +228,7 @@ export default function TenantDetailScreen() {
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {row('mail-outline', 'Email', email || 'Not added')}
           {row('call-outline', 'Phone', phone || 'Not added')}
-          {row('key-outline', 'Portal access', connected ? 'Connected' : email ? 'No portal account' : 'Email needed')}
+          {row('key-outline', 'Portal access', portalStatus)}
           <TouchableOpacity testID="message-tenant" style={[styles.messageRow, !connected && styles.disabled]} disabled={!connected || openingMessage}
             accessibilityRole="button" accessibilityLabel={`Message ${name}`} accessibilityState={{ disabled: !connected || openingMessage }}
             onPress={() => void messageTenant()}>
@@ -245,10 +247,10 @@ export default function TenantDetailScreen() {
                 try { setInvites(await TenantInviteAPI.getInvitesByTenantId(tenantId)); setInviteState('ready'); }
                 catch (error) { setInviteState('error'); Alert.alert('Could not load invitations', inviteError(error)); }
               }} accessibilityRole="button" accessibilityLabel="Retry loading portal invitations"><Text style={[styles.note, { color: colors.accent }]}>Could not load invitations. Tap to retry.</Text></TouchableOpacity> : <>
-                <Text style={[styles.note, { color: colors.muted }]}>{pendingInvite ? `Invitation pending for ${pendingInvite.email}. Account not connected yet.` : 'No active portal invitation.'}</Text>
+                <Text style={[styles.note, { color: colors.muted }]}>{portalStatus === 'Invite pending' ? `Invite pending${pendingInvite ? ` for ${pendingInvite.email}` : ''}. Account not active yet.` : 'No account yet. Send an invitation when this tenant is ready for portal access.'}</Text>
                 <TouchableOpacity style={[styles.retry, { backgroundColor: colors.accent, alignSelf: 'flex-start', marginTop: 12 }, (sendingInvite || editing) && styles.disabled]}
-                  disabled={sendingInvite || editing} accessibilityRole="button" accessibilityLabel={pendingInvite ? 'Resend portal invitation' : 'Invite to portal'}
-                  onPress={() => void sendPortalInvite()}>{sendingInvite ? <ActivityIndicator color="#fff" /> : <Text style={styles.retryText}>{pendingInvite ? 'Resend invitation' : 'Invite to portal'}</Text>}</TouchableOpacity>
+                  disabled={sendingInvite || editing} accessibilityRole="button" accessibilityLabel={portalStatus === 'Invite pending' ? 'Resend invite' : 'Send invite'}
+                  onPress={() => void sendPortalInvite()}>{sendingInvite ? <ActivityIndicator color="#fff" /> : <Text style={styles.retryText}>{portalStatus === 'Invite pending' ? 'Resend invite' : 'Send invite'}</Text>}</TouchableOpacity>
               </>}
         <Text style={[styles.sectionTitle, { color: colors.text }]}>Residence</Text>
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>

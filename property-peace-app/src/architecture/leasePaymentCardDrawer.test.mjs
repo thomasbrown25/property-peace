@@ -12,11 +12,13 @@ test('lease rent tiles open a payment drawer by mouse or keyboard with their cyc
   assert.match(view, /role="button"/);
 });
 
-test('record drawer displays selected receipts without a submission action and prefills the first for unrecorded cycles', () => {
+test('record drawer displays selected receipts and passes an unrecorded cycle without changing the receipt date', () => {
   const page = source('../pages/landlord/lease.jsx');
   const drawer = source('../components/drawers/RecordPaymentDrawer.jsx');
   assert.match(page, /onRecordPayment=\{\(options = \{\}\) => drawer\.openPaymentAddDrawer/);
-  assert.match(drawer, /firstOfCycleMonth\(initial\.cycleDueDate\)/);
+  assert.match(drawer, /cycleLeaseId === \(detailLease\?\.id \?\? detailLease\?\.Id\)/);
+  assert.match(drawer, /cycleDueDate=\{cycleDueDate\}/);
+  assert.doesNotMatch(drawer, /paymentDate: cycleDate/);
   assert.match(drawer, /Array\.isArray\(cycleSelection\?\.cyclePayments\)/);
   assert.match(drawer, /!viewingCyclePayments && !isComplete && selectedLease/);
 });

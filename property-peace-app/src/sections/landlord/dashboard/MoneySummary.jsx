@@ -188,7 +188,6 @@ export function RentCollectionProgress({ summary = {} }) {
 
 export default function MoneySummary({
   summary = {},
-  lifetimeSummary = {},
   totalExpenses = 0,
   allPayments = [],
   expenses: expenseItems = []
@@ -199,9 +198,9 @@ export default function MoneySummary({
 
   const allTimeCollected = useMemo(
     () =>
-      Number(lifetimeSummary?.collectedLifetime) ||
+      Number(summary?.collectedLifetime) ||
       (allPayments || []).reduce((sum, payment) => sum + (Number(payment.amount ?? payment.Amount) || 0), 0),
-    [allPayments, lifetimeSummary?.collectedLifetime]
+    [allPayments, summary?.collectedLifetime]
   );
   const isAllTime = period === 'all-time';
   const monthlyMetrics = normalizeRentCollectionMetrics(summary);

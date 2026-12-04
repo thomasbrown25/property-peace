@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { chargePresentation, leaseChargeOptions, readChargesResponse } from './leaseCharges.js';
+import * as leaseCharges from './leaseCharges.js';
+
+const { chargePresentation, leaseChargeOptions, readChargesResponse, readLeaseRentBalance } = leaseCharges;
 
 const source = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
@@ -19,18 +21,40 @@ test('charge response rejects malformed data instead of claiming no charges', ()
   assert.throws(() => readChargesResponse({ success: false }), /unavailable/i);
 });
 
+test('rent balance uses the selected lease’s accrued rent, including a real zero', () => {
+  const data = { rentRecords: [
+    { leaseId: 11, rentDue: 1425.5, outstanding: 9800 },
+    { leaseId: 12, rentDue: 0, outstanding: 3000 }
+  ] };
+  assert.equal(readLeaseRentBalance({ success: true, data }, '11'), 1425.5);
+  assert.equal(readLeaseRentBalance({ success: true, data }, 12), 0);
+});
+
+test('absent or invalid rent balance never becomes a paid lease', () => {
+  for (const response of [
+    { success: false },
+    { success: true, data: { rentRecords: [] } },
+    { success: true, data: { rentRecords: [{ leaseId: 12, rentDue: 0 }] } },
+    { success: true, data: { rentRecords: [{ leaseId: 11, rentDue: null, outstanding: 100 }] } }
+  ]) {
+    assert.throws(() => readLeaseRentBalance(response, 11), /rent balance.*unavailable/i);
+  }
+});
+
 test('landlord lease choices honor selected property and unit and exclude draft units', () => {
   const properties = [{ id: 1, name: 'One', units: [{ id: 3, name: 'A', lease: { id: 11 } }, { id: 4 }] },
     { id: 2, name: 'Two', units: [{ id: 5, lease: { id: 12 } }] }];
   assert.deepEqual(leaseChargeOptions(properties, 1, 3).map((option) => option.id), [11]);
   assert.deepEqual(leaseChargeOptions(properties).map((option) => option.id), [11, 12]);
+  assert.deepEqual(leaseChargeOptions(properties).map((option) => option.propertyId), [1, 2]);
 });
 
 test('tenant charges are read-only while the separate lease-wide rent checkout remains available', async () => {
   const tenant = await source('../pages/tenant/payments.jsx');
   assert.match(tenant, /\/api\/payment\/\$\{leaseId\}\/tenant-charges/);
   assert.doesNotMatch(tenant, /onPayRent=|canPayRent=/);
-  assert.match(tenant, /<LeaseChargeList[\s\S]*?onRetry=\{\(\) => setChargeRefresh/);
+  assert.match(tenant, /<LeaseChargeList[\s\S]*?onRetry=\{refreshBalances\}/);
+  assert.match(tenant, /const refreshBalances = \(\) => \{\s*fetchPaymentData\(selectedLeaseId\);\s*setChargeRefresh/);
   assert.match(tenant, /onClick=\{openPaymentForSelectedLease\}[\s\S]*?Make Payment/);
   assert.match(tenant, /useRentPaymentActionReadiness\('Pay'\)/);
 });
@@ -38,8 +62,10 @@ test('tenant charges are read-only while the separate lease-wide rent checkout r
 test('landlord loads selected lease charges without altering existing payment ledger', async () => {
   const landlord = await source('../sections/landlord/finances/PaymentsTab.jsx');
   const finances = await source('../pages/landlord/finances.jsx');
-  assert.match(landlord, /\/api\/payment\/\$\{selectedChargeLeaseId\}\/charges/);
-  assert.match(landlord, /<LeaseChargeList/);
+  assert.match(landlord, /\/api\/payment\/\$\{leaseId\}\/charges/);
+  assert.match(landlord, /axiosServices\.get\('\/api\/rent-collection',[\s\S]*?params: \{ propertyId, leaseId \}/);
+  assert.match(landlord, /<LeaseChargeList[\s\S]*?rentBalance=\{rentError \? null : rentBalance\}[\s\S]*?onRetry=\{refreshBalances\}/);
+  assert.match(landlord, /const refreshBalances = \(\) => \{\s*void refreshRent\(\);\s*void refreshCharges\(\);/);
   assert.match(landlord, /<PaymentRow/);
   assert.match(finances, /properties=\{properties\}/);
 });
@@ -51,8 +77,8 @@ test('charge rows keep deposit and rent read-only; tenant fee action is separate
   assert.match(list, /Deposits cannot be paid online here/);
   assert.match(list, /charge\.payments/);
   assert.match(list, /charge\.remaining/);
-  assert.match(list, /onRetry && <Button[^>]*onClick=\{onRetry\}>Refresh balances<\/Button>/);
-  assert.match(list, /only after.*confirmation/i);
+  assert.match(list, /onRetry && <Button[^>]*onClick=\{onRetry\}[^>]*>[\s\S]*?Refresh balances/);
+  assert.match(list, /Recorded payments update balances when saved\. Online payments update balances automatically once Stripe confirms them\./);
 });
 
 test('pooled deposit is labeled as a combined lease balance, not an individual deposit bill', async () => {
@@ -69,5 +95,7 @@ test('lease switches never display charges from the previously selected lease', 
   const tenant = await source('../pages/tenant/payments.jsx');
   const landlord = await source('../sections/landlord/finances/PaymentsTab.jsx');
   assert.match(tenant, /chargeResultLeaseId === selectedLeaseId \? charges : \[\]/);
-  assert.match(landlord, /chargeResultLeaseId === selectedChargeLeaseId \? charges : \[\]/);
+  assert.match(landlord, /const balanceScope = [^\n]*\[organizationId, selectedLease\.id, selectedLease\.propertyId, mutationVersion\]/);
+  assert.match(landlord, /useSWR\(balanceScope && \['finances-lease-rent', \.\.\.balanceScope\]/);
+  assert.match(landlord, /useSWR\(balanceScope && \['finances-lease-charges', \.\.\.balanceScope\]/);
 });

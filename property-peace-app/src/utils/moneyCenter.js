@@ -14,13 +14,9 @@ export function getPeriodRange(period = 'this-month', now = new Date()) {
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   if (period === 'last-month') return { from: iso(year, month - 1), to: iso(year, month) };
-  if (period === 'ytd') {
-    const from = iso(year, 0);
-    return { from, to: new Date(Math.max(now.valueOf(), new Date(from).valueOf() + 1)).toISOString() };
-  }
+  if (period === 'ytd') return { from: iso(year, 0), to: iso(year + 1, 0) };
   if (period === 'last-year') return { from: iso(year - 1, 0), to: iso(year, 0) };
-  const from = iso(year, month);
-  return { from, to: new Date(Math.max(now.valueOf(), new Date(from).valueOf() + 1)).toISOString() };
+  return { from: iso(year, month), to: iso(year, month + 1) };
 }
 
 const positiveId = (value) => {
@@ -192,6 +188,6 @@ export function filterMoneyCenterItems(items, filter = {}) {
 }
 
 export const moneyCenterPeriodLabel = (period) => ({
-  'this-month': 'This month', 'last-month': 'Last month', ytd: 'Year to date',
+  'this-month': 'This month', 'last-month': 'Last month', ytd: 'This year',
   'last-year': 'Last year', custom: 'Custom'
 }[period] || 'This month');

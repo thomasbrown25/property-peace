@@ -475,6 +475,26 @@ namespace brownstone_hub_api.Utils
                 GetActualDayOfMonth(rentDueDay, nextMonth.Year, nextMonth.Month));
         }
 
+        public static AdvanceRentDto? GetNextMonthRent(LoadLeaseDto lease, List<LoadPaymentDto> payments, DateTime today)
+        {
+            if (!lease.IsActive || lease.StartDate is not { } start || lease.EndDate is not { } end ||
+                today.Date < start.Date || today.Date > end.Date || lease.RentAmount is not > 0m ||
+                lease.RentDueDay is null || !string.Equals(lease.RentFrequency?.Trim() ?? "Monthly", "Monthly", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var nextMonth = new DateTime(today.Year, today.Month, 1).AddMonths(1);
+            var dueDate = nextMonth.AddDays(GetActualDayOfMonth(lease.RentDueDay, nextMonth.Year, nextMonth.Month) - 1);
+            if (dueDate > end.Date)
+                return null;
+
+            // Receipts credit installments oldest-first, including rent this month that
+            // may still be upcoming when a landlord records an advance payment.
+            var earlierRentDue = GetRentBalance(lease, payments, today: nextMonth.AddDays(-1)).RentDue;
+            var throughNextMonth = GetRentBalance(lease, payments, today: dueDate).RentDue;
+            var amount = throughNextMonth - earlierRentDue;
+            return amount > 0m ? new AdvanceRentDto(DateOnly.FromDateTime(dueDate), amount, earlierRentDue) : null;
+        }
+
         /// <summary>
         /// Current period rent amount that is "due" only when within 15 days of the next due date.
         /// Returns 0 if before the charge visibility window or if tenant has already paid through this period.

@@ -38,11 +38,11 @@ function harness() {
   const stub = () => null;
   const names = ['React', 'useEffect', 'useMemo', 'useRef', 'useTheme', 'useFetchProperties',
     'getLatestActivePaymentTarget', 'isDetachedSingleUnitType', 'Box', 'Typography', 'CircularProgress',
-    'Alert', 'TextField', 'Stack', 'Chip', 'alpha', 'Autocomplete'];
+    'Alert', 'TextField', 'Stack', 'Chip', 'alpha', 'Autocomplete', 'Collapse'];
   const Selector = new Function(...names, `${compiled}; return TenantPaymentSelector;`)(
     { createElement: stub }, fn => effects.push(fn), fn => fn(), () => ref,
     () => ({ palette: { grey: {}, primary: {} } }), () => fetch,
-    getLatestActivePaymentTarget, () => false, ...Array(9).fill(stub));
+    getLatestActivePaymentTarget, () => false, ...Array(10).fill(stub));
   const callbacks = {
     onSelectTenant: tenant => { state.tenant = tenant; },
     onSelectProperty: property => { state.selectedProperty = property; },
@@ -103,10 +103,10 @@ test('no eligible lease stays empty and never selects a different property', () 
 });
 
 test('property entry points pass context; drawer waits for context hydration and resets context on close', () => {
-  for (const file of ['PaymentsTab.jsx', 'PropertyHeader.jsx', 'PropertyQuickActionsPanel.jsx']) {
+  for (const file of ['PropertyHeader.jsx', 'PropertyQuickActionsPanel.jsx']) {
     const code = readFileSync(new URL(`../landlord/property/${file}`, import.meta.url), 'utf8');
     assert.match(code, /openPaymentAddDrawer\(\{ property: property \|\| \{ id: propertyId \} \}\)/);
   }
   const drawer = readFileSync(new URL('../../components/drawers/RecordPaymentDrawer.jsx', import.meta.url), 'utf8');
-  assert.match(drawer, /autoSelectPropertyId=\{drawer\.isOpenPaymentAdd && selectedProperty/);
+  assert.match(drawer, /autoSelectPropertyId=\{open && selectedProperty/);
 });

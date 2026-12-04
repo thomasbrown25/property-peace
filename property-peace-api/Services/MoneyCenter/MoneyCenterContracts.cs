@@ -11,7 +11,8 @@ public sealed record MoneyCenterLeaseRecord(long Id, long PropertyId, long UnitI
 public sealed record MoneyCenterPaymentRecord(long Id, long PropertyId, long? UnitId, long LeaseId,
     decimal Amount, DateTimeOffset OccurredAt, string Status, bool IsDeposit, string Description,
     string? Method, string? Reference, decimal RefundedAmount, decimal UnrecoveredDisputeAmount,
-    bool NeedsSettlementAttention);
+    bool NeedsSettlementAttention, long? FeeId = null, long? DepositId = null,
+    string? TenantName = null, string? PropertyName = null, string? UnitName = null, string? FeeName = null);
 public sealed record MoneyCenterExpenseRecord(long Id, long PropertyId, long? UnitId, decimal Amount,
     DateTimeOffset ExpenseDate, bool IsPaid, DateTimeOffset? PaidDate, DateTimeOffset? DueDate,
     string Category, string Description, string? Vendor, bool IsTaxDeductible, bool HasReceipt);
@@ -71,6 +72,8 @@ public interface IMoneyCenterDataSource
     Task<bool> PropertyBelongsToOrganizationAsync(long organizationId, long propertyId, CancellationToken ct);
     Task<bool> UnitBelongsToOrganizationAsync(long organizationId, long unitId, long? propertyId, CancellationToken ct);
     Task<MoneyCenterOperationalData> LoadAsync(long organizationId, MoneyCenterQuery query, CancellationToken ct);
+    Task<IReadOnlyList<MoneyCenterPaymentRecord>> LoadPaymentsAsync(long organizationId, long? propertyId,
+        long? unitId, CancellationToken ct);
 }
 
 public interface IMoneyCenterService

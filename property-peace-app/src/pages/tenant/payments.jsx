@@ -222,6 +222,11 @@ export default function TenantPayments() {
     return () => { active = false; };
   }, [selectedLeaseId, chargeRefresh]);
 
+  const refreshBalances = () => {
+    fetchPaymentData(selectedLeaseId);
+    setChargeRefresh((count) => count + 1);
+  };
+
   // Refetch after payment modal closes
   useEffect(() => {
     if (wasModalOpen.current && !modal.openPayment && selectedLeaseId) {
@@ -505,9 +510,10 @@ export default function TenantPayments() {
               <LeaseChargeList
                 charges={chargeResultLeaseId === selectedLeaseId ? charges : []}
                 rentBalance={loadingPayments ? null : summary.amountDue}
+                rentBalanceLoading={loadingPayments}
                 loading={chargesLoading || (chargeResultLeaseId !== selectedLeaseId && !chargesError)}
                 error={chargeResultLeaseId === selectedLeaseId || !chargesLoading ? chargesError : ''}
-                onRetry={() => setChargeRefresh((count) => count + 1)}
+                onRetry={refreshBalances}
                 onPayFee={openPaymentForFee}
                 canPayFee={canInvoke && !chargesLoading && !chargesError}
               />

@@ -14,5 +14,6 @@ namespace brownstone_hub_api.Dtos.Payment
         public long? CreatedByUserId { get; set; } // Track who created the payment (for manual landlord entries)
         public long? FeeId { get; set; } // Link to LeaseFee if this payment is for a specific fee
         public long? DepositId { get; set; } // Link to Deposit if this payment is for a specific deposit
+        public bool ApplyToSecurityDeposit { get; set; }
     }
 }

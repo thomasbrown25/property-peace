@@ -50,7 +50,7 @@ function harness() {
   )(useState, useRef, useCallback, useEffect, () => dispatch, (id) => id);
   return {
     requests,
-    render(id) { cursor = 0; return hook(id); },
+    render(id, refreshVersion) { cursor = 0; return hook(id, refreshVersion); },
     flush() { const pending = effects; effects = []; pending.forEach((effect) => effect()); },
     unmount() { slots.forEach((slot) => slot?.cleanup?.()); }
   };
@@ -116,6 +116,27 @@ test('failed loads stop the spinner and can be retried without displaying stale 
   h.requests[1].resolve({ payments: [{ id: 'paid' }], error: null });
   await completion;
   assert.equal(h.render(1).payments[0].id, 'paid');
+});
+
+test('finance mutations reload the current lease even while an earlier request is pending', async () => {
+  const h = harness();
+  h.render(244, 0);
+  h.flush();
+  h.render(244, 1);
+  h.flush();
+
+  assert.deepEqual(h.requests.map(({ leaseId }) => leaseId), [244, 244]);
+  const payments = [{ id: 12 }, { id: 11 }, { id: 10 }];
+  h.requests[1].resolve({ payments, error: null });
+  await settle();
+  h.requests[0].resolve({ payments: [], error: null });
+  await settle();
+  assert.deepEqual(h.render(244, 1).payments, payments);
+});
+
+test('the lease page uses the shared payment drawer refresh signal', () => {
+  const page = fs.readFileSync(new URL('../pages/landlord/lease.jsx', import.meta.url), 'utf8');
+  assert.match(page, /useFetchPayments\([^,\n]+, drawer\.financeMutationVersion\)/);
 });
 
 test('unmount invalidates pending completions', async () => {

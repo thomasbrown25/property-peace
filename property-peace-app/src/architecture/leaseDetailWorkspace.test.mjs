@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { transformSync } from 'esbuild';
 
 const source = fs.readFileSync(
   new URL('../sections/landlord/leases/LeaseDetailView.jsx', import.meta.url),
@@ -64,6 +67,47 @@ test('payment history stays visually blank while loading and preserves errors an
   const error = between(') : paymentsError ? (', ') : paymentTimeline.length ? (');
   assert.match(error, /role="alert"/);
   assert.match(error, /onClick=\{onRetryPayments\}/);
+});
+
+const paymentTabMarkup = between('<SectionCard title="Payment history">', '</SectionCard>') + '</SectionCard>';
+const paymentTabCode = transformSync(`(${paymentTabMarkup})`, { loader: 'jsx' }).code;
+const surface = ({ children, role, 'aria-label': label, 'aria-busy': busy }) =>
+  React.createElement('div', { role, 'aria-label': label, 'aria-busy': busy }, children);
+const renderPaymentTab = new Function('React', 'Box', 'Stack', 'SectionCard', 'TextField', 'AppIcon', 'Typography',
+  'Button', 'Divider', 'IconButton', `
+  return ({ paymentsLoading = false, paymentsError = null, payments = [], filteredPayments = payments } = {}) => {
+    const paymentSearch = '', paymentFromDate = '', paymentToDate = '', tenantFullName = '';
+    const noop = () => {};
+    const setPaymentSearch = noop, setPaymentFromDate = noop, setPaymentToDate = noop, onRetryPayments = noop;
+    const handlePaymentActionsClick = noop;
+    const theme = { palette: { text: {}, success: {} } };
+    const alpha = () => '', formatCurrency = amount => '$' + amount;
+    return ${paymentTabCode}
+  };
+`)(React, surface, surface, surface, surface, surface, surface, surface, surface, surface);
+
+test('the Payments tab shows a loading status before the payment history arrives', () => {
+  const html = renderToStaticMarkup(renderPaymentTab({ paymentsLoading: true }));
+  assert.match(html, /role="status"[^>]*aria-label="Loading payment history"/);
+  assert.doesNotMatch(html, /No matching payments|No payments recorded/);
+});
+
+test('the Payments tab offers a retry when its payment history request fails', () => {
+  const html = renderToStaticMarkup(renderPaymentTab({ paymentsError: 'Offline' }));
+  assert.match(html, /role="alert"/);
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /No matching payments|No payments recorded/);
+});
+
+test('the Payments tab distinguishes missing records from filtered results and shows all recorded payments', () => {
+  assert.match(renderToStaticMarkup(renderPaymentTab()), /No payments recorded/);
+
+  const payments = [{ id: 12, amount: 900 }, { id: 11, amount: 850 }, { id: 10, amount: 800 }];
+  assert.match(renderToStaticMarkup(renderPaymentTab({ payments, filteredPayments: [] })), /No matching payments/);
+
+  const html = renderToStaticMarkup(renderPaymentTab({ payments }));
+  assert.equal((html.match(/aria-label="Payment actions"/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /No matching payments|No payments recorded/);
 });
 
 test('payment tiles keep slide-in animation while checklist cards remain static', () => {

@@ -9,6 +9,41 @@ namespace brownstone_hub_api.Tests.Services.RentCollection;
 public sealed class RentPaymentSummaryTests
 {
     [Fact]
+    public void NextMonthRent_UsesTheLeaseDueDayAndCountsOnlyFinalizedRentCredits()
+    {
+        var today = new DateTime(2027, 1, 15);
+        var lease = ActiveMonthlyLease(new DateTime(2026, 12, 1), new DateTime(2027, 2, 28), 1_000m);
+        lease.RentDueDay = 31;
+        var payments = new List<LoadPaymentDto>
+        {
+            new() { LeaseId = lease.Id, Amount = 1_500m, Status = "Completed", PaymentDate = today },
+            new() { LeaseId = lease.Id, Amount = 500m, Status = "Processing" },
+            new() { LeaseId = lease.Id, Amount = 500m, Status = "Completed", FeeId = 4 },
+            new() { LeaseId = lease.Id, Amount = 500m, Status = "Completed", DepositId = 5 }
+        };
+        var nextMonth = RentCalculator.GetNextMonthRent(lease, payments, today)!;
+        nextMonth.DueDate.Should().Be(new DateOnly(2027, 2, 28));
+        nextMonth.EarlierRentDue.Should().Be(500m);
+        nextMonth.Amount.Should().Be(1_000m);
+
+        payments.Add(new() { LeaseId = lease.Id, Amount = 900m, Status = "Completed", PaymentDate = today });
+        nextMonth = RentCalculator.GetNextMonthRent(lease, payments, today)!;
+        nextMonth.EarlierRentDue.Should().Be(0m);
+        nextMonth.Amount.Should().Be(600m);
+
+        payments.Add(new() { LeaseId = lease.Id, Amount = 600m, Status = "Completed", PaymentDate = today });
+        RentCalculator.GetNextMonthRent(lease, payments, today).Should().BeNull();
+        RentCalculator.GetRentBalance(lease, payments, today: new DateTime(2027, 2, 28)).RentDue.Should().Be(0m);
+    }
+
+    [Fact]
+    public void NextMonthRent_DoesNotOfferAnInstallmentAfterTheLeaseEnds()
+    {
+        var lease = ActiveMonthlyLease(new DateTime(2026, 12, 1), new DateTime(2027, 1, 31), 1_000m);
+        RentCalculator.GetNextMonthRent(lease, [], new DateTime(2027, 1, 15)).Should().BeNull();
+    }
+
+    [Fact]
     public void CurrentBillingPeriodRent_MonthlySkipsPaidDueDatesAndClampsShortMonths()
     {
         var start = new DateTime(2027, 1, 1);

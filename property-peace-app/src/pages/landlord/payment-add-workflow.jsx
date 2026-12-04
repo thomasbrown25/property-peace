@@ -35,6 +35,7 @@ import PageBreadcrumbs from 'components/breadcrumbs/PageBreadcrumbs';
 import PaymentRecipientSearch from 'components/payment/PaymentRecipientSearch';
 import Autocomplete from 'components/@extended/AutoComplete';
 import { formatCurrency } from 'utils/formatters';
+import { getFuturePaymentDateWarning } from 'utils/paymentDates';
 import { normalizeRentBalance } from 'utils/rentBalance';
 import axiosServices from 'utils/axios';
 import { openSnackbar } from 'api/snackbar';
@@ -706,6 +707,7 @@ export default function PaymentAddWorkflow() {
                   textField: {
                     fullWidth: true,
                     size: 'medium',
+                    helperText: getFuturePaymentDateWarning(paymentDate),
                     InputProps: {
                       startAdornment: (
                         <InputAdornment position="start">

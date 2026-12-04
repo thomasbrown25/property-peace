@@ -22,7 +22,7 @@ import { LinkOutlined } from '@ant-design/icons';
 import PropertyUnitSelector from './PropertyUnitSelector';
 import axiosServices from 'utils/axios';
 import { openSnackbar } from 'api/snackbar';
-import { tenantInviteAPI, checklistAPI } from 'api';
+import { checklistAPI } from 'api';
 import store from '../../store';
 import { useSelector, useDispatch } from 'react-redux';
 import { selectProperties } from 'store/property/property.selector';
@@ -226,36 +226,10 @@ export default function LeaseBuilderWizard({ leaseId, onComplete, initialPropert
                   Firstname: tenant.firstname || tenant.Firstname || '',
                   Lastname: tenant.lastname || tenant.Lastname || '',
                   Email: tenant.email || tenant.Email || null,
-                  PhoneNumber: tenant.phoneNumber || tenant.PhoneNumber || null,
-                  UserId: tenant.userId || tenant.UserId || null
+                  PhoneNumber: tenant.phoneNumber || tenant.PhoneNumber || null
                 };
                 
                 await axiosServices.put(`/api/tenant/${tenantId}`, tenantPayload);
-                
-                // If tenant was created during this workflow and has email but no account,
-                // ensure invite was sent (it should have been sent when tenant was created)
-                // If for some reason it wasn't sent, send it now
-                const hasAccount = !!(tenant.userId || tenant.UserId);
-                const hasEmail = !!(tenant.email || tenant.Email);
-                if (!hasAccount && hasEmail) {
-                  try {
-                    // Check if invite already exists
-                    const inviteCheck = await tenantInviteAPI.getInvitesByTenantId(tenantId);
-                    const hasValidInvite = inviteCheck.success && inviteCheck.data && 
-                      inviteCheck.data.some(inv => !inv.isUsed && new Date(inv.expiresAt) > new Date());
-                    
-                    // If no valid invite exists, send one now
-                    if (!hasValidInvite) {
-                      await tenantInviteAPI.createTenantInvite({
-                        tenantId: tenantId,
-                        email: tenant.email || tenant.Email
-                      });
-                    }
-                  } catch (inviteError) {
-                    console.error(`Error sending invite for tenant ${tenantId}:`, inviteError);
-                    // Don't fail lease creation if invite fails
-                  }
-                }
               } catch (error) {
                 console.error(`Error linking tenant ${tenant.id} to lease:`, error);
                 // Don't fail lease creation if tenant linking fails

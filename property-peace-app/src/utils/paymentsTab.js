@@ -15,6 +15,23 @@ export const getPaymentAmount = (payment) => {
   return Number.isFinite(amount) ? amount : 0;
 };
 
+export function getPaymentDateInputValue(value) {
+  if (!value) return '';
+  const date = new Date(ledgerDateValue(value));
+  return Number.isNaN(date.valueOf()) ? '' : date.toISOString().slice(0, 10);
+}
+
+export function buildPaymentEditPayload(values, originalPaymentDate) {
+  return {
+    amount: parseFloat(values.amount),
+    ...(values.paymentDate !== getPaymentDateInputValue(originalPaymentDate)
+      ? { paymentDate: `${values.paymentDate}T00:00:00.000Z` }
+      : {}),
+    method: values.method || null,
+    reference: values.reference?.trim() || ''
+  };
+}
+
 export function buildFinancesPaymentRequestScope(propertyId, unitId) {
   const params = {
     ...(propertyId ? { propertyId } : {}),
@@ -98,10 +115,12 @@ export function formatPaymentDate(value) {
   return Number.isNaN(date.valueOf()) ? 'Date not set' : paymentDateFormatter.format(date);
 }
 
-const paymentTimestamp = (payment) => {
-  const timestamp = Date.parse(ledgerDateValue(readPayment(payment, 'paymentDate', 'PaymentDate') || ''));
+export const parsePaymentTimestamp = (value) => {
+  const timestamp = Date.parse(ledgerDateValue(value || ''));
   return Number.isNaN(timestamp) ? null : timestamp;
 };
+
+const paymentTimestamp = (payment) => parsePaymentTimestamp(readPayment(payment, 'paymentDate', 'PaymentDate'));
 
 const isInSharedScope = (payment, { propertyId, unitId, from, to }) => {
   if (propertyId && Number(readPayment(payment, 'propertyId', 'PropertyId')) !== Number(propertyId)) return false;

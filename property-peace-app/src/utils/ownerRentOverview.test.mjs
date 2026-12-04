@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as ownerHome from './ownerHome.js';
+import * as rentMetrics from './rentCollectionMetrics.js';
+
+test('the Leases and Dashboard overdue totals use the same collection amount', () => {
+  const summary = { expectedThisMonth: 6900, collectedThisMonth: 0, remainingThisMonth: 1200, outstanding: 6900, overdue: 5700 };
+
+  assert.equal(rentMetrics.getOverdueRent(summary), 5700);
+  assert.equal(ownerHome.getOwnerRentOverview(summary).overdue, 5700);
+  assert.equal(rentMetrics.getOverdueRent({ PropertyId: 17, Overdue: '350' }), 350);
+  assert.equal(rentMetrics.getOverdueRent({ overdue: 0 }), 0);
+  assert.equal(rentMetrics.getOverdueRent({ outstanding: 6900 }), null);
+});
 
 test('a confirmed empty portfolio shows a plain Rent overview message before rendering payment controls', () => {
   const home = readFileSync(new URL('../sections/landlord/dashboard/OwnerTodayHome.jsx', import.meta.url), 'utf8');

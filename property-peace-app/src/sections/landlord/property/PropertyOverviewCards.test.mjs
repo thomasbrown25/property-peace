@@ -80,7 +80,7 @@ test('the rent card shows setup only and the Actions drawer shares the state-dep
   ]);
   assert.match(header, /<Stack direction="row"[^>]*flexWrap="wrap"[^>]*>[\s\S]*?Record a payment[\s\S]*?onlinePaymentAction\?\.showInRentCard &&[\s\S]*?onClick=\{onlinePaymentAction\.onSelect\}[\s\S]*?\{onlinePaymentAction\.label\}/);
   assert.match(actions, /\.\.\.\(onlinePaymentAction \? \[onlinePaymentAction\] : \[\]\)/);
-  assert.match(page, /propertyMatchesRoute && propertyMatchesOrganization && collectsRentOnline\(selectedProperty\)\s*\? \['\/api\/stripe\/account-status', userId, organizationId\]/);
+  assert.match(page, /propertyReady && userId && organizationId && collectsRentOnline\(selectedProperty\)\s*\? \['\/api\/stripe\/account-status', userId, organizationId\]/);
   assert.match(page, /'X-Organization-Id': String\(scopedOrganizationId\)/);
   assert.match(page, /<PropertyActions[^>]*onlinePaymentAction=\{onlinePaymentAction\}/);
   assert.match(page, /<PropertyHeader[^>]*onlinePaymentAction=\{onlinePaymentAction\}/);

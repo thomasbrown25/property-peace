@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { downloadMoneyCenterExport, moneyCenterAPI, moneyCenterErrorMessage } from 'api/moneyCenter';
 import { normalizeMoneyCenterItemsResponse, normalizeMoneyCenterOverview } from 'utils/moneyCenter';
-import { buildFinancesMoneyQuery, deriveFinancesMoneyItems } from 'utils/finances';
+import { deriveFinancesMoneyItems } from 'utils/finances';
 
-export default function useFinancesMoneyData(searchParams, mutationVersion) {
+export default function useFinancesMoneyData(params, mutationVersion) {
   const [overview, setOverview] = useState(null);
   const [itemsResponse, setItemsResponse] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -13,7 +13,6 @@ export default function useFinancesMoneyData(searchParams, mutationVersion) {
   const [exportError, setExportError] = useState('');
   const [retryVersion, setRetryVersion] = useState(0);
   const requestIdRef = useRef(0);
-  const params = useMemo(() => buildFinancesMoneyQuery(searchParams), [searchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,7 +45,7 @@ export default function useFinancesMoneyData(searchParams, mutationVersion) {
     });
 
     return () => controller.abort();
-  }, [params.from, params.to, params.propertyId, params.unitId, params.upcomingDays, mutationVersion, retryVersion]);
+  }, [params, mutationVersion, retryVersion]);
 
   const { activityEntries, reviewItems, accountActivity, clientDerivationsAvailable } = useMemo(
     () => deriveFinancesMoneyItems(itemsResponse),

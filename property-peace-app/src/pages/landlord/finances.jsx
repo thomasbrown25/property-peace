@@ -80,10 +80,11 @@ export default function FinancesPage() {
     if (customTo) effective.set('to', customTo);
     return effective;
   }, [customFrom, customTo, period, requestedPropertyId, requestedUnitId]);
-  const scopedQuery = useMemo(() => buildFinancesMoneyQuery(effectiveSearchParams), [effectiveSearchParams]);
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const scopedQuery = useMemo(() => buildFinancesMoneyQuery(effectiveSearchParams, new Date(todayUtc)), [effectiveSearchParams, todayUtc]);
   const propertyId = scopedQuery.propertyId;
   const selectedProperty = properties?.find((property) => Number(property.id) === Number(propertyId)) || null;
-  const moneyData = useFinancesMoneyData(effectiveSearchParams, drawer.financeMutationVersion);
+  const moneyData = useFinancesMoneyData(scopedQuery, drawer.financeMutationVersion);
   const paymentsData = useFinancesPayments(propertyId, scopedQuery.unitId, drawer.financeMutationVersion);
   const expenseFilters = useMemo(() => buildExpenseHookFilters({
     propertyId,

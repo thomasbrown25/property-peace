@@ -79,7 +79,6 @@ export default function TenantPage() {
   const [activeTab, setActiveTab] = useState(0);
   const [tenantLeases, setTenantLeases] = useState([]);
   const [loadingLeases, setLoadingLeases] = useState(false);
-  const [tenantInvites, setTenantInvites] = useState({});
   const [sendingInvite, setSendingInvite] = useState(false);
   const [removeFromLeaseConfirm, setRemoveFromLeaseConfirm] = useState(null);
   const [removingFromLease, setRemovingFromLease] = useState(false);
@@ -245,27 +244,6 @@ export default function TenantPage() {
 
     fetchHistoryAndMerge();
   }, [tenant?.id, tenantLeasesFromProperties]);
-
-  // Fetch tenant invite status for "Invite to Portal" visibility
-  useEffect(() => {
-    if (!tenant?.id) return;
-
-    const fetchInvites = async () => {
-      try {
-        const response = await tenantInviteAPI.getInvitesByTenantId(tenant.id);
-        if (response.success && response.data && response.data.length > 0) {
-          const validInvite = response.data.find(
-            (inv) => !inv.isUsed && new Date(inv.expiresAt) > new Date()
-          );
-          setTenantInvites((prev) => ({ ...prev, [tenant.id]: !!validInvite }));
-        }
-      } catch (err) {
-        console.warn('Error fetching tenant invites:', err);
-      }
-    };
-
-    fetchInvites();
-  }, [tenant?.id]);
 
   // Fetch payment history for Payment reliability card
   useEffect(() => {
@@ -446,13 +424,14 @@ export default function TenantPage() {
   }, [tenant?.firstname, tenant?.firstName, tenant?.lastname, tenant?.lastName, fullName]);
 
   const hasAccount = !!(tenant?.userId || tenant?.UserId);
+  const pendingInviteId = tenant?.pendingInviteId ?? tenant?.PendingInviteId;
   const activeLease = useMemo(
     () => tenantLeases.find((lease) => lease.isActive !== false && lease.IsActive !== false && lease.isDrafted !== true && lease.IsDrafted !== true) || tenantLeases[0],
     [tenantLeases]
   );
   const activeLeaseId = activeLease?.id ?? activeLease?.Id;
-  const accountStatusLabel = hasAccount ? 'Portal connected' : tenant?.email ? 'Ready to invite' : 'Missing email';
-  const accountStatusColor = hasAccount ? 'success' : tenant?.email ? 'warning' : 'default';
+  const accountStatusLabel = hasAccount ? 'Active' : pendingInviteId ? 'Invite pending' : 'No account yet';
+  const accountStatusColor = hasAccount ? 'success' : pendingInviteId ? 'warning' : 'default';
 
   if (loading) {
     return (
@@ -602,7 +581,7 @@ export default function TenantPage() {
                   <Box sx={{ minWidth: 0 }}>
                     <Typography variant="caption" sx={{ fontSize: '0.68rem', letterSpacing: 1.1, textTransform: 'uppercase', color: 'text.secondary', fontWeight: 800 }}>Portal Access</Typography>
                     <Typography variant="h4" sx={{ lineHeight: 1.05, fontWeight: 800 }}>{accountStatusLabel}</Typography>
-                    <Typography variant="caption" color="text.secondary">{hasAccount ? 'Tenant can use the portal' : tenant?.email ? 'Invite can be sent' : 'Add email before inviting'}</Typography>
+                    <Typography variant="caption" color="text.secondary">{hasAccount ? 'Tenant can use the portal' : tenant?.email ? 'Send or manage the invitation from the tenant list' : 'Add an email before inviting'}</Typography>
                   </Box>
                 </Stack>
               </CardContent>
@@ -833,10 +812,9 @@ export default function TenantPage() {
                                 onClick={async () => {
                                   try {
                                     setSendingInvite(true);
-                                    const response = await tenantInviteAPI.createTenantInvite({
-                                      tenantId: tenant.id,
-                                      email: tenant.email
-                                    });
+                                    const response = pendingInviteId
+                                      ? await tenantInviteAPI.resendInvite(pendingInviteId)
+                                      : await tenantInviteAPI.createTenantInvite({ tenantId: tenant.id, email: tenant.email });
                                     if (response.success) {
                                       openSnackbar({
                                         open: true,
@@ -845,7 +823,7 @@ export default function TenantPage() {
                                         variant: 'alert',
                                         alert: { color: 'success' }
                                       });
-                                      setTenantInvites((prev) => ({ ...prev, [tenant.id]: true }));
+                                      await fetchTenant();
                                     } else {
                                       openSnackbar({
                                         open: true,
@@ -868,7 +846,7 @@ export default function TenantPage() {
                                   }
                                 }}
                               >
-                                Invite to Portal
+                                {pendingInviteId ? 'Resend invite' : 'Send invite'}
                               </Button>
                             )}
                           </Stack>

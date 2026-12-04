@@ -14,7 +14,7 @@ test('period presets produce half-open UTC boundaries', () => {
   const now = new Date('2026-08-09T18:30:00-04:00');
   assert.deepEqual(getPeriodRange('this-month', now), {
     from: '2026-08-01T00:00:00.000Z',
-    to: '2026-08-09T22:30:00.000Z'
+    to: '2026-09-01T00:00:00.000Z'
   });
   assert.deepEqual(getPeriodRange('last-month', now), {
     from: '2026-07-01T00:00:00.000Z',
@@ -22,7 +22,7 @@ test('period presets produce half-open UTC boundaries', () => {
   });
   assert.deepEqual(getPeriodRange('ytd', now), {
     from: '2026-01-01T00:00:00.000Z',
-    to: '2026-08-09T22:30:00.000Z'
+    to: '2027-01-01T00:00:00.000Z'
   });
   assert.deepEqual(getPeriodRange('last-year', now), {
     from: '2025-01-01T00:00:00.000Z',
@@ -43,14 +43,14 @@ test('custom local dates become a half-open UTC request and scope IDs stay numer
 test('invalid custom range safely falls back to this month', () => {
   const query = buildMoneyCenterQuery(new URLSearchParams('period=custom&from=bad&to=2026-08-01'), new Date('2026-08-09T00:00:00Z'));
   assert.equal(query.from, '2026-08-01T00:00:00.000Z');
-  assert.equal(query.to, '2026-08-09T00:00:00.000Z');
+  assert.equal(query.to, '2026-09-01T00:00:00.000Z');
   assert.equal(query.propertyId, undefined);
 });
 
 test('current-period range remains valid at the exact month boundary', () => {
   const range = getPeriodRange('this-month', new Date('2026-08-01T00:00:00.000Z'));
   assert.equal(range.from, '2026-08-01T00:00:00.000Z');
-  assert.equal(range.to, '2026-08-01T00:00:00.001Z');
+  assert.equal(range.to, '2026-09-01T00:00:00.000Z');
 });
 
 test('date rendering never throws for missing or invalid API dates', () => {
