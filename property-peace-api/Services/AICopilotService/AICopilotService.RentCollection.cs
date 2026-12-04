@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Dtos.Payment;
+using brownstone_hub_api.Dtos.Property;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.Payments;
 using brownstone_hub_api.Services.WrenActions;
@@ -81,9 +82,15 @@ public partial class AICopilotService
 
         var overdue = records.Where(record => record.RentDueIsOverdue &&
             (!scope.PropertyId.HasValue || record.PropertyId == scope.PropertyId.Value)).ToList();
+        string? propertyLabel = null;
+        if (!includeContacts && scope.PropertyId is { } scopedPropertyId)
+        {
+            var property = await ReadablePropertyViews(organizationId, scopedPropertyId).SingleOrDefaultAsync(cancellationToken);
+            propertyLabel = OverdueRentPropertyLabel(property) ?? "This property";
+        }
         var (answer, displayValues) = includeContacts
             ? BuildOverdueTenantResponse(overdue)
-            : BuildOverdueRentResponse(overdue, includeTenantNames);
+            : BuildOverdueRentResponse(overdue, includeTenantNames, propertyLabel);
         var focus = !conversation.PropertyId.HasValue && (scope.PropertyId.HasValue || question != null && AsksAboutPortfolio(question))
             ? new PropertyFocus(scope.PropertyId) : null;
         return await PersistAssistantResponseAsync(operation, conversation, userMessage, answer, isFirstTurn,
@@ -208,6 +215,9 @@ public partial class AICopilotService
     private Task<bool> IsRentPropertyAvailableAsync(long organizationId, long propertyId, CancellationToken cancellationToken) =>
         _dataContext.Properties.AsNoTracking().AnyAsync(property => property.Id == propertyId && property.OrganizationId == organizationId &&
             !property.IsDeleted, cancellationToken);
+
+    private static string? OverdueRentPropertyLabel(LoadPropertyDto? property) =>
+        SafeMaintenanceLabel(property?.Name, allowAddress: true) ?? SafeMaintenanceLabel(property?.StreetAddress, allowAddress: true);
 
     private static OverdueRentReceipt? ReadOverdueRentReceipt(string? json)
     {

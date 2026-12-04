@@ -2,10 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createAICenterScopeGuard,
+  getAICenterTenantCount,
   isAICenterRuntimeReady,
   isAICenterScopeEligible,
   makeAICenterScope
 } from './aiCenterScope.js';
+
+test('AI Center uses the workspace tenant count independently of the operational tenant list', () => {
+  assert.equal(getAICenterTenantCount({ tenantCount: 6, tenants: [{}, {}, {}] }), 6);
+  assert.equal(getAICenterTenantCount({ TenantCount: 0, Tenants: [] }), 0);
+  assert.equal(getAICenterTenantCount({ tenants: [{}, {}, {}] }), null);
+});
 
 test('AI Center rejects an organization A completion after switching the same user to organization B', () => {
   const guard = createAICenterScopeGuard();

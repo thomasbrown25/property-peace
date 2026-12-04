@@ -26,6 +26,26 @@ test('an amount-only edit omits the original payment timestamp', () => {
   });
 });
 
+test('the saved payment replaces its ledger values without losing its scope or tenant details', () => {
+  const payment = { Id: 17, PropertyId: 12, UnitId: 3, TenantName: 'Ada Tenant', Amount: 1000,
+    PaymentDate: '2026-12-04T09:15:27', Method: 'Check', Reference: 'Old', FeeName: 'Lease fee' };
+  const otherPayments = Array.from({ length: 18 }, (_, index) => ({ id: index + 100, propertyId: 12, unitId: 3,
+    amount: 1000, paymentDate: '2026-12-01' }));
+  const saved = { id: 17, amount: 1005, paymentDate: '2026-12-04T09:15:27', reference: '', tenantName: null, feeName: null };
+  const updated = paymentsTab.applySavedPayment([payment, ...otherPayments], saved);
+  const result = selectPaymentsPage(updated, { propertyId: 12, unitId: 3, from: '2026-12-01', to: '2027-01-01' });
+
+  assert.equal(result.totalCount, 19);
+  assert.equal(paymentsTab.getPaymentAmount(result.visiblePayments[0]), 1005);
+  assert.equal(paymentsTab.getPaymentTitle(result.visiblePayments[0]), 'Ada Tenant');
+  assert.equal(paymentsTab.getPaymentMethod(result.visiblePayments[0]), 'Check');
+  assert.equal(result.visiblePayments[0].FeeName, 'Lease fee');
+  assert.equal(paymentsTab.getPaymentReference(result.visiblePayments[0]), 'Rent payment');
+  assert.equal(updated[1], otherPayments[0]);
+  assert.deepEqual(paymentsTab.applySavedPayment(updated, { id: 999, amount: 50 }), updated);
+  assert.equal(paymentsTab.getPaymentType(paymentsTab.applySavedPayment(updated, { id: 17, depositId: 44 })[0]), 'deposit');
+});
+
 test('a date edit saves the selected calendar day in UTC regardless of browser timezone', () => {
   const previousTimeZone = process.env.TZ;
   process.env.TZ = 'Pacific/Auckland';

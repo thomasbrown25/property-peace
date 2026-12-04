@@ -26,14 +26,14 @@ const missing = () => { throw { response: { status: 404 } }; };
 const properties = [{ id: 1, name: 'Oak', propertyType: 'SingleFamily', units: [{ id: 8, name: 'A', lease: { id: 10 } }] }];
 const envelope = (data) => ({ data: { success: true, data } });
 const progress = { isDraft: true, canResume: true, isFinalized: false, isPeopleOnLeaseComplete: true };
-function fixture({ states = {}, documents = {}, failure } = {}) {
+function fixture({ states = {}, documents = {}, leaseDetails = {}, failure } = {}) {
   const calls = [];
   const get = async (url) => {
     calls.push(url);
     if (failure && url.includes(failure)) throw new Error('Network unavailable');
     if (url.endsWith('/all')) return envelope([10, 20, 30].map((id) => ({ id, unitId: 8, isDrafted: false })));
     const id = Number(url.match(/\d+/)[0]);
-    if (url.includes('/by-id/')) return envelope({ id, propertyId: 1, unitId: 8, tenants: [{ firstName: 'Tenant' }], startDate: '2027-01-01', isDrafted: false });
+    if (url.includes('/by-id/')) return envelope({ id, propertyId: 1, unitId: 8, tenants: [{ firstName: 'Tenant' }], startDate: '2027-01-01', isDrafted: false, ...leaseDetails[id] });
     return states[id] === null ? missing() : envelope(states[id] || { isDraft: true, canResume: true });
   };
   const doc = async (id) => documents[id] ? { success: true, data: documents[id] } : missing();
@@ -49,6 +49,38 @@ test('first supplemental save exposes documentless scheduled/historical lease, n
   assert.equal(agreementWorkspaceStatus(rows[0]), 'draft');
   assert.ok(api.calls.includes('/api/lease/property/1/all'));
   assert.ok(api.calls.includes('/api/Lease/by-id/20'));
+});
+test('current leases without agreement progress can start an agreement and do not add to agreement counts', async () => {
+  const now = new Date('2026-12-04T17:00:00Z');
+  const api = fixture({
+    states: { 10: null, 20: null, 30: progress },
+    leaseDetails: {
+      10: { isActive: true, startDate: '2026-07-01', endDate: '2027-06-30' },
+      20: { isActive: true, startDate: '2027-07-01' },
+      30: { isActive: true, startDate: '2026-07-01' }
+    }
+  });
+  const rows = await loadWorkspaceAgreements(properties, api.get, api.doc, now);
+  assert.deepEqual(rows.map((row) => row.id), [10, 30]);
+  const visible = vm.runInNewContext(productionExpression('filteredLeaseAgreements'), {
+    useMemo: (fn) => fn(), leaseAgreements: rows, agreementsOrganizationId: 1, organizationId: 1,
+    requestedPropertyId: null, selectedProperty: null, selectedUnit: null
+  });
+  assert.equal(visible.length, 2);
+  const metrics = vm.runInNewContext(productionExpression('leaseAgreementsMetrics'), {
+    useMemo: (fn) => fn(), filteredLeaseAgreements: visible
+  });
+  assert.equal(metrics.missing, 1);
+  assert.equal(metrics.total, 1);
+  assert.equal(metrics.active, 1);
+  assert.equal(metrics.awaitingSignature, 0);
+  assert.equal(agreementWorkspaceStatus(visible[0]), 'incomplete');
+  let destination;
+  const openBuilder = vm.runInNewContext(productionExpression('handleViewLeaseFromAgreement'), {
+    URLSearchParams, navigate: (url) => { destination = url; }
+  });
+  openBuilder(visible[0]);
+  assert.equal(destination, '/landlord/leases/build-lease-agreement?leaseId=10&propertyId=1&unitId=8');
 });
 test('finalized and signed documents remain documents despite legacy draft and step flags', async () => {
   const api = fixture({ states: { 10: { ...progress, isFinalized: true }, 20: { ...progress, isDraft: false, canResume: false }, 30: null }, documents: { 10: { blobUrl: 'final' }, 20: { blobUrl: 'signed' }, 30: { blobUrl: 'legacy' } } });

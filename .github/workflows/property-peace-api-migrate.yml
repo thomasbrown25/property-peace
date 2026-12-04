@@ -197,10 +197,14 @@ jobs:
                 -ContentType 'application/octet-stream' `
                 -InFile $runCommandPath | Out-Null
 
+              # Use explicit API headers so Kudu classifies the trigger as an automation request.
               $trigger = Invoke-WebRequest `
                 -Uri "$scmBase/api/triggeredwebjobs/$jobName/run" `
                 -Method Post `
-                -Headers $headers
+                -Headers $headers `
+                -UserAgent 'PropertyPeace-GitHub-Migrations/1.0' `
+                -ContentType 'application/json' `
+                -Body '{}'
               $runLocation = [string]$trigger.Headers.Location
               if ([string]::IsNullOrWhiteSpace($runLocation)) { throw 'Triggered WebJob did not return a run location.' }
               if ($runLocation.StartsWith('/')) { $runLocation = "$scmBase$runLocation" }

@@ -30,12 +30,13 @@ import {
   normalizeFinancesTab,
   selectFinancesExportState,
   sumCollectedThisMonth,
+  updateFinancesPaymentDate,
   updateFinancesPropertyScope,
   updateFinancesActivityAccount,
   updateFinancesSearch
 } from 'utils/finances';
 import { buildExpenseHookFilters, maskExpenseMetricsAvailability } from 'utils/expensesTab';
-import { buildFinancesPaymentRequestScope, maskPaymentMetricsAvailability } from 'utils/paymentsTab';
+import { buildFinancesPaymentRequestScope, formatPaymentDate, getAdjacentPaymentDates, maskPaymentMetricsAvailability } from 'utils/paymentsTab';
 
 const FINANCES_TAB_LABELS = [
   ['review', 'Needs review'],
@@ -86,6 +87,10 @@ export default function FinancesPage() {
   const selectedProperty = properties?.find((property) => Number(property.id) === Number(propertyId)) || null;
   const moneyData = useFinancesMoneyData(scopedQuery, drawer.financeMutationVersion);
   const paymentsData = useFinancesPayments(propertyId, scopedQuery.unitId, drawer.financeMutationVersion);
+  const handlePaymentSaved = (savedPayment) => {
+    paymentsData.applyEdit(savedPayment);
+    drawer.notifyFinanceMutation();
+  };
   const expenseFilters = useMemo(() => buildExpenseHookFilters({
     propertyId,
         unitId: scopedQuery.unitId,
@@ -131,6 +136,10 @@ export default function FinancesPage() {
     !paymentsData.loading && !paymentsScopeChanged && paymentsData.available
   ), [expensesData.available, moneyData.loading, moneyData.overview, moneyScopeChanged, paymentsData.available, paymentsData.loading, paymentsScopeChanged]);
   const customRangeValid = ISO_DATE.test(customFrom) && ISO_DATE.test(customTo) && customFrom <= customTo;
+  const adjacentPaymentDates = useMemo(() => getAdjacentPaymentDates(paymentsData.payments, scopedQuery), [paymentsData.payments, scopedQuery]);
+  const showPaymentPeriodNotice = (activeTab === 'activity' || activeTab === 'payments') &&
+    paymentsData.available && !paymentsScopeChanged && (period !== 'custom' || customRangeValid) &&
+    (adjacentPaymentDates.earlier || adjacentPaymentDates.later);
   const exportRegistrationKey = `${location.key}:${activeTab}`;
   const [exportRegistration, setExportRegistration] = useState(null);
   const [selectedFinanceItem, setSelectedFinanceItem] = useState(null);
@@ -265,6 +274,24 @@ export default function FinancesPage() {
             </Alert>
           )}
 
+          {showPaymentPeriodNotice && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                <span>There are recorded payments outside this period.</span>
+                {[adjacentPaymentDates.earlier, adjacentPaymentDates.later].filter(Boolean).map((date) => (
+                  <Button
+                    key={date}
+                    size="small"
+                    color="inherit"
+                    onClick={() => setSearchParams(updateFinancesPaymentDate(searchParams, date), { replace: true })}
+                  >
+                    View payments on {formatPaymentDate(date)}
+                  </Button>
+                ))}
+              </Stack>
+            </Alert>
+          )}
+
           {!pageLoading && (
             <FinancesMetrics
               overview={metricsOverview}
@@ -352,11 +379,14 @@ export default function FinancesPage() {
                       sharedTo={scopedQuery.to}
                       mutationVersion={drawer.financeMutationVersion}
                       onMutation={drawer.notifyFinanceMutation}
+                      onPaymentSaved={handlePaymentSaved}
                       registrationKey={exportRegistrationKey}
                       registerExport={registerExport}
                       payments={paymentsData.payments}
-                      loading={paymentsData.loading || paymentsScopeChanged}
-                      error={paymentsData.error}
+                      hasPaymentsSnapshot={paymentsData.hasPaymentsSnapshot}
+                      loading={(paymentsData.loading || paymentsScopeChanged) && !paymentsData.hasPaymentsSnapshot}
+                      refreshing={(paymentsData.loading || paymentsScopeChanged) && paymentsData.hasPaymentsSnapshot}
+                      error={paymentsScopeChanged ? '' : paymentsData.error}
                       onRetry={paymentsData.retry}
                     />
                   )}

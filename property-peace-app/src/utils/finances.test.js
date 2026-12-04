@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as financesModel from './finances.js';
+import * as paymentLedger from './paymentsTab.js';
 import { selectPaymentsPage } from './paymentsTab.js';
 import {
   normalizeFinancesTab, updateFinancesSearch, buildFinancesMoneyQuery,
@@ -47,6 +48,29 @@ test('current Finances periods include payments dated later today and later in t
     assert.equal(query.to, '2027-01-01T00:00:00.000Z');
   }
   assert.equal(sumCollectedThisMonth(payments, now, 12, 3), 1050);
+});
+
+test('Finances can reveal a January 1 advance payment excluded from This year', () => {
+  const now = new Date('2026-12-04T14:00:00Z');
+  const search = new URLSearchParams('propertyId=12&unitId=3&tab=payments&paymentView=stripe');
+  const scope = buildFinancesMoneyQuery(search, now);
+  const advance = { id: 4, propertyId: 12, unitId: 3, amount: 25, paymentDate: '2027-01-01T00:00:00' };
+  const payments = [
+    advance,
+    { ...advance, id: 5, paymentDate: '2027-02-01' },
+    { ...advance, id: 6, paymentDate: '2026-01-01' },
+    { ...advance, id: 7, unitId: 4, paymentDate: '2025-12-31' },
+    { ...advance, id: 8, paymentDate: '2025-12-29' },
+    { ...advance, id: 9, paymentDate: '2025-12-30' },
+    { ...advance, id: 10, paymentDate: 'invalid' }
+  ];
+
+  assert.deepEqual(paymentLedger.getAdjacentPaymentDates(payments, scope), { earlier: '2025-12-30', later: '2027-01-01' });
+  assert.ok(!selectPaymentsPage(payments, scope).visiblePayments.includes(advance));
+  const next = financesModel.updateFinancesPaymentDate(search, '2027-01-01');
+  assert.equal(next.toString(), 'propertyId=12&unitId=3&tab=payments&period=custom&from=2027-01-01&to=2027-01-01');
+  assert.deepEqual(selectPaymentsPage(payments, buildFinancesMoneyQuery(next, now)).visiblePayments, [advance]);
+  assert.deepEqual(paymentLedger.getAdjacentPaymentDates([payments[3], payments[6]], scope), { earlier: null, later: null });
 });
 
 test('matching property hydration preserves the existing unit scope', () => {

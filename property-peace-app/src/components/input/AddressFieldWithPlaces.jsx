@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { TextField, Popper, Paper, List, ListItemButton, Typography, CircularProgress } from '@mui/material';
 import usePlacesSuggestions from 'hooks/usePlacesSuggestions';
+import { parseGoogleAddressComponents } from 'utils/googleAddress.mjs';
 
 export default function AddressFieldWithPlaces({
   formik,
@@ -52,76 +53,6 @@ export default function AddressFieldWithPlaces({
     handleBlur(e);
     setFieldValue(name, value);
     setTimeout(() => setOpen(false), 120);
-  };
-
-  // Helper function to extract address components
-  const parseAddressComponents = (addressComponents) => {
-    if (!addressComponents) return { streetAddress: '', city: '', state: '', zipCode: '' };
-
-    // Handle both array and array-like objects
-    const components = Array.isArray(addressComponents) 
-      ? addressComponents 
-      : Array.from(addressComponents || []);
-
-    if (components.length === 0) return { streetAddress: '', city: '', state: '', zipCode: '' };
-
-    let streetNumber = '';
-    let route = '';
-    let city = '';
-    let state = '';
-    let zipCode = '';
-
-    for (const component of components) {
-      if (!component) continue;
-
-      // Get types - handle both array and array-like
-      let types = [];
-      if (Array.isArray(component.types)) {
-        types = component.types;
-      } else if (component.types && typeof component.types[Symbol.iterator] === 'function') {
-        types = Array.from(component.types);
-      }
-
-      // Handle both new API (longText/shortText) and legacy API (long_name/short_name)
-      const longText = component.longText || component.long_name || '';
-      const shortText = component.shortText || component.short_name || '';
-
-      // Check for street_number
-      if (types.includes('street_number')) {
-        if (!streetNumber) {
-          streetNumber = longText || shortText;
-        }
-      }
-      // Check for route (street name)
-      else if (types.includes('route')) {
-        if (!route) {
-          route = longText || shortText;
-        }
-      }
-      // Check for locality (city)
-      else if (types.includes('locality') || types.includes('sublocality') || types.includes('sublocality_level_1')) {
-        if (!city) {
-          city = longText || shortText;
-        }
-      }
-      // Check for administrative_area_level_1 (state)
-      else if (types.includes('administrative_area_level_1')) {
-        if (!state) {
-          state = shortText || longText; // Prefer short code for state (e.g., "CA" instead of "California")
-        }
-      }
-      // Check for postal_code (zip code)
-      else if (types.includes('postal_code')) {
-        if (!zipCode) {
-          zipCode = longText || shortText;
-        }
-      }
-    }
-
-    // Build street address from street number and route
-    const streetAddress = [streetNumber, route].filter(Boolean).join(' ').trim();
-
-    return { streetAddress, city, state, zipCode };
   };
 
   const handleSelect = async (s) => {
@@ -193,8 +124,8 @@ export default function AddressFieldWithPlaces({
 
       }
 
-      if (addressComponents) {
-        const { streetAddress: extractedStreetAddress, city, state, zipCode } = parseAddressComponents(addressComponents);
+      if (addressComponents || formatted) {
+        const { streetAddress: extractedStreetAddress, city, state, zipCode } = parseGoogleAddressComponents(addressComponents, formatted);
         
         // Set the street address (just street number + route, no city/state/zip)
         if (extractedStreetAddress) {

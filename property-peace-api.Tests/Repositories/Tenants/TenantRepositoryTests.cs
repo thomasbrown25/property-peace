@@ -141,6 +141,21 @@ namespace brownstone_hub_api.Tests.Repositories.Tenants
         }
 
         [Fact]
+        public async Task GetTenantCountByOrganizationId_ExcludesDeletedAndOtherOrganizationTenants()
+        {
+            _context.Tenants.AddRange(
+                new Tenant { Id = 11, Firstname = "Active", Lastname = "One", OrganizationId = 10 },
+                new Tenant { Id = 12, Firstname = "Active", Lastname = "Two", OrganizationId = 10 },
+                new Tenant { Id = 13, Firstname = "Deleted", Lastname = "Tenant", OrganizationId = 10, IsDeleted = true },
+                new Tenant { Id = 14, Firstname = "Other", Lastname = "Organization", OrganizationId = 20 });
+            await _context.SaveChangesAsync();
+
+            var count = await _repo.GetTenantCountByOrganizationId(10);
+
+            count.Should().Be(2);
+        }
+
+        [Fact]
         public async Task PortalInviteStatus_UsesLatestPendingInviteForCurrentEmailAndOrganization()
         {
             var tenant = new Tenant

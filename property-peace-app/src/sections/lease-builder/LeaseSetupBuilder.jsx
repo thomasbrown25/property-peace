@@ -5,6 +5,7 @@ import { Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, 
   Divider, FormControlLabel, Grid, List, ListItemButton, ListItemText, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { CheckCircleOutlined, DollarOutlined, FileTextOutlined, TeamOutlined } from '@ant-design/icons';
 import MainCard from 'components/MainCard';
+import CalendarDateInput from 'components/input/CalendarDateInput';
 import RentEstimateCard from 'components/RentEstimateCard';
 import ConfigureLateFeesModal from 'components/dialogs/ConfigureLateFeesModal';
 import useFetchProperties from 'hooks/useFetchProperties';
@@ -13,7 +14,7 @@ import { useOrganization } from 'contexts/OrganizationContext';
 import axiosServices from 'utils/axios';
 import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { rentalMode } from 'utils/rentalMode';
-import { leaseTermError } from 'utils/successorLease.mjs';
+import { calendarDate, leaseTermError } from 'utils/successorLease.mjs';
 import { calculateProratedRent } from 'utils/leaseDraft';
 import { addOrUpdateLease, addTenantToLease, removeTenantFromLease } from 'api/lease';
 import TenantSelector from './TenantSelector';
@@ -105,14 +106,17 @@ export default function LeaseSetupBuilder({ leaseId, initialPropertyId, initialU
     {values[key].map((row, index) => key === 'fees' && row.isLateFee ? null : <MainCard key={index} contentSX={{ p: 2 }}>
       <Stack spacing={2}>
         <Grid container spacing={2}>
-          {(person ? Object.keys(emptyPerson) : ['name', 'amount', 'dueDate']).map((name) => <Grid key={name} size={{ xs: 12, sm: 6 }}>
-            <TextField fullWidth label={labels[name] || ({ name: 'Name', amount: 'Amount', dueDate: 'Due date' })[name]}
-              type={name === 'amount' ? 'number' : name === 'dueDate' ? 'date' : name === 'email' ? 'email' : 'text'}
-              InputLabelProps={name === 'dueDate' ? { shrink: true } : undefined}
-              inputProps={name === 'amount' ? { min: 0, step: '0.01' } : undefined}
-              value={name === 'dueDate' ? (row[name] || '').slice(0, 10) : row[name] ?? ''}
-              onChange={(event) => change(key, values[key].map((item, i) => i === index ? { ...item, [name]: event.target.value } : item))} />
-          </Grid>)}
+          {(person ? Object.keys(emptyPerson) : ['name', 'amount', 'dueDate']).map((name) => {
+            const update = (value) => change(key, values[key].map((item, i) => i === index ? { ...item, [name]: value } : item));
+            return <Grid key={name} size={{ xs: 12, sm: 6 }}>
+              {name === 'dueDate'
+                ? <CalendarDateInput label="Due date" value={(row.dueDate || '').slice(0, 10)} onChange={update} />
+                : <TextField fullWidth label={labels[name] || ({ name: 'Name', amount: 'Amount' })[name]}
+                  type={name === 'amount' ? 'number' : name === 'email' ? 'email' : 'text'}
+                  inputProps={name === 'amount' ? { min: 0, step: '0.01' } : undefined}
+                  value={row[name] ?? ''} onChange={(event) => update(event.target.value)} />}
+            </Grid>;
+          })}
         </Grid>
         <Button color="error" sx={{ alignSelf: 'flex-start' }} onClick={() => change(key, values[key].filter((_, i) => i !== index))}>Remove {person ? 'person' : 'charge'}</Button>
       </Stack>
@@ -146,6 +150,7 @@ export default function LeaseSetupBuilder({ leaseId, initialPropertyId, initialU
     if (values.proratedRentDue && values.proratedRentAmount === '') return 'Enter the prorated rent amount.';
     for (const item of [...values.fees, ...values.leaseDeposits]) {
       if (!item.name?.trim() || item.amount === '' || !Number.isFinite(Number(item.amount)) || Number(item.amount) < 0) return 'Each fee and deposit needs a name and valid amount.';
+      if (item.dueDate && !calendarDate(item.dueDate)) return 'Enter a valid due date for each fee and deposit.';
     }
     if (specificsOnly === 'rent') return null;
     if (!values.addTenantsLater && !tenants.length) return 'Select at least one tenant or choose Add tenants later.';
@@ -228,9 +233,9 @@ export default function LeaseSetupBuilder({ leaseId, initialPropertyId, initialU
                 {unit && rentalMode(unit) === 'shortTerm' && <Alert severity="warning">Short-term units use stays, not leases.</Alert>}
                 {field('name', 'Lease nickname (optional)')}
                 {field('termType', 'Lease term', { select: true, children: [<MenuItem key="fixed" value="fixed">Fixed term</MenuItem>, <MenuItem key="monthly" value="monthly">Month-to-month</MenuItem>] })}
-                {field('startDate', 'Start date', { type: 'date', InputLabelProps: { shrink: true }, required: true })}
+                <CalendarDateInput label="Start date" value={values.startDate} onChange={(value) => change('startDate', value)} required />
                 {values.termType === 'fixed' && <>
-                  {field('endDate', 'End date', { type: 'date', InputLabelProps: { shrink: true }, required: true })}
+                  <CalendarDateInput label="End date" value={values.endDate} onChange={(value) => change('endDate', value)} required />
                   {toggle('autoRenewLease', 'Automatically renew at the end of the term')}
                   {values.autoRenewLease && <>
                     {field('autoRenewLeaseLength', 'Renewal term (months; -1 for month-to-month)', { type: 'number' })}

@@ -7,6 +7,7 @@ import { displayStatus, isClosedStatus } from '../../features/maintenance/mainte
 import { useAppTheme } from '../../theme/AppTheme';
 import LandlordPageHeader from '../../components/LandlordPageHeader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { dedupeMaintenanceRequests } from '../../features/maintenance/propertyMaintenanceScope';
 
 const value = (item: any, key: string) => item?.[key] ?? item?.[key[0].toUpperCase() + key.slice(1)];
 
@@ -25,7 +26,7 @@ export default function TenantMaintenanceScreen() {
   const load = useCallback(async () => {
     try {
       setError('');
-      setItems(tab === 'current' ? await MaintenanceAPI.getCurrent(true) : await MaintenanceAPI.getHistory(true));
+      setItems(dedupeMaintenanceRequests(tab === 'current' ? await MaintenanceAPI.getCurrent(true) : await MaintenanceAPI.getHistory(true)));
     } catch (e: any) {
       setItems([]);
       setError(e?.detail || e?.message || 'Maintenance could not be loaded.');

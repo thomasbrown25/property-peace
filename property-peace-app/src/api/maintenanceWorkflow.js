@@ -2,6 +2,18 @@ import axiosServices from 'utils/axios';
 
 const ROOT = '/api/maintenance-requests';
 const data = (response) => response?.data?.data ?? response?.data;
+const uniqueRequests = (requests) => {
+  if (!Array.isArray(requests)) return requests;
+  const seen = new Set();
+  return requests.filter((request) => {
+    const id = request?.id ?? request?.Id;
+    if (id == null) return true;
+    const key = String(id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
 export const newMaintenanceIdempotencyKey = () => crypto.randomUUID();
 const idempotencyHeaders = (key) => ({ 'Idempotency-Key': key || newMaintenanceIdempotencyKey() });
 const retryKeys = new Map();
@@ -25,7 +37,7 @@ export const getTenantMaintenanceLeases = () =>
   axiosServices.get('/api/lease/tenant/my-leases', { headers: { 'X-Organization-Id': false } });
 
 export const maintenanceWorkflowAPI = {
-  list: (config) => axiosServices.get(ROOT, config).then(data),
+  list: (config) => axiosServices.get(ROOT, config).then(data).then(uniqueRequests),
   create: (body, key, config) => post(ROOT, body, key, config),
   get: (id) => axiosServices.get(`${ROOT}/${id}`).then(data),
   acknowledge: (id, key) => post(`${ROOT}/${id}/acknowledge`, {}, key),

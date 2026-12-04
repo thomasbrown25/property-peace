@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import { currentCycleCompletionAttachmentIds, displayStatus, emergencyGuidance, extractRoles, findPendingCompletion, isClosedStatus, isEmergency, maintenanceAudience, normalizeMaintenanceMediaFileName, SAFE_STEPS, validateMaintenanceMedia } from '../src/features/maintenance/maintenanceModel.ts';
 import { visibleMainTabsForAudience } from '../src/navigation/mainTabModel.ts';
+import { dedupeMaintenanceRequests } from '../src/features/maintenance/propertyMaintenanceScope.ts';
 
 const root=resolve(import.meta.dirname,'..');const read=(p)=>readFileSync(resolve(root,p),'utf8');
 const api=read('src/api/maintenanceAPI.ts');const nav=read('src/navigation/MainNavigator.tsx');const intake=read('src/screens/tenant/TenantMaintenanceIntakeScreen.tsx');const detail=read('src/screens/tenant/TenantMaintenanceDetailScreen.tsx');const receipt=read('src/screens/tenant/TenantMaintenanceReceiptScreen.tsx');const emergency=read('src/screens/tenant/MaintenanceEmergencyScreen.tsx');
@@ -17,6 +18,12 @@ test('canonical plural Milestone 8 API is used for all tenant maintenance reads 
  assert.doesNotMatch(api,/maintenance-request\/tenant\/(current|history)/);assert.match(api,/\/api\/Lease\/tenant\/my-leases/);
 });
 test('canonical camelCase enum values split current and history correctly',()=>{assert.equal(displayStatus('awaitingTenant'),'Awaiting your confirmation');assert.equal(displayStatus('inProgress'),'In Progress');assert.equal(isClosedStatus('resolved'),true);assert.equal(isClosedStatus('cancelled'),true);assert.equal(isClosedStatus('assigned'),false);assert.equal(isClosedStatus('awaitingTenant'),false);});
+test('maintenance list suppresses repeated API rows for the same request without collapsing distinct reports',()=>{
+ assert.deepEqual(
+  dedupeMaintenanceRequests([{ id: 14, title: 'Leak' }, { Id: 14, title: 'Leak copy' }, { id: 15, title: 'Leak' }]).map((request) => request.id ?? request.Id),
+  [14, 15]
+ );
+});
 test('emergency routing is deterministic and independent of AI',()=>{assert.equal(isEmergency(['GasOdor']),true);assert.equal(isEmergency(['NoRunningWater']),false);assert.match(emergencyGuidance(['ActiveFire']),/Leave the building immediately/);assert.match(emergency,/Call 911/);assert.doesNotMatch(emergency,/Percy|openai|anthropic|chat completion/i);assert.match(intake,/deterministic checklist—not AI/);});
 test('media picker enforces API-compatible types, limits, previews and permissions',()=>{assert.match(model,/image\/jpeg/);assert.match(model,/video\/quicktime/);assert.match(model,/10 \* 1024 \* 1024/);assert.match(model,/100 \* 1024 \* 1024/);assert.match(intake,/validateMaintenanceMedia/);assert.match(intake,/launchImageLibraryAsync/);assert.match(intake,/launchCameraAsync/);assert.match(intake,/<Image source=/);assert.match(api,/FormData/);});
 test('tenant role detection accepts the real camelCase auth payload',()=>{assert.deepEqual(extractRoles({roles:['Tenant']}),['tenant']);assert.deepEqual(extractRoles({currentOrganizationRole:'Tenant'}),['tenant']);assert.equal(maintenanceAudience({currentOrganizationRole:'Tenant'}),'tenant');assert.match(nav,/TenantMaintenanceNavigator/);assert.deepEqual(visibleMainTabsForAudience('tenant').map((tab)=>tab.name),['Maintenance','Messages','Settings']);});

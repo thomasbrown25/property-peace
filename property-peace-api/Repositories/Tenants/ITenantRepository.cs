@@ -14,6 +14,7 @@ namespace brownstone_hub_api.Repositories.Tenants
         Task<LoadTenantDto> GetTenantById(long id, long organizationId);
         Task<List<LoadTenantDto>> GetAllTenantsByLandlord(long landlordId);
         Task<List<LoadTenantDto>> GetAllTenantsByOrganizationId(long organizationId);
+        Task<int> GetTenantCountByOrganizationId(long organizationId);
         Task<LoadTenantDto> DeleteTenant(long id);
         Task<int> DeleteTenantsByPropertyId(long propertyId);
         Task<bool> TenantEmailExists(string email);

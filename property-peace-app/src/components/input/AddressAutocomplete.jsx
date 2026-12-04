@@ -2,36 +2,7 @@ import { useRef, useState, useCallback, useEffect } from 'react';
 import PropTypes from 'prop-types';
 import { Box, TextField, Popper, Paper, List, ListItemButton, Typography, CircularProgress, InputLabel } from '@mui/material';
 import usePlacesSuggestions from 'hooks/usePlacesSuggestions';
-
-function parseAddressComponents(addressComponents) {
-  if (!addressComponents) return { streetAddress: '', city: '', state: '', zipCode: '' };
-  const components = Array.isArray(addressComponents) ? addressComponents : Array.from(addressComponents || []);
-  if (components.length === 0) return { streetAddress: '', city: '', state: '', zipCode: '' };
-
-  let streetNumber = '';
-  let route = '';
-  let city = '';
-  let state = '';
-  let zipCode = '';
-
-  for (const component of components) {
-    if (!component) continue;
-    let types = [];
-    if (Array.isArray(component.types)) types = component.types;
-    else if (component.types && typeof component.types[Symbol.iterator] === 'function') types = Array.from(component.types);
-    const longText = component.longText || component.long_name || '';
-    const shortText = component.shortText || component.short_name || '';
-
-    if (types.includes('street_number')) { if (!streetNumber) streetNumber = longText || shortText; }
-    else if (types.includes('route')) { if (!route) route = longText || shortText; }
-    else if (types.includes('locality') || types.includes('sublocality') || types.includes('sublocality_level_1')) { if (!city) city = longText || shortText; }
-    else if (types.includes('administrative_area_level_1')) { if (!state) state = shortText || longText; }
-    else if (types.includes('postal_code')) { if (!zipCode) zipCode = longText || shortText; }
-  }
-
-  const streetAddress = [streetNumber, route].filter(Boolean).join(' ').trim();
-  return { streetAddress, city, state, zipCode };
-}
+import { parseGoogleAddressComponents } from 'utils/googleAddress.mjs';
 
 export default function AddressAutocomplete({
   value = '',
@@ -86,8 +57,8 @@ export default function AddressAutocomplete({
         return;
       }
       const addressComponents = place.addressComponents ?? place.address_components;
-      if (addressComponents) {
-        const parsed = parseAddressComponents(addressComponents);
+      if (addressComponents || place.formattedAddress) {
+        const parsed = parseGoogleAddressComponents(addressComponents, place.formattedAddress || labelText);
         const street = parsed.streetAddress || labelText;
         onChange?.(street);
         setValue(street);

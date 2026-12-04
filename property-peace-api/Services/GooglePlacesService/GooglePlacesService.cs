@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using brownstone_hub_api.Config;
 using brownstone_hub_api.Dtos.GooglePlaces;
 using Microsoft.Extensions.Options;
@@ -165,14 +166,35 @@ public sealed class GooglePlacesService(
         var route = LongText(components, "route");
         var street = string.Join(' ', new[] { streetNumber, route }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (string.IsNullOrWhiteSpace(streetNumber) || string.IsNullOrWhiteSpace(route))
+            street = StreetFromFormattedAddress(response.FormattedAddress) ?? street;
         var city = FirstLongText(components, "locality", "postal_town", "sublocality", "sublocality_level_1", "administrative_area_level_2");
         var zip = LongText(components, "postal_code");
         var suffix = LongText(components, "postal_code_suffix");
         if (zip.Length > 0 && suffix.Length > 0) zip += "-" + suffix;
+        if (zip.Length == 0) zip = ZipFromFormattedAddress(response.FormattedAddress);
 
         return new GooglePlaceDetailsDto(placeId, response.FormattedAddress ?? string.Empty, street, city,
             ShortText(components, "administrative_area_level_1"), zip,
             response.Location?.Latitude, response.Location?.Longitude);
+    }
+
+    private static string? StreetFromFormattedAddress(string? formattedAddress)
+    {
+        var street = formattedAddress?.Split(',', 2)[0].Trim();
+        return string.IsNullOrWhiteSpace(street) ? null : street;
+    }
+
+    private static string ZipFromFormattedAddress(string? formattedAddress)
+    {
+        if (string.IsNullOrWhiteSpace(formattedAddress)) return string.Empty;
+        var zip = string.Empty;
+        foreach (var segment in formattedAddress.Split(',').Skip(1))
+        {
+            var match = Regex.Match(segment, @"\b\d{5}(?:-\d{4})?\b");
+            if (match.Success) zip = match.Value;
+        }
+        return zip;
     }
 
     private static string LongText(IEnumerable<GoogleAddressComponent> components, string type) =>

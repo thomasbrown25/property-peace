@@ -131,6 +131,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 // Fetch all data sequentially to avoid DbContext threading issues
                 // DbContext is not thread-safe, so parallel operations on the same instance will fail
                 var properties = await _propertyRepository.GetPropertiesByOrganizationId(organizationId);
+                var tenantCount = await _tenantRepository.GetTenantCountByOrganizationId(organizationId);
                 var leases = await _leaseRepository.GetLeasesByOrganizationId(organizationId, true);
                 var payments = await _paymentRepository.GetLifetimeRentPaymentsByOrganizationId(organizationId);
                 var maintenanceRequests = await _maintenanceRequestRepository.GetCurrentMaintenanceByOrganizationId(organizationId);
@@ -156,6 +157,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 {
                     Properties = BuildPropertySummaries(properties ?? []),
                     Tenants = BuildTenantSummaries(leases ?? [], payments ?? []),
+                    TenantCount = tenantCount,
                     RentStatus = BuildRentStatus(leases ?? [], payments ?? [], activeSuppressions),
                     MaintenanceRequests = BuildMaintenanceSummaries(maintenanceRequests ?? []),
                     Applications = BuildApplicationSummaries(applications ?? []),

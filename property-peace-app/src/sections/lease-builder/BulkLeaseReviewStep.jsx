@@ -27,6 +27,7 @@ import { openSnackbar } from 'api/snackbar';
 import store from '../../store';
 import { formatCurrency } from 'utils/formatters';
 import { getActiveOrganizationId } from 'utils/impersonationSession';
+import { calendarLeaseMonths } from 'utils/leaseTermProgress';
 
 // ==============================|| BULK LEASE REVIEW STEP ||============================== //
 
@@ -63,15 +64,7 @@ export default function BulkLeaseReviewStep({ selectedUnits, onComplete, onError
   };
 
   const calculateLeaseLength = (startDate, endDate) => {
-    if (!startDate || !endDate) return 0;
-    try {
-      const start = new Date(startDate);
-      const end = new Date(endDate);
-      const monthsDiff = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
-      return monthsDiff || 12;
-    } catch {
-      return 12;
-    }
+    return calendarLeaseMonths(startDate, endDate) || 12;
   };
 
   const handleCreateLeases = async () => {
@@ -109,7 +102,7 @@ export default function BulkLeaseReviewStep({ selectedUnits, onComplete, onError
           DepositAmount: unit.leaseTerms.securityDeposit || 0,
           RentDueDay: unit.leaseTerms.rentDueDay || 1,
           RentFrequency: 'Monthly',
-          LeaseLength: monthsDiff || 12,
+          LeaseLength: monthsDiff,
           CustomDateSelected: true,
           IsActive: true,
           MarkPastPaymentsAsPaid: unit.leaseTerms.markPastPaymentsAsPaid || false,

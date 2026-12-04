@@ -655,7 +655,8 @@ export default function LeaseDetailView({
                 {propertyDisplay || 'Property'}{propertyAddress ? ` · ${propertyAddress}` : ''}
               </Typography>
               <Typography variant="body2" sx={{ color: 'common.white', opacity: 0.9, mt: 0.4 }}>
-                {tenantFullName || 'Tenant not assigned'} · {unitDisplay ? `${unitDisplay} · ` : ''}{modeLabel(lease?.unit ?? lease?.Unit)} lease
+                {[tenantFullName || 'Tenant not assigned', unitDisplay, `${modeLabel(lease?.unit ?? lease?.Unit)} lease`]
+                  .filter(Boolean).join(' · ')}
               </Typography>
             </Box>
           </Stack>

@@ -62,10 +62,10 @@ test('shared Payments hook is the only Finances owner of the payment list endpoi
   assert.equal(occurrences(hook, /['"]\/api\/payment\/all['"]/g), 1);
   assert.match(hook, /buildFinancesPaymentRequestScope\(propertyId, unitId\)/);
   assert.match(hook, /\[propertyId, unitId, mutationVersion, retryVersion\]/);
-  assert.match(hook, /axiosServices\.get\('\/api\/payment\/all', \{ params, signal: controller\.signal \}\)/);
+  assert.match(hook, /axiosServices\.get\('\/api\/payment\/all', \{\s*params, signal: controller\.signal,/);
   assert.match(hook, /response\?\.data\?\.data/);
   assert.match(hook, /response\?\.data\?\.Data/);
-  assert.match(hook, /Array\.isArray\(data\) \? data : \[\]/);
+  assert.match(hook, /if \(!Array\.isArray\(data\)\) throw new Error/);
   assert.match(hook, /requestIdRef\.current \+= 1/);
   assert.match(hook, /if \(requestId !== requestIdRef\.current \|\| controller\.signal\.aborted\) return;/);
   assert.match(hook, /return \(\) => controller\.abort\(\);/);

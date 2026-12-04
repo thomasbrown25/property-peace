@@ -33,7 +33,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                     IsArchived = x.IsArchived,
                     LastMessagePreview = x.Messages.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
                         .Select(m => m.ResponseJson != null && m.ResponseJson.Contains("\"" + MaintenanceReceiptKey + "\"")
-                            ? "Maintenance reply" : m.Content).FirstOrDefault()
+                            ? "Maintenance reply"
+                            : m.ResponseJson != null && m.ResponseJson.Contains("\"" + OverdueRentReceiptKind + "\"")
+                                ? "Rent status reply" : m.Content).FirstOrDefault()
                 })
                 .ToListAsync(cancellationToken);
 
@@ -97,9 +99,23 @@ namespace brownstone_hub_api.Services.AICopilotService
             var hasTenantDrafts = storedMetadata.Any(stored => ReadTenantMessageDraft(stored.ResponseJson) != null);
             var canReadTenantDrafts = !hasTenantDrafts || (await AuthorizeWrenActionAsync(
                 WrenActionTypes.DraftLeaseOutreach, organizationId, userId, cancellationToken)).IsAvailable;
+            var rentReceipts = storedMetadata.Select(stored => (stored.Id, Receipt: ReadOverdueRentReceipt(stored.ResponseJson)))
+                .Where(stored => stored.Receipt != null).ToDictionary(stored => stored.Id, stored => stored.Receipt!);
+            var canReadRentHistory = rentReceipts.Count == 0 || (await AuthorizeWrenActionAsync(
+                WrenActionTypes.ReadRentPayments, organizationId, userId, cancellationToken)).IsAvailable;
+            var rentPropertyIds = rentReceipts.Values.Select(receipt => receipt.PropertyId).OfType<long>().Distinct().ToArray();
+            var rentProperties = canReadRentHistory && rentPropertyIds.Length > 0
+                ? await ReadablePropertyViews(organizationId, null).Where(property => rentPropertyIds.Contains(property.Id))
+                    .ToDictionaryAsync(property => property.Id, cancellationToken)
+                : null;
             foreach (var stored in storedMetadata)
             {
                 var message = conversation.Messages.Single(m => m.Id == stored.Id);
+                if (!canReadRentHistory && rentReceipts.ContainsKey(stored.Id))
+                {
+                    message.Content = "This rent status is no longer available to you.";
+                    continue;
+                }
                 if (!canReadTenantDrafts && ReadTenantMessageDraft(stored.ResponseJson) != null)
                 {
                     message.Content = "This tenant message draft is no longer available to you.";
@@ -133,6 +149,9 @@ namespace brownstone_hub_api.Services.AICopilotService
             {
                 IEnumerable<string?>? allowedDisplayValues = maintenanceEvidence.GetValueOrDefault(message.Id) != null
                     ? maintenanceDisplayValues : null;
+                if (message.Role == "assistant" && rentReceipts.GetValueOrDefault(message.Id)?.PropertyId is { } rentPropertyId &&
+                    OverdueRentPropertyLabel(rentProperties?.GetValueOrDefault(rentPropertyId)) is { } rentPropertyLabel)
+                    allowedDisplayValues = (allowedDisplayValues ?? []).Append(rentPropertyLabel);
                 if (message.TenantMessageDraft is { } tenantDraft)
                     allowedDisplayValues = (allowedDisplayValues ?? []).Append(tenantDraft.RecipientName);
                 if (message.PendingConfirmation is { } draft && draftDisplays.TryGetValue(draft.Id, out var display))

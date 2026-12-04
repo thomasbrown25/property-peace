@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
-import { leaseTermError } from '../../utils/successorLease.mjs';
+import { calendarDate, leaseTermError } from '../../utils/successorLease.mjs';
 import { setupDefaults, setupId, readSetup } from './leaseSetup.mjs';
 
 const require = createRequire(import.meta.url);
@@ -19,7 +19,7 @@ const productionFunction = (name, context) => {
 function fixture(overrides = {}) {
   const values = { ...setupDefaults(), startDate: '2027-01-01', endDate: '2027-12-31', ...overrides };
   return productionFunction('validate', { canManage: true, property: { id: 1 }, unit: { id: 2 }, values,
-    existing: null, setupId, readSetup, rentalMode: () => 'longTerm', leaseTermError, tenants: [] });
+    existing: null, setupId, readSetup, rentalMode: () => 'longTerm', calendarDate, leaseTermError, tenants: [] });
 }
 
 test('specifics can complete without rent or people, while final save still validates them', () => {
@@ -35,6 +35,20 @@ test('incomplete dates, invalid terms, and invalid renewal fields cannot complet
   assert.match(fixture({ autoRenewLease: true, autoRenewLeaseLength: 0 })(true), /renewal term/);
   assert.match(fixture({ autoRenewLease: true, autoRenewRentIncrement: true, autoRenewRentIncrementValue: '' })(true), /renewal rent increase/);
   assert.equal(fixture({ termType: 'monthly', endDate: '' })(true), null);
+});
+
+test('typed lease dates must be complete and valid before continuing', () => {
+  assert.equal(fixture({ startDate: '2027-02-' })(true), 'Enter a valid start date.');
+  assert.equal(fixture({ endDate: '2027-02-29' })(true), 'Enter a valid end date.');
+  assert.equal(fixture({ startDate: '2027-02-18', endDate: '2028-02-29' })(true), null);
+});
+
+test('typed fee and deposit dates cannot save incomplete or impossible calendar dates', () => {
+  const fee = { name: 'Key fee', amount: 10, dueDate: '2027-02-' };
+  const deposit = { name: 'Key deposit', amount: 10, dueDate: '2027-02-29' };
+  assert.equal(fixture({ rentAmount: 1200, fees: [fee] })('rent'), 'Enter a valid due date for each fee and deposit.');
+  assert.equal(fixture({ rentAmount: 1200, leaseDeposits: [deposit] })('rent'), 'Enter a valid due date for each fee and deposit.');
+  assert.equal(fixture({ rentAmount: 1200, fees: [{ ...fee, dueDate: '2027-02-28' }] })('rent'), null);
 });
 
 test('Continue validates specifics and rent before marking only the current step complete', () => {

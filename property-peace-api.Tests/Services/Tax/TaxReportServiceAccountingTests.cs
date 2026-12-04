@@ -15,22 +15,37 @@ namespace brownstone_hub_api.Tests.Services.Tax;
 public sealed class TaxReportServiceAccountingTests
 {
     [Fact]
-    public async Task CurrentTaxYear_ExcludesFutureDatedPayments()
+    public async Task CurrentTaxYear_MatchesFinancesThisYearRangeIncludingFutureDatedPayments()
     {
-        var now = new DateTimeOffset(2025, 6, 15, 12, 0, 0, TimeSpan.Zero);
-        var recordedPayment = Payment(1, 18_125m, "Completed");
-        recordedPayment.PaymentDate = now.AddDays(-1).UtcDateTime;
-        var currentInstantPayment = Payment(2, 700m, "Completed");
-        currentInstantPayment.PaymentDate = now.UtcDateTime;
-        var futureDatedPayment = Payment(3, 1_050m, "Completed");
-        futureDatedPayment.PaymentDate = now.AddDays(1).UtcDateTime;
-        var payments = PaymentRepository([recordedPayment, currentInstantPayment, futureDatedPayment]);
+        // Use a reporting year that is always in the future so restoring a current-instant cap
+        // cannot be masked by the test runner's actual date.
+        var year = DateTime.UtcNow.Year + 1;
+        var now = new DateTimeOffset(year, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var recordedPayment = Payment(1, 17_125m, "Completed");
+        recordedPayment.PaymentDate = new DateTime(year, 1, 15, 0, 0, 0, DateTimeKind.Utc);
+        var firstTestRentReceipt = Payment(2, 700m, "Completed");
+        firstTestRentReceipt.PaymentDate = now.UtcDateTime;
+        var secondTestRentReceipt = Payment(3, 1_355m, "Completed");
+        secondTestRentReceipt.PaymentDate = now.AddDays(1).UtcDateTime;
+        var nextYearPayment = Payment(4, 900m, "Completed");
+        nextYearPayment.PaymentDate = new DateTime(year + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var payments = PaymentRepository([recordedPayment, firstTestRentReceipt, secondTestRentReceipt, nextYearPayment]);
 
-        var report = (await Service(ExpenseRepository([]), payments, new FixedTimeProvider(now))
-            .GetTaxYearReport(71, 2025)).Data!;
+        var source = PaymentSource(payments);
+        var records = await ProjectPayments(payments.Object, 71);
+        source.Setup(x => x.LoadAsync(71, It.IsAny<MoneyCenterQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MoneyCenterOperationalData([new(10, "Oak")], [], [], records, [], [], []));
 
-        report.TotalIncome.Should().Be(18_125m,
-            "the current-year tax total uses the same exclusive current-instant upper bound as Finances year-to-date");
+        var report = (await Service(ExpenseRepository([]), source)
+            .GetTaxYearReport(71, year)).Data!;
+        var finances = await new MoneyCenterService(source.Object, new FixedTimeProvider(now)).GetOverviewAsync(71,
+            new MoneyCenterQuery(new DateTimeOffset(year, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(year + 1, 1, 1, 0, 0, 0, TimeSpan.Zero), null, null), CancellationToken.None);
+
+        report.TotalIncome.Should().Be(19_180m,
+            "the $2,055 test rent receipts are finalized inside This year's complete calendar range");
+        report.TotalIncome.Should().Be(finances.CameIn,
+            "Tax Center and Finances use the same cash-basis payment source and [Jan 1, Jan 1 next year) range");
     }
 
     [Fact]
@@ -153,9 +168,11 @@ public sealed class TaxReportServiceAccountingTests
         return repository;
     }
 
-    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IPaymentRepository> payments,
-        TimeProvider? clock = null) =>
-        new(expenses.Object, NullLogger<TaxReportService>.Instance, PaymentSource(payments).Object, clock);
+    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IPaymentRepository> payments) =>
+        Service(expenses, PaymentSource(payments));
+
+    private static TaxReportService Service(Mock<IExpenseRepository> expenses, Mock<IMoneyCenterDataSource> payments) =>
+        new(expenses.Object, NullLogger<TaxReportService>.Instance, payments.Object);
 
     private static Mock<IMoneyCenterDataSource> PaymentSource(Mock<IPaymentRepository> payments)
     {

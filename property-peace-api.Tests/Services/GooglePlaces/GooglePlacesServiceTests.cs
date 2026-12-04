@@ -86,6 +86,29 @@ public class GooglePlacesServiceTests
     }
 
     [Fact]
+    public async Task GetDetailsAsync_UsesFormattedAddressForMissingStreetComponents_WithoutTreatingHouseNumberAsZip()
+    {
+        const string json = """
+        {
+          "formattedAddress":"12345 Main Street, Raleigh, NC, USA",
+          "addressComponents":[
+            {"longText":"Main Street","shortText":"Main St","types":["route"]},
+            {"longText":"Raleigh","shortText":"Raleigh","types":["locality"]},
+            {"longText":"North Carolina","shortText":"NC","types":["administrative_area_level_1"]}
+          ]
+        }
+        """;
+        var service = CreateService(new RecordingHandler(_ => Json(HttpStatusCode.OK, json)));
+
+        var result = await service.GetDetailsAsync("place-123", Guid.NewGuid(), CancellationToken.None);
+
+        result.StreetAddress.Should().Be("12345 Main Street");
+        result.ZipCode.Should().BeEmpty();
+        result.City.Should().Be("Raleigh");
+        result.State.Should().Be("NC");
+    }
+
+    [Fact]
     public async Task AutocompleteAsync_MissingKeyFailsClosedWithoutSending()
     {
         var handler = new RecordingHandler(_ => throw new InvalidOperationException("must not send"));

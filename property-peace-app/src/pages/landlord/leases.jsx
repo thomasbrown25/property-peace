@@ -82,6 +82,7 @@ import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { openLeaseWithPropertyHistory } from 'utils/leaseNavigation.mjs';
 import { formatCurrency, formatDate, formatRentStatus, getRentStatusColor } from 'utils/formatters';
 import { getLeaseTermLabel } from 'utils/leaseTermLabel';
+import { getLeaseTermProgress } from 'utils/leaseTermProgress';
 import { getLeaseStatusPresentation as presentLeaseStatus } from 'utils/leaseStatusPresentation';
 import { endLease, reopenLease, setLease } from 'store/lease/lease.action';
 import { getAllPayments } from 'store/payment/payment.action';
@@ -105,6 +106,38 @@ import LeasesHeader from 'sections/landlord/leases/LeasesHeader';
 import { recordTabsSx } from 'sections/landlord/property/recordTabsStyle';
 import { creationActionSx } from 'components/headers/managementPageHeaderStyles';
 import { filterControlSx, filterToolbarSearchSx, getFilterToolbarGridSx } from 'themes/filterControlStyles';
+
+function LeaseListRentBalance({ rentRecord, compact = false }) {
+  const { amountDue, overdueAmount } = getLeaseHeaderBalance(rentRecord);
+  const inGrace = amountDue - overdueAmount;
+  const oldestUnpaidDueDate = getOldestUnpaidRentDueDate(rentRecord);
+  const balanceLabel = overdueAmount > 0
+    ? `${formatCurrency(overdueAmount)} overdue`
+    : amountDue > 0 ? `${formatCurrency(amountDue)} due` : 'No balance due';
+
+  return (
+    <>
+      <Typography
+        variant={compact ? 'caption' : 'body2'}
+        color={overdueAmount > 0 ? 'error.main' : 'text.secondary'}
+        fontWeight={amountDue > 0 ? 700 : 400}
+        sx={{ display: 'block', lineHeight: 1.2 }}
+      >
+        {balanceLabel}
+      </Typography>
+      {overdueAmount > 0 && inGrace > 0 && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+          {`${formatCurrency(inGrace)} in grace period`}
+        </Typography>
+      )}
+      {oldestUnpaidDueDate && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.35, lineHeight: 1.2 }}>
+          Oldest unpaid due date {formatDate(`${oldestUnpaidDueDate}T12:00:00`)}
+        </Typography>
+      )}
+    </>
+  );
+}
 
 // TabPanel component with slide animation
 function TabPanel({ children, value, index, slideDirection, ...other }) {
@@ -269,22 +302,10 @@ const getPropertyTenantTitle = (lease) => {
 };
 
 const getLeaseMonths = (lease) => {
-  if (!isStartedActiveLease(lease) || !lease.startDate || !lease.endDate) {
+  if (!isStartedActiveLease(lease) || !(lease.startDate ?? lease.StartDate) || !(lease.endDate ?? lease.EndDate)) {
     return { current: 0, total: 0, progress: 0, daysLeft: null, overDays: null };
   }
-  const start = new Date(lease.startDate);
-  const end = new Date(lease.endDate);
-  const now = new Date();
-  const total = Math.max(1, lease.leaseLength || Math.round((end - start) / (1000 * 60 * 60 * 24 * 30.44)));
-  const elapsed = Math.min(total, Math.max(0, Math.floor((now - start) / (1000 * 60 * 60 * 24 * 30.44)) + 1));
-  const daysLeft = Math.ceil((end - now) / 86400000);
-  return {
-    current: elapsed,
-    total,
-    progress: Math.min(100, Math.max(0, (elapsed / total) * 100)),
-    daysLeft: Math.max(0, daysLeft),
-    overDays: daysLeft < 0 ? Math.abs(daysLeft) : null
-  };
+  return getLeaseTermProgress(lease);
 };
 
 function RiskMetric({ label, value, color = 'success.main', progress = 0, note }) {
@@ -529,8 +550,9 @@ export default function LeasesPage({ onEditLease }) {
   }, [requestedPropertyId, properties, organizationId, loadedPropertiesOrganizationId]);
   const storedProperty = useSelector(selectProperty);
   const storedUnit = useSelector(selectUnit);
-  const selectedProperty = requestedPropertyId ? workspaceProperties[0] ?? null : storedProperty;
-  const selectedUnit = requestedPropertyId ? null : storedUnit;
+  const [propertyFilterInitialized, setPropertyFilterInitialized] = useState(false);
+  const selectedProperty = requestedPropertyId ? workspaceProperties[0] ?? null : (propertyFilterInitialized ? storedProperty : null);
+  const selectedUnit = !requestedPropertyId && propertyFilterInitialized ? storedUnit : null;
   const allPayments = useSelector(selectAllPayments);
   const userSettings = useSelector(selectUserSettings);
   const theme = useTheme();
@@ -547,6 +569,7 @@ export default function LeasesPage({ onEditLease }) {
   useEffect(() => {
     dispatch(setProperty(null));
     dispatch(setUnit(null));
+    setPropertyFilterInitialized(true);
   }, [dispatch]);
 
   // Load user settings and payment history on mount
@@ -1069,9 +1092,6 @@ export default function LeasesPage({ onEditLease }) {
   const filteredLeaseAgreements = useMemo(() => {
     let filtered = agreementsOrganizationId === organizationId ? leaseAgreements : [];
 
-    // Include durable supplemental drafts even before any PDF exists.
-    filtered = filtered.filter((la) => la.hasStartedAgreement === true);
-
     // Filter by property
     const propertyId = requestedPropertyId ?? selectedProperty?.id;
     if (propertyId != null) {
@@ -1095,34 +1115,36 @@ export default function LeasesPage({ onEditLease }) {
 
   // Calculate metrics for Lease Agreements tab
   const leaseAgreementsMetrics = useMemo(() => {
-    const total = filteredLeaseAgreements.length;
-    const withAgreement = filteredLeaseAgreements.filter((la) => la.hasAgreement).length;
+    const startedAgreements = filteredLeaseAgreements.filter((la) => la.hasStartedAgreement);
+    const total = startedAgreements.length;
+    const missing = filteredLeaseAgreements.length - total;
+    const withAgreement = startedAgreements.filter((la) => la.hasAgreement).length;
     const withoutAgreement = total - withAgreement;
-    const active = filteredLeaseAgreements.filter((la) => la.isActive === true).length;
-    const expired = filteredLeaseAgreements.filter((la) => {
+    const active = startedAgreements.filter((la) => la.isActive === true).length;
+    const expired = startedAgreements.filter((la) => {
       if (!la.endDate) return false;
       const endDate = new Date(la.endDate);
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       return endDate < today;
     }).length;
-    const signedComplete = filteredLeaseAgreements.filter((la) => {
+    const signedComplete = startedAgreements.filter((la) => {
       if (!la.hasAgreement) return false;
       const landlordSigned = !!(la.landlordSignedAt ?? la.LandlordSignedAt);
       const tenants = la.tenants || [];
       const allTenantsSigned = tenants.length === 0 || tenants.every((t) => !!(t.tenantSignedAt ?? t.TenantSignedAt));
       return landlordSigned && allTenantsSigned;
     }).length;
-    const awaitingSignature = filteredLeaseAgreements.filter((la) => {
+    const awaitingSignature = startedAgreements.filter((la) => {
       if (!la.hasAgreement) return false;
       const landlordSigned = !!(la.landlordSignedAt ?? la.LandlordSignedAt);
       const tenants = la.tenants || [];
       const allTenantsSigned = tenants.length === 0 || tenants.every((t) => !!(t.tenantSignedAt ?? t.TenantSignedAt));
       return !(landlordSigned && allTenantsSigned);
     }).length;
-    const landlordSigned = filteredLeaseAgreements.filter((la) => !!(la.landlordSignedAt ?? la.LandlordSignedAt)).length;
-    const tenantSignatureSlots = filteredLeaseAgreements.reduce((sum, la) => sum + ((la.tenants || []).length || 0), 0);
-    const tenantSignatures = filteredLeaseAgreements.reduce(
+    const landlordSigned = startedAgreements.filter((la) => !!(la.landlordSignedAt ?? la.LandlordSignedAt)).length;
+    const tenantSignatureSlots = startedAgreements.reduce((sum, la) => sum + ((la.tenants || []).length || 0), 0);
+    const tenantSignatures = startedAgreements.reduce(
       (sum, la) => sum + (la.tenants || []).filter((t) => !!(t.tenantSignedAt ?? t.TenantSignedAt)).length,
       0
     );
@@ -1131,6 +1153,7 @@ export default function LeasesPage({ onEditLease }) {
 
     return {
       total,
+      missing,
       withAgreement,
       withoutAgreement,
       active,
@@ -1165,12 +1188,14 @@ export default function LeasesPage({ onEditLease }) {
       });
     } else if (activeAgreementFilter === 'withAgreement') {
       base = base.filter((la) => la.hasAgreement);
+    } else if (activeAgreementFilter === 'missing') {
+      base = base.filter((la) => !la.hasStartedAgreement);
     } else if (activeAgreementFilter === 'active') {
-      base = base.filter((la) => la.isActive === true);
+      base = base.filter((la) => la.hasStartedAgreement && la.isActive === true);
     } else if (activeAgreementFilter === 'expired') {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      base = base.filter((la) => la.endDate && new Date(la.endDate) < today);
+      base = base.filter((la) => la.hasStartedAgreement && la.endDate && new Date(la.endDate) < today);
     }
     if (agreementSearch.trim()) {
       const q = agreementSearch.toLowerCase();
@@ -1200,7 +1225,7 @@ export default function LeasesPage({ onEditLease }) {
 
   useEffect(() => {
     setLeaseAgreementsPage(0);
-  }, [leaseAgreementsItemsPerPage]);
+  }, [leaseAgreementsItemsPerPage, activeAgreementFilter, agreementSearch, filteredLeaseAgreements]);
 
   const handleLeaseAgreementsPageChange = (newPage) => {
     setLeaseAgreementsPage(newPage);
@@ -1352,7 +1377,14 @@ export default function LeasesPage({ onEditLease }) {
                 label={(
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <span>Lease agreements</span>
-                    <Chip label={filteredLeaseAgreements.length} size="small" sx={{ height: 18, minWidth: 18, '& .MuiChip-label': { px: 0.65, fontSize: '0.68rem', fontWeight: 700 } }} />
+                    {organizationId && agreementsOrganizationId === organizationId && !propertiesLoading && !propertiesError && (
+                      <>
+                        <Chip label={leaseAgreementsMetrics.total} size="small" sx={{ height: 18, minWidth: 18, '& .MuiChip-label': { px: 0.65, fontSize: '0.68rem', fontWeight: 700 } }} />
+                        {leaseAgreementsMetrics.missing > 0 && (
+                          <Chip label={`${leaseAgreementsMetrics.missing} to create`} size="small" color="warning" variant="outlined" />
+                        )}
+                      </>
+                    )}
                   </Stack>
                 )}
               />
@@ -1538,8 +1570,6 @@ export default function LeasesPage({ onEditLease }) {
                           const hasLease = lease.hasLease !== false;
                           const rentRecord = rentRecords?.find((r) => r.leaseId === lease.id);
                           const leasePayments = (allPayments || []).filter((payment) => getPaymentLeaseId(payment) === Number(lease.id));
-                          const { rentDue: balanceDue, rentDueIsOverdue: isOverdue } = normalizeRentBalance(rentRecord);
-                          const oldestUnpaidDueDate = getOldestUnpaidRentDueDate(rentRecord);
                           const propertyTenantTitle = getPropertyTenantTitle(lease);
                           const leaseStatus = getLeaseStatusPresentation(lease);
                           const term = getLeaseMonths(lease);
@@ -1597,8 +1627,7 @@ export default function LeasesPage({ onEditLease }) {
                                     </Box>
                                     <Box sx={{ textAlign: 'right' }}>
                                       <Typography variant="caption" color="text.secondary">Balance</Typography>
-                                      <Typography variant="body2" fontWeight={700} color={balanceDue > 0 ? 'error.main' : 'text.secondary'}>{balanceDue > 0 ? `${formatCurrency(balanceDue)} due` : 'No balance'}</Typography>
-                                      {oldestUnpaidDueDate && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>Oldest unpaid due date {formatDate(`${oldestUnpaidDueDate}T12:00:00`)}</Typography>}
+                                      <LeaseListRentBalance rentRecord={rentRecord} />
                                     </Box>
                                   </Stack>
 
@@ -1650,8 +1679,6 @@ export default function LeasesPage({ onEditLease }) {
                               const hasLease = lease.hasLease !== false;
                               const rentRecord = rentRecords?.find((r) => r.leaseId === lease.id);
                               const leasePayments = (allPayments || []).filter((payment) => getPaymentLeaseId(payment) === Number(lease.id));
-                              const { rentDue: balanceDue, rentDueIsOverdue: isOverdue } = normalizeRentBalance(rentRecord);
-                              const oldestUnpaidDueDate = getOldestUnpaidRentDueDate(rentRecord);
                               const propertyTenantTitle = getPropertyTenantTitle(lease);
                               const leaseStatus = getLeaseStatusPresentation(lease);
                               const term = getLeaseMonths(lease);
@@ -1683,10 +1710,7 @@ export default function LeasesPage({ onEditLease }) {
                                   </TableCell>
                                   <TableCell align="right" sx={{ minWidth: 150, pr: 3.5 }}>
                                     <Typography variant="body2" fontWeight={500}>{formatCurrency(lease.rentAmount || 0)}<Box component="span" sx={{ fontSize: '0.72rem', color: 'text.secondary', fontWeight: 400 }}> /mo</Box></Typography>
-                                    <Typography variant="caption" sx={{ display: 'block', color: balanceDue > 0 ? 'error.main' : 'text.secondary', fontWeight: balanceDue > 0 ? 700 : 400, lineHeight: 1.2 }}>
-                                      {balanceDue > 0 ? `${formatCurrency(balanceDue)} due` : 'No balance due'}
-                                    </Typography>
-                                    {oldestUnpaidDueDate && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.35, lineHeight: 1.2 }}>Oldest unpaid due date {formatDate(`${oldestUnpaidDueDate}T12:00:00`)}</Typography>}
+                                    <LeaseListRentBalance rentRecord={rentRecord} compact />
                                   </TableCell>
                                   <TableCell sx={{ minWidth: 165, pl: 3 }}>
                                     <PaymentHeartbeat lease={lease} payments={leasePayments} />
@@ -1893,7 +1917,7 @@ export default function LeasesPage({ onEditLease }) {
 
             {/* Toolbar */}
             <AnimateIn direction="bottom" delay={400} distance={120}>
-            <Box data-testid="lease-agreement-filters" sx={{ mb: 2 }}>
+            <Stack data-testid="lease-agreement-filters" direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }}>
               <OutlinedInput
                 size="small"
                 type="search"
@@ -1905,7 +1929,17 @@ export default function LeasesPage({ onEditLease }) {
                 startAdornment={<InputAdornment position="start"><SearchOutlined /></InputAdornment>}
                 sx={filterControlSx}
               />
-            </Box>
+              {leaseAgreementsMetrics.missing > 0 && (
+                <Button
+                  variant={activeAgreementFilter === 'missing' ? 'contained' : 'outlined'}
+                  aria-pressed={activeAgreementFilter === 'missing'}
+                  onClick={() => setActiveAgreementFilter((current) => current === 'missing' ? null : 'missing')}
+                  sx={{ whiteSpace: 'nowrap' }}
+                >
+                  Needs agreement ({leaseAgreementsMetrics.missing})
+                </Button>
+              )}
+            </Stack>
             </AnimateIn>
 
             <AnimateIn direction="bottom" delay={500} distance={120}>
@@ -1925,7 +1959,7 @@ export default function LeasesPage({ onEditLease }) {
                     <Box sx={{ textAlign: 'center', py: 4 }}>
                       <Typography variant="h6" color="text.secondary">No lease agreements found</Typography>
                       <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        {selectedProperty ? 'Try adjusting your filter criteria.' : 'Lease agreements will appear here once leases are created.'}
+                        {agreementSearch.trim() || activeAgreementFilter ? 'Try adjusting your filter criteria.' : 'Create an agreement for a saved lease or upload an existing agreement from its lease page.'}
                       </Typography>
                     </Box>
                   </MainCard>
@@ -1986,7 +2020,7 @@ export default function LeasesPage({ onEditLease }) {
                                   {(() => {
                                     const statusConfig = {
                                       draft: { label: 'Draft', color: 'default' },
-                                      incomplete: { label: 'Incomplete', color: 'default' },
+                                      incomplete: { label: 'Needs agreement', color: 'warning' },
                                       need_to_be_signed: { label: 'Needs signature', color: 'warning' },
                                       complete: { label: 'Complete', color: 'success' }
                                     };
@@ -1996,9 +2030,9 @@ export default function LeasesPage({ onEditLease }) {
                                 </TableCell>
                                 <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                                   <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
-                                    {agreementStatus === 'draft' && (
+                                    {(agreementStatus === 'draft' || agreementStatus === 'incomplete') && (
                                       <Button size="small" variant="contained" startIcon={<EditOutlined />} onClick={() => handleViewLeaseFromAgreement(leaseAgreement)} sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}>
-                                        Resume agreement
+                                        {agreementStatus === 'draft' ? 'Resume agreement' : 'Create agreement'}
                                       </Button>
                                     )}
                                     {agreementStatus === 'need_to_be_signed' && (
@@ -2057,7 +2091,7 @@ export default function LeasesPage({ onEditLease }) {
                 const la = agreementActionMenuLease;
                 const close = () => { setAgreementActionMenuAnchor(null); setAgreementActionMenuLease(null); };
                 return [
-                  <MenuItem key="view-lease" onClick={() => { close(); handleViewLeaseFromAgreement(la); }}>{la.isAgreementDraft ? 'Resume agreement' : 'View Lease'}</MenuItem>,
+                  <MenuItem key="view-lease" onClick={() => { close(); handleOpenLease(la); }}>View lease</MenuItem>,
                   !la.isAgreementDraft && la.hasAgreement && <MenuItem key="view-agreement" onClick={() => { close(); handleViewAgreement(la); }}>View Agreement</MenuItem>,
                   getAgreementStatus(la) === 'need_to_be_signed' && <MenuItem key="sign" onClick={() => { close(); handleSignLeaseFromAgreement(la); }}>Sign Agreement</MenuItem>,
                 ].filter(Boolean);

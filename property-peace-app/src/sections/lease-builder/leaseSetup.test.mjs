@@ -20,6 +20,10 @@ test('new lease payload owns operational fields but does not create agreement me
   assert.equal('leaseAgreement' in payload, false);
   assert.equal('termType' in payload, false);
 });
+test('a January 1 through December 31 fixed term is stored as twelve months', () => {
+  const payload = setupPayload({ ...values(), startDate: '2027-01-01', endDate: '2027-12-31' });
+  assert.equal(payload.leaseLength, 12);
+});
 test('month-to-month stores open end date, -1 length, and disables renewal', () => {
   const payload = setupPayload({ ...values(), termType: 'monthly', autoRenewLease: true, autoRenewRentIncrement: true });
   assert.equal(payload.endDate, null);

@@ -968,6 +968,8 @@ export default function AICenter() {
   const chat = useWrenConversation();
   if (!chat?.aiRuntimeReady) return null;
   const { wrenReadiness, chatSendBlocked, handleSend, summaryLoading, contextCounts, dataReady } = chat;
+  const contextParts = [`${contextCounts.properties} properties`];
+  if (contextCounts.tenants !== null) contextParts.push(`${contextCounts.tenants} tenants`);
 
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -1035,7 +1037,7 @@ export default function AICenter() {
                 icon={<DatabaseOutlined />}
                 title="Property Peace"
                 detail={
-                  summaryLoading ? 'Loading live context…' : `${contextCounts.properties} properties · ${contextCounts.tenants} tenants`
+                  summaryLoading ? 'Loading live context…' : contextParts.join(' · ')
                 }
                 active={dataReady}
               />

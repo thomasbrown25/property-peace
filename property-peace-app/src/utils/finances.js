@@ -23,6 +23,10 @@ export function updateFinancesActivityAccount(current, account) {
   return updateFinancesSearch(current, { tab: 'activity', account: nextAccount });
 }
 
+export function updateFinancesPaymentDate(current, date) {
+  return updateFinancesSearch(current, { tab: 'payments', paymentView: undefined, period: 'custom', from: date, to: date });
+}
+
 export function selectFinancesExportState(registration, activeTab, registrationKey) {
   if (!registration || registration.tab !== activeTab || registration.registrationKey !== registrationKey) return null;
   return registration.exportState || null;
