@@ -225,6 +225,88 @@ public sealed class WrenLandlordWorkflowTests
         executor.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("Cancel that — do not record the expense.", false)]
+    [InlineData("Do not record it.", true)]
+    [InlineData("Never mind, please stop.", true)]
+    [InlineData("Actually, stop the draft.", false)]
+    public async Task CancellationDiscardsExpenseDraftOrPendingConfirmation(string cancellation, bool completeDraft)
+    {
+        await using var db = await SeedAsync();
+        var (wren, expenses, _, executor) = CreateService(db);
+        var initial = await wren.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round3-expense-start", ContextPropertyId = 301,
+            Message = completeDraft
+                ? "Record a $65 expense for gate repair yesterday in category Repairs."
+                : "Record a $5 expense for Shannon House."
+        });
+        Assert.True(initial.Success, initial.Message);
+        if (completeDraft) Assert.NotNull(initial.Data!.PendingConfirmation);
+        else Assert.Contains("What date", initial.Data!.Content);
+
+        var cancelled = await wren.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round3-expense-cancel", ConversationId = initial.Data!.ConversationId, Message = cancellation
+        });
+        Assert.True(cancelled.Success, cancelled.Message);
+        Assert.Contains("discarded", cancelled.Data!.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(cancelled.Data.PendingConfirmation);
+        var confirmations = await db.WrenActionConfirmations.AsNoTracking().ToListAsync();
+        Assert.All(confirmations, confirmation => Assert.Equal("declined", confirmation.Status));
+        if (initial.Data.PendingConfirmation is { } pending)
+        {
+            var replay = await wren.ConfirmActionAsync(101, 201, pending.Id);
+            Assert.True(replay.Success, replay.Message);
+            Assert.Equal("declined", replay.Data!.Status);
+        }
+        var latest = await db.WrenMessages.Where(message => message.Role == "assistant").OrderByDescending(message => message.Id).FirstAsync();
+        Assert.DoesNotContain("_expenseListingDraft", latest.ResponseJson);
+        expenses.VerifyNoOtherCalls();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RenewalWithoutAVerifiableTermPointsToTheLeaseWithoutStartingADraft()
+    {
+        await using var db = await SeedAsync();
+        db.Units.Add(new Unit { Id = 601, PropertyId = 301, OrganizationId = 101, Name = "Unit A" });
+        db.Leases.Add(new Lease { Id = 801, UnitId = 601, OrganizationId = 101, IsActive = true,
+            StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 1, 1), RentAmount = 1200, RentDueDay = 1 });
+        await db.SaveChangesAsync();
+        var (wren, _, _, executor) = CreateService(db);
+
+        var reply = await wren.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round3-renew-missing-term", Message = "Renew the Shannon House lease."
+        });
+        Assert.True(reply.Success, reply.Message);
+        Assert.Contains("can’t prepare", reply.Data!.Content);
+        Assert.DoesNotContain("?", reply.Data.Content);
+        Assert.Null(reply.Data.PendingConfirmation);
+        Assert.Empty(await db.WrenActionConfirmations.ToListAsync());
+        Assert.DoesNotContain("_leasePropertyDraft", (await db.WrenMessages.SingleAsync(message => message.Role == "assistant")).ResponseJson);
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MissingListingDeclinesWithoutAskingForMoreFields()
+    {
+        await using var db = await SeedAsync();
+        var (wren, _, listings, executor) = CreateService(db);
+        var reply = await wren.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round3-publish-missing-listing", Message = "Publish a listing for Shannon House."
+        });
+        Assert.True(reply.Success, reply.Message);
+        Assert.Contains("can’t publish", reply.Data!.Content);
+        Assert.DoesNotContain("?", reply.Data.Content);
+        Assert.Null(reply.Data.PendingConfirmation);
+        Assert.DoesNotContain("_expenseListingDraft", (await db.WrenMessages.SingleAsync(message => message.Role == "assistant")).ResponseJson);
+        listings.VerifyNoOtherCalls();
+        executor.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task PublishPreviewsTheOpenListingAndItsExternalDestinationsBeforeWriting()
     {

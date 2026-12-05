@@ -1346,7 +1346,7 @@ public sealed class WrenSourceProvenanceTests
         result.Success.Should().BeTrue(result.Message);
         result.Data!.Content.Should().ContainAll("lease #423", "$1,000", "$110");
         result.Data!.Items.Should().Contain(item => item.Title == "Tenants" && item.Detail == "Jason Bourne");
-        result.Data.Items.Should().Contain(item => item.Title == "Deposit held" && item.Value == "$110.00");
+        result.Data.Items.Should().Contain(item => item.Title == "Deposit-type payments" && item.Value == "$110.00");
         var term = await service.ChatAsync(OrganizationId, UserId, new()
         {
             ClientRequestId = "lease-direct-end-date", Message = "When does lease 423 end?",

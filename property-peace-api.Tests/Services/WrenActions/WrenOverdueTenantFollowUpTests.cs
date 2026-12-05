@@ -50,7 +50,7 @@ public sealed class WrenOverdueTenantFollowUpTests
         });
 
         result.Success.Should().BeTrue();
-        result.Data!.Content.Should().Be("None of your tenants are behind on rent.");
+        result.Data!.Content.Should().Be("Across all your properties, none of your tenants are behind on rent.");
         result.Data.FollowUpQuestion.Should().Be(RecentLateRentQuestion);
         result.Data.Items.Should().BeEmpty();
         rentCollection.Verify(source => source.GetRentCollection(OrganizationId, null, null, true, null), Times.Once);

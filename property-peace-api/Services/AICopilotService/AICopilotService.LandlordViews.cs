@@ -25,6 +25,8 @@ public partial class AICopilotService
     private static readonly Regex PaymentHistoryRequest = new(
         @"\b(?:payments?|(?:payment|rent)\s+history)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex LeaseChargeRequest = new(@"\b(?:charges?|ledger)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex LeaseDepositAmountQuestion = new(@"^\s*how\s+much\b[^.!?]*\bdeposits?\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex RentCollectionRequest = new(
         @"\b(?:rent\s+collection|collections?|overdue\s+rent)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex SpecificReadIntent = new(
@@ -50,7 +52,7 @@ public partial class AICopilotService
         var viewIntent = ViewNavigationIntent.Match(input);
         var explicitNavigation = viewIntent.Groups["explicit"].Success;
         var asksEndDate = LeaseEndDateQuestion.IsMatch(input);
-        var readsRecord = viewIntent.Success || SpecificReadIntent.IsMatch(input) || asksEndDate;
+        var readsRecord = viewIntent.Success || SpecificReadIntent.IsMatch(input) || asksEndDate || LeaseDepositAmountQuestion.IsMatch(input);
         var mutationIntent = !asksEndDate && UnsupportedMutationIntent.IsMatch(input);
         var leaseMatch = LeaseReference.Match(input);
         var paymentMatch = LandlordViewPaymentReference.Match(input);
@@ -69,6 +71,7 @@ public partial class AICopilotService
                 (leaseCharges ? "/charges" : paymentHistory ? "/payment-history" : leaseHistory ? "/activity" : "");
             var response = BuildLeaseViewResponse(lease, route, paymentHistory, leaseHistory, viewIntent.Success,
                 explicitNavigation);
+            if (lease.PropertyId > 0) response.VerifiedResponsePropertyId = lease.PropertyId;
             if (asksEndDate)
             {
                 response.Content = lease.EndDate is { } endDate
@@ -213,29 +216,27 @@ public partial class AICopilotService
     private async Task AddLeaseDepositDetailsAsync(WrenChatResponseDto response, LoadLeaseDto lease, long organizationId, string input,
         CancellationToken cancellationToken)
     {
-        if (lease.DepositAmount is > 0)
-            response.Items.Add(new WrenResultItemDto
-            {
-                Title = "Security deposit",
-                Detail = "Lease amount",
-                Value = lease.DepositAmount.Value.ToString("C", CultureInfo.GetCultureInfo("en-US"))
-            });
-
-        var receipts = await ReadFinalizedDepositReceiptsAsync(organizationId, lease.PropertyId, cancellationToken);
-        var held = receipts.Where(payment => payment.LeaseId == lease.Id).Sum(NetReceipt);
-        if (held > 0)
-            response.Items.Add(new WrenResultItemDto
-            {
-                Title = "Deposit held",
-                Detail = "Recorded deposit payments still held",
-                Value = held.ToString("C", CultureInfo.GetCultureInfo("en-US"))
-            });
+        var deposits = await ReadDepositChargeSummaryAsync(organizationId, lease.PropertyId, lease.Id, cancellationToken);
+        if (deposits.Stated > 0)
+        {
+            response.Items.Add(new WrenResultItemDto { Title = "Stated deposit charges", Detail = "Security, pet, and other lease deposits",
+                Value = deposits.Stated.ToString("C", CultureInfo.GetCultureInfo("en-US")) });
+            response.Items.Add(new WrenResultItemDto { Title = "Deposit paid", Detail = "Paid against recorded deposit charges",
+                Value = deposits.Paid.ToString("C", CultureInfo.GetCultureInfo("en-US")) });
+            response.Items.Add(new WrenResultItemDto { Title = "Deposit remaining", Detail = "Still due on recorded deposit charges",
+                Value = deposits.Remaining.ToString("C", CultureInfo.GetCultureInfo("en-US")) });
+        }
+        else if (deposits.ClassifiedReceipts > 0)
+            response.Items.Add(new WrenResultItemDto { Title = "Deposit-type payments", Detail = "Finalized payments after recorded refunds and disputes",
+                Value = deposits.ClassifiedReceipts.ToString("C", CultureInfo.GetCultureInfo("en-US")) });
         if (Regex.IsMatch(input, @"\bdeposits?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
             if (lease.RentAmount is { } rent) response.Content += $" Rent is {FormatMoney(rent)} {RentCadence(lease.RentFrequency)}.";
-            if (lease.DepositAmount is > 0) response.Content += $" The lease calls for a {FormatMoney(lease.DepositAmount.Value)} security deposit.";
-            if (held > 0) response.Content += $" Recorded deposit payments still held total {FormatMoney(held)}.";
-            if (lease.DepositAmount is not > 0 && held <= 0) response.Content += " I don’t see a recorded security deposit balance for this lease.";
+            if (deposits.Stated > 0)
+                response.Content += $" Recorded deposit charges total {Currency(deposits.Stated)}. {Currency(deposits.Paid)} is paid and {Currency(deposits.Remaining)} remains.";
+            else if (deposits.ClassifiedReceipts > 0)
+                response.Content += $" Finalized deposit-type payments total {Currency(deposits.ClassifiedReceipts)}.";
+            else response.Content += " I don’t see a recorded security deposit balance for this lease.";
         }
     }
 

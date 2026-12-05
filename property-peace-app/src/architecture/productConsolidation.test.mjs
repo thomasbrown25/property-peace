@@ -202,6 +202,17 @@ test('Wren sidebar quick questions send the same prompts as the welcome screen',
   assert.match(quickQuestions, /\{starter\.prompt\}/);
 });
 
+test('Wren refreshes the sidebar after new chats and resolved drafts', async () => {
+  const [session, conversations] = await Promise.all([
+    source('contexts/WrenConversationContext.jsx'),
+    source('hooks/useWrenConversations.js')
+  ]);
+
+  assert.match(session, /revalidate: conversationId == null \|\| draftsDiscarded/);
+  assert.match(session, /status\.toLowerCase\(\) !== 'pending'\) void mutateConversations\(\(current\) => current, \{ revalidate: true \}\)/);
+  assert.match(conversations, /mutateCache\(key, update, \{ revalidate \}\)/);
+});
+
 test('Wren property scope is attached to the composer and opens a searchable menu above it', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
   const sidebar = await source('layout/Dashboard/LandlordSidebar.jsx');
@@ -209,7 +220,8 @@ test('Wren property scope is attached to the composer and opens a searchable men
   const session = await source('contexts/WrenConversationContext.jsx');
 
   assert.doesNotMatch(aiCenter, /Wren AI workspace|Workspace details/);
-  assert.match(aiCenter, /aria-label=\{`Property scope: \$\{selectedScopeLabel\}`\}/);
+  assert.match(aiCenter, /aria-label=\{`Chat property scope: \$\{chatScopeLabel\}`\}/);
+  assert.match(aiCenter, /Latest answer used \{selectedScopeLabel\}/);
   assert.match(aiCenter, /placeholder="Search properties"/);
   assert.match(aiCenter, /availableProperties\.length >= 2[\s\S]*?>\s*All properties\s*<\/Button>/);
   assert.match(aiCenter, /anchorOrigin=\{\{ vertical: 'top', horizontal: 'left' \}\}/);
@@ -219,6 +231,10 @@ test('Wren property scope is attached to the composer and opens a searchable men
   assert.match(session, /initialSelectionPendingRef\.current = aiScopeEligible && !routeSelectionKey && !pagePropertyId/);
   assert.match(session, /const contextPropertyId = pagePropertyId/);
   assert.match(session, /propertyId: conversationId == null \? selectedPropertyId : null,\s+contextPropertyId,\s+confirmedContextPropertyId,/);
+  assert.match(session, /const responseScope = readWrenResponseScope\(response\)/);
+  assert.match(session, /setResponseScopePropertyId\(responseScope\.propertyId\)/);
+  assert.match(session, /const draftsDiscarded = Boolean\(readField\(response, 'draftsDiscarded', 'DraftsDiscarded'\)\)/);
+  assert.match(session, /draftsDiscarded && message\.pendingConfirmation\?\.status\?\.toLowerCase\(\) === 'pending'/);
 });
 
 test('starting a new popup chat shows and speaks the same assistant greeting', async () => {
@@ -300,6 +316,7 @@ test('Wren keeps an editable tenant draft on the draft-only chat path', async ()
 test('Wren reloads persisted history after a repeated new-chat prompt reuses a conversation', async () => {
   const session = await source('contexts/WrenConversationContext.jsx');
   assert.match(session, /const hydrateReusedConversation = async \(id, version, scopeRequest\)/);
-  assert.match(session, /setMessages\(asArray\(readField\(response, 'messages', 'Messages'\)\)\.map\(mapMessage\)\)/);
+  assert.match(session, /const mappedMessages = asArray\(readField\(response, 'messages', 'Messages'\)\)\.map\(mapMessage\);\s+const latestScope = latestWrenResponseScope\(mappedMessages\);/);
+  assert.match(session, /setHasResponseScope\(latestScope !== undefined\);\s+setMessages\(mappedMessages\);/);
   assert.match(session, /conversationId == null[\s\S]*?conversationReused[\s\S]*?await hydrateReusedConversation\(serverConversationId, version, scopeRequest\)/);
 });

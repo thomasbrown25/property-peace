@@ -78,6 +78,7 @@ public sealed class WrenPortfolioReadTests
             ClientRequestId = "portfolio-scope-open-first", Message = "Tell me about Sample QA House."
         });
         property.Success.Should().BeTrue(property.Message);
+        property.Data!.ResponseScope!.PropertyId.Should().Be(517);
 
         var relative = await service.ChatAsync(OrganizationId, UserId, new()
         {
@@ -93,7 +94,9 @@ public sealed class WrenPortfolioReadTests
             ContextPropertyId = 517, Message = "How much rent is overdue?"
         });
         overdue.Success.Should().BeTrue(overdue.Message);
-        overdue.Data!.Content.Should().Contain("$6,200");
+        overdue.Data!.Content.Should().ContainAll("Across all your properties", "$6,200");
+        overdue.Data.ResponseScope.Should().NotBeNull();
+        overdue.Data.ResponseScope!.PropertyId.Should().BeNull();
 
         var named = await service.ChatAsync(OrganizationId, UserId, new()
         {
@@ -107,7 +110,13 @@ public sealed class WrenPortfolioReadTests
             ContextPropertyId = 517, ClientTimeZone = "Etc/UTC", Message = "What is my total monthly rent roll?"
         });
         roll.Success.Should().BeTrue(roll.Message);
-        roll.Data!.Content.Should().ContainAll("$4,200", "4 currently leased units");
+        roll.Data!.Content.Should().ContainAll("across all your properties", "$4,200", "4 currently leased units");
+        roll.Data.ResponseScope.Should().NotBeNull();
+        roll.Data.ResponseScope!.PropertyId.Should().BeNull();
+
+        var history = await service.GetConversationAsync(OrganizationId, UserId, property.Data.ConversationId);
+        history.Data!.Messages.Last().ResponseScope.Should().NotBeNull();
+        history.Data.Messages.Last().ResponseScope!.PropertyId.Should().BeNull();
     }
 
     [Theory]

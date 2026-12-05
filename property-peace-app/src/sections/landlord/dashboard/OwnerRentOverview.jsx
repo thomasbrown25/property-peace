@@ -47,7 +47,7 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
                 <Box component="strong" sx={{ fontSize: '1.125rem', color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
                   {formatCurrency(rent.income)}
                 </Box>{' '}
-                collected of {formatCurrency(rent.expectedRent)} scheduled
+                applied to scheduled rent of {formatCurrency(rent.expectedRent)}
               </Typography>
               <Typography variant="body2" color="text.secondary" aria-hidden="true">
                 {Math.round(rent.collectionPct)}%
@@ -66,6 +66,12 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
                 : 'Scheduled rent includes proration and leases starting later this month.'}
             </Typography>
           </>
+        )}
+        {rent?.hasCashReceivedThisMonth && (
+          <Typography variant="caption" color="text.secondary">
+            Cash received this month: {formatCurrency(rent.cashReceivedThisMonth)}. Scheduled-rent progress uses {formatCurrency(rent.income)} applied to this month's charges.
+            {rent.cashReceiptDelta !== 0 && ` ${formatCurrency(Math.abs(rent.cashReceiptDelta))} is the difference between the two measures. Cash receipts can include deposits, lease fees, and payments for other rent periods; scheduled-rent allocation can include receipts posted before this month.`}
+          </Typography>
         )}
         <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" columnGap={2}>
           <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={2}>

@@ -157,6 +157,75 @@ public sealed class WrenPaymentDraftTests
         payments.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NamedPaymentDraftKeepsItsPropertyAcrossTurnsOnAnotherLeasePage(bool switchChat)
+    {
+        await using var database = await WrenChatRelationalAdversarialTests.RelationalDatabase.CreateAsync();
+        await using var db = database.Context();
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE OrganizationMembers SET Role = 'Manager', CanManageProperties = 1, CanManageBilling = 1
+            WHERE OrganizationId = 101 AND UserId = 201;
+            CREATE TABLE Leases (Id INTEGER PRIMARY KEY, UnitId INTEGER NOT NULL, Name TEXT, IsDeleted INTEGER NOT NULL DEFAULT 0,
+                IsActive INTEGER NOT NULL DEFAULT 1);
+            INSERT INTO Properties (Id, OrganizationId, IsDeleted, Name, StreetAddress, City, State, ZipCode)
+                VALUES (301, 101, 0, 'Shannon House', '1317 Shannonhouse Dr', 'Charlotte', 'NC', '28215'),
+                       (302, 101, 0, 'Willow House', '22 Fixture Ave', 'Charlotte', 'NC', '28215');
+            INSERT INTO Units (Id, PropertyId, Name) VALUES (401, 301, 'Unit A'), (402, 302, 'Unit B');
+            INSERT INTO Leases (Id, UnitId) VALUES (501, 401), (502, 402);
+            """);
+        var payments = new Mock<IPaymentService>(MockBehavior.Strict);
+        var service = Service(db, payments.Object);
+        long? conversationId = null;
+        if (switchChat)
+        {
+            var switched = await service.ChatAsync(101, 201, new()
+            {
+                ClientRequestId = "round3-explicit-scope-switch", PropertyId = 301, ContextPropertyId = 301,
+                ContextLeaseId = 501, Message = "Switch to Willow House."
+            });
+            Assert.True(switched.Success, switched.Message);
+            Assert.Equal(302, switched.Data!.ConversationPropertyId);
+            Assert.Equal(302, switched.Data.ResponseScope?.PropertyId);
+            conversationId = switched.Data.ConversationId;
+        }
+
+        var draft = await service.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round3-explicit-payment-property", ContextPropertyId = 301, ContextLeaseId = 501,
+            ConversationId = conversationId,
+            Message = switchChat ? "Record a $100 rent payment." : "Record a $100 rent payment for Willow House."
+        });
+        Assert.True(draft.Success, draft.Message);
+        Assert.Equal(502, draft.Data!.RecordPaymentPreview?.LeaseId);
+        Assert.Null(draft.Data.PendingConfirmation);
+
+        var ready = await service.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round3-draft-scope-date", ConversationId = draft.Data.ConversationId,
+            ContextPropertyId = 301, ContextLeaseId = 501, Message = "today"
+        });
+        Assert.True(ready.Success, ready.Message);
+        Assert.Equal(502, ready.Data!.RecordPaymentPreview?.LeaseId);
+        Assert.Equal(302, ready.Data.RecordPaymentPreview?.PropertyId);
+        Assert.NotNull(ready.Data.PendingConfirmation);
+        if (switchChat)
+        {
+            var portfolio = await service.ChatAsync(101, 201, new()
+            {
+                ClientRequestId = "round3-switch-back-to-portfolio", ConversationId = ready.Data.ConversationId,
+                ContextPropertyId = 301, ContextLeaseId = 501, Message = "Switch to all properties."
+            });
+            Assert.True(portfolio.Success, portfolio.Message);
+            Assert.Null(portfolio.Data!.ConversationPropertyId);
+            Assert.Null(Assert.IsType<WrenResponseScopeDto>(portfolio.Data.ResponseScope).PropertyId);
+            Assert.True(portfolio.Data.DraftsDiscarded);
+            Assert.Equal("declined", await db.WrenActionConfirmations.AsNoTracking().Select(action => action.Status).SingleAsync());
+        }
+        payments.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task UpdatePayment_MissingTargetThenFields_PreservesDraftUntilConfirmation()
     {

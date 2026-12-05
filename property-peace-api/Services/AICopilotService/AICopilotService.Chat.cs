@@ -323,7 +323,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                 var asksForRentCollectionStatus = IsRentCollectionStatusRequest(safeInput);
                 var portfolioRead = MatchPortfolioRead(rawInput);
                 var generalReport = !IsRelativeReportProperty(rawInput) && (portfolioRead.HasValue ||
-                    asksForOverdueRent || asksForRentCollectionStatus || IsFinancialReadQuestion(rawInput));
+                    asksForOverdueRent || asksForRentCollectionStatus || IsFinancialReadQuestion(rawInput) ||
+                    (LeaseReference.IsMatch(rawInput) && LeaseDepositAmountQuestion.IsMatch(rawInput)));
                 var statusUpdate = maintenanceRead || asksForOverdueRent || asksForRentCollectionStatus ? Match.Empty : statusPhrase;
                 var statusProperty = statusUpdate.Groups["property"];
                 var knownUnavailable = TryGetKnownUnavailableCapability(capabilityInput, out var unavailableCapability, maintenanceRead);
@@ -369,13 +370,43 @@ namespace brownstone_hub_api.Services.AICopilotService
                     await _dataContext.SaveChangesAsync(cancellationToken);
                 }
 
+                if (CancelWrenDraft.IsMatch(rawInput))
+                {
+                    var hasDraft = previousMaintenanceDraft != null || previousPaymentDraft != null || previousExpenseListingDraft != null ||
+                        previousLeasePropertyDraft != null || previousChecklistConditionDraft != null || previousTenantMessageDraft != null ||
+                        previousContextualRecordDraft != null;
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                        new() { ConversationTitle = "Draft cancellation" }, isFirstTurn, cancellationToken, sensitiveValues,
+                        discardDrafts: true, discardedDraftLabel: previousPaymentDraft != null ? "the rent payment draft" : hasDraft ? "the draft" : null);
+                }
+
                 if (previousTenantMessageDraft != null &&
                     ReadResponseMetadata(lastAssistant?.ResponseJson)?.PendingConfirmation?.ActionLabel == TenantMessageConfirmationLabel)
                     await SupersedeTenantMessagePreviewsAsync(conversation, userMessage.Id, cancellationToken);
 
+                var scopeSwitch = await TryReadExplicitPropertyScopeSwitchAsync(conversation, rawInput, cancellationToken);
+                if (scopeSwitch.Error != null)
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, new() { Content = scopeSwitch.Error },
+                        isFirstTurn, cancellationToken, sensitiveValues);
+                if (scopeSwitch.Switch is { } targetScope)
+                {
+                    var changedScope = conversation.PropertyId != targetScope.PropertyId;
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, new()
+                    {
+                        Content = targetScope.PropertyId.HasValue
+                            ? $"This chat now uses {targetScope.ScopeLabel}."
+                            : "This chat now uses all your properties.",
+                        ConversationTitle = "Property scope"
+                    }, isFirstTurn, cancellationToken, sensitiveValues, exactAllowedDisplayValues: [targetScope.ScopeLabel],
+                        propertyFocus: new PropertyFocus(targetScope.PropertyId), changeChatScope: changedScope);
+                }
+
                 var currentPropertyContext = pagePropertyId;
-                var cancelsPaymentDraft = previousPaymentDraft != null && CancelPaymentDraft.IsMatch(rawInput);
-                if (!isStandaloneGreeting && !generalReport && !cancelsPaymentDraft && !WrenCapabilityQuestion.IsMatch(rawInput))
+                var paymentTurn = CanHandlePaymentTurn(rawInput, previousPaymentDraft);
+                var actionChecksOwnScope = paymentTurn || LeaseRenewIntent.IsMatch(rawInput) || PublishListingIntent.IsMatch(rawInput);
+                // Payment routing checks the pinned property, explicit target and stored draft itself.
+                // A lease open in the browser is only a fallback.
+                if (!isStandaloneGreeting && !generalReport && !actionChecksOwnScope && !WrenCapabilityQuestion.IsMatch(rawInput))
                 {
                     var contextCheck = await CheckPropertyContextAsync(conversation, pagePropertyId, request.ConfirmedContextPropertyId,
                         rawInput, cancellationToken);
@@ -414,11 +445,12 @@ namespace brownstone_hub_api.Services.AICopilotService
                         cancellationToken, sensitiveValues, exactAllowedDisplayValues: [previousTenantMessageDraft?.RecipientName],
                         confirmation: tenantMessagePreview.Confirmation, tenantMessageDraft: previousTenantMessageDraft);
 
-                if (await TryBuildTenantMessageDraftAsync(organizationId, userId, currentPropertyContext ?? propertyId,
+                if (await TryBuildTenantMessageDraftAsync(organizationId, userId, currentPropertyContext ?? propertyId, conversation.PropertyId,
                     propertyContextDiffersFromPage ? null : request.ContextLeaseId, rawInput, previousTenantMessageDraft,
                     cancellationToken) is { } tenantMessageDraft)
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, tenantMessageDraft.Response, isFirstTurn,
                         cancellationToken, sensitiveValues, tenantMessageDraft.Response.Sources, tenantMessageDraft.DisplayValues,
+                        propertyFocus: tenantMessageDraft.Draft is { PropertyId: > 0 } draftScope ? new PropertyFocus(draftScope.PropertyId) : null,
                         tenantMessageDraft: tenantMessageDraft.Draft);
 
                 if (await TryBuildHandoffChecklistItemTurnAsync(organizationId, userId, currentPropertyContext,
@@ -450,7 +482,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, checklist.Response, isFirstTurn,
                         cancellationToken, sensitiveValues, serverChecklistPhoto: checklist.Photo, checklistConditionDraft: checklist.Draft);
 
-                if (CanHandlePaymentTurn(rawInput, previousPaymentDraft))
+                if (paymentTurn)
                 {
                     var localToday = await ReadWorkflowLocalTodayAsync(userId, request.ClientTimeZone);
                     var payment = await TryBuildPaymentMutationAsync(organizationId, userId, conversation, userMessage.Id,
@@ -555,6 +587,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                         request.ClientTimeZone, cancellationToken);
                     if (await LabelPropertyReportAsync(portfolio.Response, organizationId, scope.Focus?.PropertyId, cancellationToken) is { } scopeLabel)
                         portfolio.DisplayValues.Add(scopeLabel);
+                    else if (read is PortfolioRead.RentRoll or PortfolioRead.AverageRent)
+                        portfolio.Response.Content = $"I checked across all your properties. {portfolio.Response.Content}";
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, portfolio.Response,
                         isFirstTurn, cancellationToken, sensitiveValues, portfolio.Response.Sources, portfolio.DisplayValues,
                         maintenanceAccess: portfolio.Access, serverNavigation: portfolio.Response.Navigation,
@@ -1595,7 +1629,10 @@ namespace brownstone_hub_api.Services.AICopilotService
             WrenExpenseListingDraft? expenseListingDraft = null,
             WrenLeasePropertyDraft? leasePropertyDraft = null,
             TenantMessageDraft? tenantMessageDraft = null,
-            long[]? portfolioPropertyIds = null)
+            long[]? portfolioPropertyIds = null,
+            bool discardDrafts = false,
+            string? discardedDraftLabel = null,
+            bool changeChatScope = false)
         {
             // The model call is complete before this short transaction. SQL identity generation may
             // require an initial save, but assistant content remains invisible unless metadata and
@@ -1625,6 +1662,10 @@ namespace brownstone_hub_api.Services.AICopilotService
             response.ChecklistPhoto = serverChecklistPhoto;
             response.ChangedHandoffChecklistId = serverHandoffChecklistChange;
             propertyFocus ??= PropertyFocusFromNavigation(serverNavigation?.Route);
+            if (propertyFocus == null && response.VerifiedResponsePropertyId is { } verifiedPropertyId)
+                propertyFocus = new PropertyFocus(verifiedPropertyId);
+            response.ResponseScope = propertyFocus != null ? new WrenResponseScopeDto(propertyFocus.PropertyId) :
+                conversation.PropertyId is { } pinnedPropertyId ? new WrenResponseScopeDto(pinnedPropertyId) : null;
             response.Sources = (serverSources ?? []).Select(source => new WrenSourceDto
             {
                 Kind = source.Kind,
@@ -1646,6 +1687,21 @@ namespace brownstone_hub_api.Services.AICopilotService
             await using var transaction = _dataContext.Database.IsRelational()
                 ? await _dataContext.Database.BeginTransactionAsync(cancellationToken)
                 : null;
+            if (changeChatScope && propertyFocus != null)
+            {
+                conversation.PropertyId = propertyFocus.PropertyId;
+                userMessage.ResponseJson = PropertyContextSwitchReceipt;
+                response.DraftsDiscarded = (await DiscardPendingWrenConfirmationsAsync(conversation, cancellationToken)) > 0;
+            }
+            if (discardDrafts)
+            {
+                var declined = await DiscardPendingWrenConfirmationsAsync(conversation, cancellationToken);
+                response.DraftsDiscarded = discardedDraftLabel != null || declined > 0;
+                response.Content = response.DraftsDiscarded
+                    ? $"Okay, I’ve discarded {discardedDraftLabel ?? "the pending action"}."
+                    : "There’s no draft or pending action to discard in this chat.";
+                assistant.Content = response.Content;
+            }
             _dataContext.WrenMessages.Add(assistant);
             if (confirmation != null) _dataContext.WrenActionConfirmations.Add(confirmation);
             conversation.Title = title;
@@ -2138,10 +2194,10 @@ namespace brownstone_hub_api.Services.AICopilotService
                 0 when propertyLabel != null && includeTenantNames => $"{propertyLabel} has no tenants behind on rent right now.",
                 0 when propertyLabel != null => $"{propertyLabel} has no overdue rent right now.",
                 _ when propertyLabel != null => $"{propertyLabel} has {FormatMoney(total)} in overdue rent.",
-                0 when includeTenantNames => "None of your tenants are behind on rent.",
-                0 => "No—none of your active leases have overdue rent right now.",
-                1 => $"Yes—{DisplayPropertyName(rows[0].PropertyName)} has {FormatMoney(rows[0].OverdueAmount)} in overdue rent.",
-                _ => $"Yes—{rows.Count} active leases have {FormatMoney(total)} total in overdue rent."
+                0 when includeTenantNames => "Across all your properties, none of your tenants are behind on rent.",
+                0 => "Across all your properties, none of your active leases have overdue rent right now.",
+                1 => $"Across all your properties, {DisplayPropertyName(rows[0].PropertyName)} has {FormatMoney(rows[0].OverdueAmount)} in overdue rent.",
+                _ => $"Across all your properties, {rows.Count} active leases have {FormatMoney(total)} total in overdue rent."
             };
 
             var items = new List<WrenResultItemDto>();

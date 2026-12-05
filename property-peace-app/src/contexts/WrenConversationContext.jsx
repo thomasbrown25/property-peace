@@ -29,6 +29,7 @@ import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
 import { isTenantMessageConfirmation, latestWrenConfirmation, parseWrenVoiceConfirmation } from 'utils/wrenVoiceConfirmation';
 import { getWrenChecklistCameraIntent } from 'utils/wrenChecklistCamera';
 import { chooseWrenPropertyContext, readWrenPropertyContextChoice } from 'utils/wrenPropertyContext';
+import { latestWrenResponseScope, readWrenResponseScope } from 'utils/wrenResponseScope';
 import axiosServices from 'utils/axios';
 
 const WrenConversationContext = createContext(null);
@@ -135,7 +136,8 @@ const mapMessage = (value) => {
     items,
     checklistPhoto: readChecklistPhoto(readField(value, 'checklistPhoto', 'ChecklistPhoto')),
     tenantMessageDraft: readField(value, 'tenantMessageDraft', 'TenantMessageDraft'),
-    pendingConfirmation: mapConfirmation(readField(value, 'pendingConfirmation', 'PendingConfirmation'))
+    pendingConfirmation: mapConfirmation(readField(value, 'pendingConfirmation', 'PendingConfirmation')),
+    responseScope: readField(value, 'responseScope', 'ResponseScope')
   };
 };
 
@@ -151,7 +153,8 @@ const mapChatResponse = (value) =>
     items: readField(value, 'items', 'Items'),
     checklistPhoto: readField(value, 'checklistPhoto', 'ChecklistPhoto'),
     tenantMessageDraft: readField(value, 'tenantMessageDraft', 'TenantMessageDraft'),
-    pendingConfirmation: readField(value, 'pendingConfirmation', 'PendingConfirmation')
+    pendingConfirmation: readField(value, 'pendingConfirmation', 'PendingConfirmation'),
+    responseScope: readField(value, 'responseScope', 'ResponseScope')
   });
 
 const errorMessage = (error, fallback) =>
@@ -224,6 +227,8 @@ export function WrenConversationProvider({ children }) {
   const conversationIdRef = useRef(null);
   const [selectedConversationTitle, setSelectedConversationTitle] = useState(null);
   const [activePropertyId, setActivePropertyId] = useState(null);
+  const [responseScopePropertyId, setResponseScopePropertyId] = useState(null);
+  const [hasResponseScope, setHasResponseScope] = useState(false);
   const [selectedArchived, setSelectedArchived] = useState(false);
   const [conversationLoading, setConversationLoading] = useState(false);
   const [conversationError, setConversationError] = useState('');
@@ -330,11 +335,18 @@ export function WrenConversationProvider({ children }) {
   const activeProperty = activePropertyId != null
     ? availableProperties.find(matchesActiveProperty)
     : null;
+  const responseScopeProperty = responseScopePropertyId != null
+    ? availableProperties.find((property) => String(readField(property, 'id', 'Id')) === String(responseScopePropertyId))
+    : null;
   const propertyLabel = readField(activeProperty, 'name', 'Name') || readField(activeProperty, 'streetAddress', 'StreetAddress')
     || readField(activeProperty, 'address', 'Address');
+  const responseScopeLabel = readField(responseScopeProperty, 'name', 'Name') || readField(responseScopeProperty, 'streetAddress', 'StreetAddress')
+    || readField(responseScopeProperty, 'address', 'Address');
   const pageProperty = availableProperties.find((property) => String(readField(property, 'id', 'Id')) === pagePropertyId);
   const pagePropertyLabel = readField(pageProperty, 'name', 'Name') || readField(pageProperty, 'streetAddress', 'StreetAddress');
-  const selectedScopeLabel = propertyLabel
+  const selectedScopeLabel = hasResponseScope
+    ? responseScopePropertyId == null ? 'All properties' : responseScopeLabel || 'Selected property'
+    : propertyLabel
     || (availableProperties.length === 1
       ? readField(availableProperties[0], 'name', 'Name')
         || readField(availableProperties[0], 'streetAddress', 'StreetAddress')
@@ -357,6 +369,8 @@ export function WrenConversationProvider({ children }) {
     selectConversationId(id);
     setSelectedConversationTitle(null);
     setActivePropertyId(propertyId);
+    setResponseScopePropertyId(null);
+    setHasResponseScope(false);
     setSelectedArchived(false);
     setConversationLoading(id != null);
     setConversationError('');
@@ -409,8 +423,12 @@ export function WrenConversationProvider({ children }) {
       selectConversationId(readField(response, 'id', 'Id') ?? id);
       setSelectedConversationTitle(readField(response, 'title', 'Title') ?? null);
       setActivePropertyId(readField(response, 'propertyId', 'PropertyId') ?? null);
+      const mappedMessages = asArray(readField(response, 'messages', 'Messages')).map(mapMessage);
+      const latestScope = latestWrenResponseScope(mappedMessages);
+      setResponseScopePropertyId(latestScope?.propertyId ?? null);
+      setHasResponseScope(latestScope !== undefined);
       if (readField(response, 'isArchived', 'IsArchived')) setSelectedArchived(true);
-      setMessages(asArray(readField(response, 'messages', 'Messages')).map(mapMessage));
+      setMessages(mappedMessages);
     } catch (error) {
       if (selectionVersionRef.current !== version || !scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) return;
       setConversationError(errorMessage(error, 'Could not load this conversation. Please try again.'));
@@ -433,7 +451,11 @@ export function WrenConversationProvider({ children }) {
       ) return;
       setSelectedConversationTitle(readField(response, 'title', 'Title') ?? null);
       setActivePropertyId(readField(response, 'propertyId', 'PropertyId') ?? null);
-      setMessages(asArray(readField(response, 'messages', 'Messages')).map(mapMessage));
+      const mappedMessages = asArray(readField(response, 'messages', 'Messages')).map(mapMessage);
+      const latestScope = latestWrenResponseScope(mappedMessages);
+      setResponseScopePropertyId(latestScope?.propertyId ?? null);
+      setHasResponseScope(latestScope !== undefined);
+      setMessages(mappedMessages);
     } catch {
       // The completed response remains visible if the history reload is temporarily unavailable.
     }
@@ -624,10 +646,23 @@ export function WrenConversationProvider({ children }) {
       }
       const hasConversationPropertyId = Object.hasOwn(response, 'conversationPropertyId') || Object.hasOwn(response, 'ConversationPropertyId');
       const serverConversationPropertyId = recordId(readField(response, 'conversationPropertyId', 'ConversationPropertyId'));
+      const responseScope = readWrenResponseScope(response);
+      const draftsDiscarded = Boolean(readField(response, 'draftsDiscarded', 'DraftsDiscarded'));
       const switchedConversationProperty = hasConversationPropertyId &&
         acceptedPropertyChoice?.pagePropertyId === confirmedContextPropertyId &&
         serverConversationPropertyId === acceptedPropertyChoice.pagePropertyId;
       if (hasConversationPropertyId) setActivePropertyId(serverConversationPropertyId);
+      if (responseScope !== undefined) {
+        setResponseScopePropertyId(responseScope.propertyId);
+        setHasResponseScope(true);
+      } else {
+        setResponseScopePropertyId(null);
+        setHasResponseScope(false);
+      }
+      if (draftsDiscarded) {
+        propertyChoiceRef.current = null;
+        if (drawer.paymentAddInitialSelection?.wrenPayment) drawer.closePaymentAddDrawer();
+      }
       if (switchedConversationProperty && drawer.paymentAddInitialSelection?.wrenPayment) drawer.closePaymentAddDrawer();
       const checklistPhoto = readChecklistPhoto(readField(response, 'checklistPhoto', 'ChecklistPhoto'));
       if (checklistPhoto) window.dispatchEvent(new CustomEvent(WREN_CHECKLIST_CHANGED_EVENT, {
@@ -684,6 +719,9 @@ export function WrenConversationProvider({ children }) {
             message.pendingConfirmation?.status?.toLowerCase() === 'pending') {
             return { ...message, pendingConfirmation: { ...message.pendingConfirmation, status: 'declined' } };
           }
+          if (draftsDiscarded && message.pendingConfirmation?.status?.toLowerCase() === 'pending') {
+            return { ...message, pendingConfirmation: { ...message.pendingConfirmation, status: 'declined' } };
+          }
           if (isTenantMessageConfirmation(message.pendingConfirmation) &&
             message.pendingConfirmation.status?.toLowerCase() === 'pending') {
             return { ...message, pendingConfirmation: { ...message.pendingConfirmation, status: 'stale' } };
@@ -713,7 +751,7 @@ export function WrenConversationProvider({ children }) {
           next,
           ...current.filter((item) => readField(item, 'id', 'Id') !== serverConversationId)
         ]);
-      });
+      }, { revalidate: conversationId == null || draftsDiscarded });
       return voiceReply || (voiceMode ? 'My response is in the chat.' : undefined);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -805,6 +843,7 @@ export function WrenConversationProvider({ children }) {
         if (confirm && resultStatus?.toLowerCase() === 'completed') drawer.notifyFinanceMutation();
       }
       if (!isCurrent()) return;
+      if (status.toLowerCase() !== 'pending') void mutateConversations((current) => current, { revalidate: true });
       setMessages((current) =>
         current.map((message) =>
           message.id === messageId
@@ -844,7 +883,7 @@ export function WrenConversationProvider({ children }) {
       aiRuntimeReady, wrenReadiness, summaryLoading, summaryError, dataReady, contextCounts,
       messages, input, thinking, voice, voiceActive, chatSendBlocked, chatArchived, conversationLoading, conversationError, handleChecklistPhotoUpload,
       checklistCamera, requestChecklistCamera, requestChecklistCameraCapture, closeChecklistCamera,
-      availableProperties, activePropertyId, propertyLabel, selectedScopeLabel, showFollowUpReplies,
+      availableProperties, activePropertyId, propertyLabel, responseScopePropertyId, hasResponseScope, selectedScopeLabel, showFollowUpReplies,
       confirmationLoading, confirmationErrors, handleResolveConfirmation, handleSend, updateInput,
       startNewConversation, openDock, closeDock, dockOpen, dockUnavailable, pagePropertyLabel
     }}>

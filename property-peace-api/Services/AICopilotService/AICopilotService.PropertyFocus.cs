@@ -16,6 +16,7 @@ public partial class AICopilotService
     // This is the subject of the conversation. Its pinned PropertyId remains the access boundary.
     // A receipt containing null records an explicit switch back to the portfolio.
     private sealed record PropertyFocus(long? PropertyId);
+    private sealed record PropertyScopeSwitch(long? PropertyId, string ScopeLabel);
 
     private static string PropertyContextQuestion(WrenPropertyContextChoiceDto choice) =>
         $"Do you mean {choice.ChatPropertyName} from this chat, or {choice.PagePropertyName}, the property you have open?";
@@ -28,11 +29,42 @@ public partial class AICopilotService
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex RelativeReportLocation = new(@"\b(?:here|(?:at|in|for|from)\s+(?:there|it|this\s+one|that\s+one))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex ExplicitPropertyScopeSwitch = new(
+        @"^\s*(?:switch|change)\s+(?:(?:the\s+)?(?:chat|property|properties|scope)\s+)?to\s+(?<target>.+?)\s*[.!?]*\s*$|^\s*(?:use|select)\s+(?:the\s+)?(?:property|scope)\s+(?<target>.+?)\s*[.!?]*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static bool AsksAboutPortfolio(string input) => PortfolioWideRead.IsMatch(input) || IsPropertyListRequest(input);
 
     private static bool IsRelativeReportProperty(string input) =>
         RelativePropertyReference.IsMatch(input) || RelativeReportLocation.IsMatch(input);
+
+    // Switching a chat's durable scope is intentionally opt-in. A named property in a report
+    // selects that report only, while this command updates later workflow turns as well.
+    private async Task<(PropertyScopeSwitch? Switch, string? Error)> TryReadExplicitPropertyScopeSwitchAsync(
+        WrenConversation conversation, string input, CancellationToken cancellationToken)
+    {
+        var command = ExplicitPropertyScopeSwitch.Match(input);
+        if (!command.Success) return (null, null);
+
+        var target = command.Groups["target"].Value.Trim();
+        if (NormalizeForMatch(target) is "allproperties" or "allmyproperties" or "allourproperties" or "alltheproperties" or
+            "portfolio" or "theportfolio" or "myportfolio" or "ourportfolio" or "wholeportfolio" or "entireportfolio")
+            return (new PropertyScopeSwitch(null, "All properties"), null);
+
+        var mention = await FindNamedPropertyMentionAsync(conversation.OrganizationId, null, target, cancellationToken);
+        if (mention is { Properties.Count: > 1 })
+            return (null, "I found more than one matching property. Which property should I switch to? You can use its street address.");
+        if (mention?.Properties is not [var property])
+            return (null, "I couldn't find that property in this workspace. Tell me the property name or street address to switch the chat.");
+
+        var readable = await ReadablePropertyViews(conversation.OrganizationId, property.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (readable == null)
+            return (null, "That property is no longer available in this workspace. Which property should I switch to?");
+
+        var label = OverdueRentPropertyLabel(readable) ?? "the selected property";
+        return (new PropertyScopeSwitch(property.Id, label), null);
+    }
 
     // A name or an explicit reference may scope a report for this turn. Only the selector's
     // pinned property can scope a general report. Page navigation and past answers are context.
@@ -185,8 +217,9 @@ public partial class AICopilotService
         return receipts.Select(ReadPropertyFocusReceipt).FirstOrDefault(focus => focus != null);
     }
 
-    private static PropertyFocus? ReadPropertyFocusReceipt(string json)
+    private static PropertyFocus? ReadPropertyFocusReceipt(string? json)
     {
+        if (string.IsNullOrWhiteSpace(json)) return null;
         try
         {
             using var document = JsonDocument.Parse(json);

@@ -9,6 +9,8 @@ namespace brownstone_hub_api.Dtos.RentCollection
         /// <summary>Monthly rent from leases already in effect today; excludes later starts and proration.</summary>
         public decimal CurrentRentRoll { get; set; }
         public decimal CollectedThisMonth { get; set; }
+        /// <summary>Finalized payment receipts dated in the selected month, before allocating them to rent periods.</summary>
+        public decimal CashReceivedThisMonth { get; set; }
         public decimal ExpectedThisMonth { get; set; } // Prorated expected rent for current month
         public decimal RemainingThisMonth { get; set; }
         public decimal Outstanding { get; set; }

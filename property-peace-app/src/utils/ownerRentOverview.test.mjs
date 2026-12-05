@@ -21,6 +21,7 @@ test('dashboard explicitly reconciles the current rent roll with a prorated sche
     currentRentRoll: 4200,
     expectedThisMonth: 4529.03,
     collectedThisMonth: 1000,
+    cashReceivedThisMonth: 2166,
     overdue: 0
   });
   const view = readFileSync(new URL('../sections/landlord/dashboard/OwnerRentOverview.jsx', import.meta.url), 'utf8');
@@ -29,14 +30,26 @@ test('dashboard explicitly reconciles the current rent roll with a prorated sche
   assert.equal(overview.hasCurrentRentRoll, true);
   assert.equal(overview.expectedRent, 4529.03);
   assert.equal(Number(overview.scheduledRentDelta.toFixed(2)), 329.03);
+  assert.equal(overview.cashReceivedThisMonth, 2166);
+  assert.equal(overview.cashReceiptDelta, 1166);
   assert.match(view, /rent\.hasCurrentRentRoll && rent\.currentRentRoll !== rent\.expectedRent/);
   assert.match(view, /Current rent roll: \$\{formatCurrency\(rent\.currentRentRoll\)\}\/mo\. This month's scheduled rent is \$\{formatCurrency\(Math\.abs\(rent\.scheduledRentDelta\)\)\}/);
   assert.match(view, /includes proration and leases starting later this month\./);
+  assert.match(view, /applied to scheduled rent of/);
+  assert.match(view, /Cash received this month:[\s\S]*formatCurrency\(rent\.cashReceivedThisMonth\)/);
+  assert.match(view, /Scheduled-rent progress uses[\s\S]*applied to this month's charges/);
+  assert.match(view, /formatCurrency\(Math\.abs\(rent\.cashReceiptDelta\)\)[\s\S]*difference between the two measures/);
+  assert.match(view, /Cash receipts can include deposits, lease fees, and payments for other rent periods; scheduled-rent allocation can include receipts posted before this month/);
+  assert.match(view, /rent\?\.hasCashReceivedThisMonth/);
   assert.match(view, /rent\.currentRentRoll !== rent\.expectedRent/);
 
   const zeroRoll = ownerHome.getOwnerRentOverview({ currentRentRoll: 0, expectedThisMonth: 329.03, collectedThisMonth: 0 });
   assert.equal(zeroRoll.hasCurrentRentRoll, true);
   assert.equal(zeroRoll.scheduledRentDelta, 329.03);
+
+  const cashOnlyMonth = ownerHome.getOwnerRentOverview({ expectedThisMonth: 0, collectedThisMonth: 0, cashReceivedThisMonth: 500 });
+  assert.equal(cashOnlyMonth.hasCashReceivedThisMonth, true);
+  assert.equal(cashOnlyMonth.cashReceivedThisMonth, 500);
 
   const olderResponse = ownerHome.getOwnerRentOverview({ expectedThisMonth: 329.03, collectedThisMonth: 0 });
   assert.equal(olderResponse.hasCurrentRentRoll, false);

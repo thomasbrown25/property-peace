@@ -1,4 +1,5 @@
 using brownstone_hub_api.Data;
+using brownstone_hub_api.Dtos.Lease;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Repositories.Applications;
 using brownstone_hub_api.Repositories.Checklists;
@@ -55,7 +56,7 @@ public sealed class WrenFinancialReadsTests
     }
 
     [Fact]
-    public async Task FinancialRead_DepositBalanceUsesRecordedDepositAndRefundState()
+    public async Task FinancialRead_DepositBalanceUsesLeaseChargesAndClassifiedReceipts()
     {
         await using var db = Db();
         SeedFinancialRecords(db);
@@ -65,8 +66,13 @@ public sealed class WrenFinancialReadsTests
             "How much do I hold in total deposits?", CancellationToken.None);
 
         response.Should().NotBeNull();
-        response!.Content.Should().Contain("$110.00");
-        response.Metrics.Should().ContainSingle(metric => metric.Label == "Security deposits received" && metric.Value == "110.00");
+        response!.Content.Should().Contain("$1,950.00").And.Contain("$310.00").And.Contain("$1,640.00")
+            .And.Contain("$110.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Stated deposit charges" && metric.Value == "1950.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Stated security deposits" && metric.Value == "1700.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Paid against deposit charges" && metric.Value == "310.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Remaining deposit charges" && metric.Value == "1640.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Finalized deposit-type payments" && metric.Value == "110.00");
     }
 
     [Fact]
@@ -74,22 +80,13 @@ public sealed class WrenFinancialReadsTests
     {
         await using var db = Db();
         SeedFinancialRecords(db);
-        db.Deposits.Add(new Deposit
-        {
-            Id = 24,
-            OrganizationId = 71,
-            LeaseId = 13,
-            Amount = 300m,
-            ReceivedDate = new DateTime(2026, 12, 4),
-            Notes = "Lease-stated amount without a received payment"
-        });
         db.Payments.Add(new Payment
         {
-            Id = 25,
+            Id = 28,
             OrganizationId = 71,
             LeaseId = 13,
             PropertyId = 11,
-            DepositId = 24,
+            DepositId = 27,
             Amount = 300m,
             Status = "Processing",
             PaymentDate = new DateTime(2026, 12, 4)
@@ -100,8 +97,8 @@ public sealed class WrenFinancialReadsTests
             "How much have I received in total deposits?", CancellationToken.None);
 
         response.Should().NotBeNull();
-        response!.Content.Should().Contain("$110.00").And.NotContain("$410.00");
-        response.Metrics.Should().ContainSingle(metric => metric.Value == "110.00");
+        response!.Content.Should().Contain("$310.00").And.NotContain("$610.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Paid against deposit charges" && metric.Value == "310.00");
     }
 
     [Fact]
@@ -115,7 +112,7 @@ public sealed class WrenFinancialReadsTests
             new Deposit { Id = 22, OrganizationId = 72, LeaseId = 13, Amount = 1000m, ReceivedDate = new DateTime(2025, 1, 2) });
         db.Payments.Add(new Payment
         {
-            Id = 26,
+            Id = 29,
             OrganizationId = 71,
             LeaseId = 13,
             PropertyId = 11,
@@ -145,7 +142,38 @@ public sealed class WrenFinancialReadsTests
         var response = await Service(db).TryBuildFinancialReadTurnAsync(71, null, new DateTime(2026, 12, 15),
             "How much do I hold in total deposits?", CancellationToken.None);
 
-        response!.Content.Should().Contain("$410.00");
+        response!.Content.Should().Contain("$810.00");
+    }
+
+    [Fact]
+    public async Task Chat_LeaseDepositQuestionUsesTheScopedLeaseChargeLedger()
+    {
+        await using var db = Db();
+        db.Organizations.Add(new Organization { Id = 71, Name = "Portfolio", IsActive = true });
+        db.Users.Add(new User { Id = 81, FirstName = "Landlord", Email = "landlord@example.test" });
+        db.OrganizationMembers.Add(new OrganizationMember { OrganizationId = 71, UserId = 81, Role = "Manager", IsActive = true });
+        db.Properties.Add(new Property { Id = 11, OrganizationId = 71, LandlordId = 81, Name = "Maple House" });
+        db.Units.Add(new Unit { Id = 12, OrganizationId = 71, PropertyId = 11, Name = "Unit 1" });
+        db.Leases.Add(new Lease { Id = 244, OrganizationId = 71, UnitId = 12, StartDate = new DateTime(2026, 1, 1),
+            EndDate = new DateTime(2027, 1, 1), DepositAmount = 1000m });
+        db.Deposits.Add(new Deposit { Id = 14, OrganizationId = 71, LeaseId = 244, Amount = 110m, ReceivedDate = new DateTime(2026, 1, 2) });
+        db.Payments.Add(new Payment { Id = 15, OrganizationId = 71, LeaseId = 244, PropertyId = 11, DepositId = 14,
+            Amount = 110m, Status = "Completed", PaymentDate = new DateTime(2026, 1, 2) });
+        await db.SaveChangesAsync();
+        var leases = new Mock<ILeaseRepository>();
+        leases.Setup(repository => repository.GetLeaseById(244, 71, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LoadLeaseDto { Id = 244, PropertyId = 11, PropertyName = "Maple House", UnitId = 12, UnitName = "Unit 1" });
+
+        var answer = await Service(db, leases.Object).ChatAsync(71, 81, new()
+        {
+            ClientRequestId = "wren-lease-244-deposit", Message = "How much is the deposit for lease 244?"
+        });
+
+        answer.Success.Should().BeTrue(answer.Message);
+        answer.Data!.Content.Should().Contain("$1,000.00").And.Contain("$110.00").And.Contain("$890.00");
+        answer.Data.Items.Should().Contain(item => item.Title == "Stated deposit charges" && item.Value == "$1,000.00");
+        answer.Data.Items.Should().Contain(item => item.Title == "Deposit paid" && item.Value == "$110.00");
+        answer.Data.Items.Should().Contain(item => item.Title == "Deposit remaining" && item.Value == "$890.00");
     }
 
     [Fact]
@@ -154,7 +182,6 @@ public sealed class WrenFinancialReadsTests
         await using var db = Db();
         SeedFinancialRecords(db);
         var member = new OrganizationMember { OrganizationId = 71, UserId = 81, Role = "Manager", IsActive = true };
-        db.Organizations.Add(new Organization { Id = 71, Name = "Portfolio", IsActive = true });
         db.Users.Add(new User { Id = 81, FirstName = "Landlord", Email = "landlord@example.test" });
         db.OrganizationMembers.Add(member);
         await db.SaveChangesAsync();
@@ -179,10 +206,14 @@ public sealed class WrenFinancialReadsTests
 
     private static void SeedFinancialRecords(DataContext db)
     {
+        db.Organizations.Add(new Organization { Id = 71, Name = "Portfolio", IsActive = true });
         db.Properties.Add(new Property { Id = 11, OrganizationId = 71, LandlordId = 81, Name = "Maple House" });
         db.Units.Add(new Unit { Id = 12, OrganizationId = 71, PropertyId = 11, Name = "Unit 1" });
-        db.Leases.Add(new Lease { Id = 13, OrganizationId = 71, UnitId = 12, StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 1, 1), RentAmount = 1000m });
+        db.Leases.Add(new Lease { Id = 13, OrganizationId = 71, UnitId = 12, StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 1, 1), RentAmount = 1000m,
+            DepositAmount = 1700m, PetDepositAmount = 100m });
+        db.LeaseDeposits.Add(new LeaseDeposit { Id = 24, OrganizationId = 71, LeaseId = 13, Name = "Key deposit", Amount = 150m, DueDate = new DateTime(2026, 1, 1) });
         db.Deposits.Add(new Deposit { Id = 14, OrganizationId = 71, LeaseId = 13, Amount = 110m, ReceivedDate = new DateTime(2026, 12, 4), Notes = "Security deposit" });
+        db.Deposits.Add(new Deposit { Id = 25, OrganizationId = 71, LeaseId = 13, Amount = 200m, ReceivedDate = new DateTime(2026, 12, 5), Notes = "Pet deposit" });
         db.Payments.AddRange(
             new Payment { Id = 15, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 18856m, Status = "Completed", PaymentDate = new DateTime(2026, 1, 3) },
             new Payment { Id = 16, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 325m, FeeId = 77, Status = "Completed", PaymentDate = new DateTime(2026, 12, 4) },
@@ -199,8 +230,8 @@ public sealed class WrenFinancialReadsTests
     private static DataContext Db() => new(new DbContextOptionsBuilder<DataContext>()
         .UseInMemoryDatabase($"wren-financial-{Guid.NewGuid()}", options => options.EnableNullChecks(false)).Options);
 
-    private static AICopilotService Service(DataContext db) => new(
-        Mock.Of<IPropertyRepository>(), Mock.Of<ITenantRepository>(), Mock.Of<ILeaseRepository>(), Mock.Of<IPaymentRepository>(),
+    private static AICopilotService Service(DataContext db, ILeaseRepository? leases = null) => new(
+        Mock.Of<IPropertyRepository>(), Mock.Of<ITenantRepository>(), leases ?? Mock.Of<ILeaseRepository>(), Mock.Of<IPaymentRepository>(),
         Mock.Of<IMaintenanceRequestRepository>(), Mock.Of<IApplicationRepository>(), Mock.Of<IChecklistRepository>(),
         Mock.Of<IConversationRepository>(), Mock.Of<IActionSuppressionService>(), Mock.Of<IUserRepository>(), db,
         Mock.Of<IOpenAIService>(), NullLogger<AICopilotService>.Instance, Mock.Of<IRentCollectionService>());
