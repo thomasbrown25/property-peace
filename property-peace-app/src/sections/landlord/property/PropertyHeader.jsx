@@ -6,12 +6,12 @@ import { alpha } from '@mui/material/styles';
 import { CheckOutlined, EnvironmentOutlined } from '@ant-design/icons';
 import AppIcon from 'components/AppIcon';
 import { getPropertyTypeLabel, formatCurrency } from 'utils/formatters';
-import { calculateNextPaymentDate, getNextDueDate } from 'utils/helper-methods';
 import { isDetachedSingleUnitType } from 'utils/propertyType';
 import { getPropertyRentBalance } from 'utils/leaseHeaderSummary';
+import { getPropertyRentDueDate } from 'utils/rentCollectionMetrics';
 import { useDrawer } from 'contexts/DrawerContext';
 import usePropertyRentCharges from 'hooks/usePropertyRentCharges';
-import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getNextBillingDueDate, getPropertyBillingDueByLease, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyRentCollectionState, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
+import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyNextUnpaidRentDate, getPropertyRentCollectionState, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
 
 const photoChipSx = {
   bgcolor: (theme) => alpha(theme.palette.brand.forest, 0.88),
@@ -20,35 +20,6 @@ const photoChipSx = {
 };
 const dateLabel = (value) =>
   value ? new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No active lease';
-
-// Show the earliest upcoming rent date across the property's long-term leases.
-const nextRentDueDate = (leases, billingDueByLease) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const dates = leases.flatMap((lease) => {
-    const start = lease.startDate ?? lease.StartDate;
-    if (!start) return [];
-    const frequency = String(lease.rentFrequency ?? lease.RentFrequency ?? 'Monthly').trim().toLowerCase() || 'monthly';
-    const dueDay = lease.rentDueDay ?? lease.RentDueDay ?? 1;
-    const billingDate = getNextBillingDueDate(lease, today);
-    const leaseId = String(lease.id ?? lease.Id);
-    if ((frequency === 'monthly' || billingDate !== undefined) && billingDueByLease.has(leaseId)) {
-      const { date: unpaidDate } = billingDueByLease.get(leaseId);
-      return unpaidDate ? [new Date(`${unpaidDate}T12:00:00`)] : [];
-    }
-    const next = billingDate !== undefined
-      ? billingDate
-      : frequency === 'monthly'
-        ? calculateNextPaymentDate(start, dueDay, lease.endDate ?? lease.EndDate)
-        : getNextDueDate(start, frequency, dueDay);
-    if (!next) return [];
-    const date = typeof next === 'string' ? new Date(`${next}T12:00:00`) : next;
-    const end = lease.endDate ?? lease.EndDate;
-    if (Number.isNaN(date.getTime()) || date < today || (end && date > new Date(`${String(end).slice(0, 10)}T23:59:59`))) return [];
-    return [date];
-  });
-  return dates.length ? new Date(Math.min(...dates.map((date) => date.getTime()))) : null;
-};
 
 function SummaryFact({ label, value }) {
   return (
@@ -82,10 +53,12 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
   const units = property?.units ?? property?.Units ?? [];
   const longTermUnits = units.filter((unit) => rentalMode(unit) !== 'shortTerm');
   const rentLeases = longTermUnits.map(getRentLease).filter(Boolean);
-  const billingDueByLease = getPropertyBillingDueByLease(rentRecords, propertyId);
-  const nextDue = nextRentDueDate(rentLeases, billingDueByLease);
   const hasLongTermUnits = longTermUnits.length > 0;
   const hasRentLease = rentLeases.length > 0;
+  const scheduledDue = getPropertyRentDueDate(propertyId, rentRecords, rentLoading || rentError);
+  const nextUnpaid = rentLoading || rentError ? null : getPropertyNextUnpaidRentDate(rentRecords, propertyId);
+  const scheduledDueLabel = scheduledDue ? dateLabel(`${scheduledDue}T12:00:00`) : null;
+  const nextUnpaidLabel = nextUnpaid ? dateLabel(`${nextUnpaid}T12:00:00`) : null;
   const firstUnit = units[0];
   const firstLease = firstUnit?.lease ?? firstUnit?.Lease;
   const tenants = firstLease?.tenants ?? firstLease?.Tenants ?? [];
@@ -100,9 +73,7 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
   const { dueAmount, overduePercent, pastDue } = monthly;
   const period = billingProgress?.period ?? 'month';
   const collectionAvailable = !rentLoading && !rentError && propertyId != null;
-  const paidInFull = collectionAvailable && hasRentLease && rentLeases.every((lease) =>
-    billingDueByLease.get(String(lease.id ?? lease.Id))?.paidInFull);
-  const nextDueLabel = nextDue ? dateLabel(nextDue) : paidInFull ? 'Paid in full' : hasRentLease ? '—' : 'No lease';
+  const nextDueLabel = scheduledDueLabel ?? (rentLoading ? 'Loading…' : hasRentLease ? '—' : 'No lease');
   const billingRentDue = getPropertyBillingRentDue(rentRecords, propertyId);
   const rentCollectionState = getPropertyRentCollectionState(rentRecords, propertyId, { hasRentLease });
   const shouldLoadChargeLedger = collectionAvailable && rentCollectionState === 'unavailable';
@@ -252,8 +223,11 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
             </Stack>
             <Divider />
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 1.5, rowGap: 0.75 }}>
-              <SummaryFact label="Next due date" value={nextDueLabel} />
+              <SummaryFact label="Next rent due" value={nextDueLabel} />
               <SummaryFact label="Leased rent" value={hasRentLease ? formatLeasedRent(longTermUnits) : 'No lease'} />
+              {nextUnpaidLabel && nextUnpaidLabel !== scheduledDueLabel && (
+                <SummaryFact label="Next unpaid rent" value={nextUnpaidLabel} />
+              )}
               <SummaryFact
                 label={isSingle ? 'Lease start' : 'Units'}
                 value={isSingle ? dateLabel(firstLease?.startDate ?? firstLease?.StartDate) : String(units.length)}

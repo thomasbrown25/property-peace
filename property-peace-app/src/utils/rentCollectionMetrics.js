@@ -8,6 +8,15 @@ export const getOverdueRent = (summary) => {
   return overdue == null ? null : finiteNonNegative(overdue);
 };
 
+export function getPropertyRentDueDate(propertyId, records = [], unavailable = false) {
+  if (propertyId == null || unavailable || !Array.isArray(records)) return null;
+  return records
+    .filter((record) => String(record.propertyId ?? record.PropertyId) === String(propertyId))
+    .map((record) => String(record.dueDate ?? record.DueDate ?? '').slice(0, 10))
+    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T12:00:00Z`)))
+    .sort()[0] ?? null;
+}
+
 const FINALIZED_RENT_STATUSES = new Set(['completed', 'paid']);
 
 const readDate = (item, ...keys) => keys.map((key) => item?.[key]).find(Boolean);

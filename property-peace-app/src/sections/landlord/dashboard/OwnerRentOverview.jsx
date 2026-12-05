@@ -47,7 +47,7 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
                 <Box component="strong" sx={{ fontSize: '1.125rem', color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
                   {formatCurrency(rent.income)}
                 </Box>{' '}
-                of {formatCurrency(rent.expectedRent)} collected
+                collected of {formatCurrency(rent.expectedRent)} scheduled
               </Typography>
               <Typography variant="body2" color="text.secondary" aria-hidden="true">
                 {Math.round(rent.collectionPct)}%
@@ -60,6 +60,9 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
               aria-label={`Rent collected for ${rent.period ? periodLabel : 'this month'}`}
               sx={{ height: 5, borderRadius: 8, bgcolor: 'action.selected', '& .MuiLinearProgress-bar': { borderRadius: 8 } }}
             />
+            <Typography variant="caption" color="text.secondary">
+              Scheduled rent includes proration and leases starting later this month.
+            </Typography>
           </>
         )}
         <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" columnGap={2}>

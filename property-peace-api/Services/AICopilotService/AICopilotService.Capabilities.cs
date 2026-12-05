@@ -21,13 +21,14 @@ public partial class AICopilotService
 
         var lookups = new (string Action, string Description)[]
         {
-            (WrenActionTypes.ReadPortfolio, "property and unit details"),
-            (WrenActionTypes.ReadTenantContacts, "tenant contact details"),
+            (WrenActionTypes.ReadPortfolio, "portfolio summaries, property and unit details, and current rent roll"),
+            (WrenActionTypes.ReadTenantContacts, "the tenant directory and tenant contact details"),
             (WrenActionTypes.ReadLeasesApplications, "leases, lease history, and rental applications"),
             (WrenActionTypes.ReadRentPayments, "rent payments, charges, and collection history"),
             (WrenActionTypes.ReadMaintenance, "maintenance requests"),
             (WrenActionTypes.ReadUrgentMessages, "urgent tenant conversations"),
-            (WrenActionTypes.ReadPortfolio, "listings, calendars, expenses, document listings, announcements, and move-in or move-out checklists"),
+            (WrenActionTypes.ReadPortfolio, "listings, calendar tasks, document listings, announcements, and move-in or move-out checklists"),
+            (WrenActionTypes.ReadFinances, "income, paid expenses, and recorded security deposits"),
             (WrenActionTypes.ReadVendors, "vendors")
         };
         var changes = new (string Action, string Description)[]
@@ -54,6 +55,10 @@ public partial class AICopilotService
         var content = "I can answer general property-management questions.";
         if (availableLookups.Count > 0)
             content += $" I can open supported pages and look up the records you can access here, including {FormatCapabilityList(availableLookups)}.";
+        if (WrenActionPolicy.Authorize(WrenActionTypes.ReadFinances, organization, membership).IsAvailable)
+            content += " I can draft monthly financial reports using those records.";
+        if (WrenActionPolicy.Authorize(WrenActionTypes.DraftLeaseOutreach, organization, membership).IsAvailable)
+            content += " I can draft tenant emails for your review.";
         if (availableChanges.Count > 0)
             content += $"\n\nWith your confirmation, I can {FormatCapabilityList(availableChanges)}.";
 

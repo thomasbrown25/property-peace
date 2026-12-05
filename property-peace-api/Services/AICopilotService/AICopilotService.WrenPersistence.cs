@@ -9,6 +9,9 @@ namespace brownstone_hub_api.Services.AICopilotService
 {
     public partial class AICopilotService
     {
+        private const string StoredDisplayValuesKey = "_verifiedDisplayValues";
+        private const string LegacyWrenReplyMessage = "This older Wren answer may be incomplete or out of date. Ask the question again for a current answer.";
+
         public async Task<ServiceResponse<List<WrenConversationSummaryDto>>> ListConversationsAsync(
             long organizationId, long userId, bool includeArchived = false, CancellationToken cancellationToken = default)
         {
@@ -34,8 +37,10 @@ namespace brownstone_hub_api.Services.AICopilotService
                     LastMessagePreview = x.Messages.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
                         .Select(m => m.ResponseJson != null && m.ResponseJson.Contains("\"" + MaintenanceReceiptKey + "\"")
                             ? "Maintenance reply"
-                            : m.ResponseJson != null && m.ResponseJson.Contains("\"" + OverdueRentReceiptKind + "\"")
-                                ? "Rent status reply" : m.Content).FirstOrDefault()
+                            : m.ResponseJson != null && (m.ResponseJson.Contains("\"" + OverdueRentReceiptKind + "\"") ||
+                                m.ResponseJson.Contains("\"" + LegacyOverdueRentReceiptKind + "\"")) ? "Rent status reply"
+                            : m.ResponseJson != null && m.ResponseJson.Contains("\"" + FinancialReadReceiptKind + "\"")
+                                ? "Financial reply" : m.Content).FirstOrDefault()
                 })
                 .ToListAsync(cancellationToken);
 
@@ -85,6 +90,11 @@ namespace brownstone_hub_api.Services.AICopilotService
                     m.ResponseJson != null)
                 .Select(m => new { m.Id, m.ResponseJson })
                 .ToListAsync(cancellationToken);
+            var verifiedDisplaysByMessage = new Dictionary<long, string[]>();
+            var metadataByMessage = storedMetadata.ToDictionary(stored => stored.Id, stored => stored.ResponseJson);
+            foreach (var message in conversation.Messages.Where(message => message.Role == "assistant" &&
+                IsLegacyUnreliableWrenReply(message.Content, metadataByMessage.GetValueOrDefault(message.Id))))
+                message.Content = LegacyWrenReplyMessage;
 
             var maintenanceEvidence = storedMetadata.ToDictionary(stored => stored.Id, stored => ReadMaintenanceAccess(stored.ResponseJson));
             // After a property switch, historical messages can refer to either property. Each
@@ -95,6 +105,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             var maintenanceDisplayValues = await ReadMaintenanceDisplayValuesAsync(organizationId, userId, historyPropertyId,
                 visibleMaintenance.RequestIds, cancellationToken);
             var canReadVendorHistory = await CanReadVendorHistoryAsync(organizationId, userId,
+                storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
+            var canReadFinancialHistory = await CanReadFinancialHistoryAsync(organizationId, userId,
                 storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
             var hasTenantDrafts = storedMetadata.Any(stored => ReadTenantMessageDraft(stored.ResponseJson) != null);
             var canReadTenantDrafts = !hasTenantDrafts || (await AuthorizeWrenActionAsync(
@@ -126,12 +138,19 @@ namespace brownstone_hub_api.Services.AICopilotService
                     message.Content = "Vendor details are no longer available to you.";
                     continue;
                 }
+                if (!canReadFinancialHistory && IsFinancialReadReceipt(stored.ResponseJson))
+                {
+                    message.Content = "Financial details are no longer available to you.";
+                    continue;
+                }
                 if (!HasMaintenanceAccess(maintenanceEvidence[stored.Id], visibleMaintenance))
                 {
                     message.Content = MaintenanceDetailsUnavailable;
                     continue;
                 }
+                if (message.Content == LegacyWrenReplyMessage) continue;
                 ApplyResponseMetadata(message, stored.ResponseJson);
+                verifiedDisplaysByMessage[stored.Id] = ReadStoredDisplayValues(stored.ResponseJson);
             }
 
             var confirmations = await _dataContext.WrenActionConfirmations
@@ -147,13 +166,14 @@ namespace brownstone_hub_api.Services.AICopilotService
                 WrenRedactionProfile.GeneratedOutput, sensitiveValues, WrenDataBoundary.MaxLabelLength).Text;
             foreach (var message in conversation.Messages)
             {
-                IEnumerable<string?>? allowedDisplayValues = maintenanceEvidence.GetValueOrDefault(message.Id) != null
-                    ? maintenanceDisplayValues : null;
+                IEnumerable<string?> allowedDisplayValues = verifiedDisplaysByMessage.GetValueOrDefault(message.Id) ?? [];
+                if (maintenanceEvidence.GetValueOrDefault(message.Id) != null)
+                    allowedDisplayValues = allowedDisplayValues.Concat(maintenanceDisplayValues);
                 if (message.Role == "assistant" && rentReceipts.GetValueOrDefault(message.Id)?.PropertyId is { } rentPropertyId &&
                     OverdueRentPropertyLabel(rentProperties?.GetValueOrDefault(rentPropertyId)) is { } rentPropertyLabel)
-                    allowedDisplayValues = (allowedDisplayValues ?? []).Append(rentPropertyLabel);
+                    allowedDisplayValues = allowedDisplayValues.Append(rentPropertyLabel);
                 if (message.TenantMessageDraft is { } tenantDraft)
-                    allowedDisplayValues = (allowedDisplayValues ?? []).Append(tenantDraft.RecipientName);
+                    allowedDisplayValues = allowedDisplayValues.Append(tenantDraft.RecipientName);
                 if (message.PendingConfirmation is { } draft && draftDisplays.TryGetValue(draft.Id, out var display))
                 {
                     foreach (var item in message.Items)
@@ -161,7 +181,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                         if (item.Title == "Property") item.Detail = display.Property;
                         if (item.Title == "Unit") item.Detail = display.Unit;
                     }
-                    allowedDisplayValues = (allowedDisplayValues ?? []).Concat([display.Property, display.Unit]);
+                    allowedDisplayValues = allowedDisplayValues.Concat([display.Property, display.Unit]);
                 }
                 SanitizeStoredMessage(message, sensitiveValues, allowedDisplayValues);
                 if (message.PendingConfirmation is not { } pending) continue;
@@ -180,13 +200,44 @@ namespace brownstone_hub_api.Services.AICopilotService
             return ServiceResponse<WrenConversationDto>.CreateSuccess(conversation);
         }
 
+        private static bool IsLegacyUnreliableWrenReply(string content, string? json) =>
+            content.Contains("I couldn't generate a complete answer right now.", StringComparison.Ordinal) ||
+            (json?.Contains(StoredDisplayValuesKey, StringComparison.Ordinal) != true &&
+                (HasUnrecoverableName(content) || HasUnrecoverableName(json))) ||
+            (json?.Contains(OverdueRentReceiptKind, StringComparison.Ordinal) != true &&
+                content.Contains("No—none of your active leases have overdue rent right now.", StringComparison.Ordinal));
+
+        private static bool HasUnrecoverableName(string? content) => content != null &&
+            (content.Contains("[ADDRESS]", StringComparison.Ordinal) || content.Contains("[PERSON]", StringComparison.Ordinal));
+
+        private static string[] ReadStoredDisplayValues(string? json)
+        {
+            if (string.IsNullOrEmpty(json) || !json.Contains(StoredDisplayValuesKey, StringComparison.Ordinal)) return [];
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                return document.RootElement.ValueKind == JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty(StoredDisplayValuesKey, out var values) && values.ValueKind == JsonValueKind.Array
+                    ? values.Deserialize<string[]>() ?? [] : [];
+            }
+            catch (JsonException) { return []; }
+        }
+
         private static bool IsVendorReadReceipt(string? responseJson) =>
             responseJson?.Contains($"\"_serverReceiptKind\":\"{VendorReadReceiptKind}\"", StringComparison.Ordinal) == true;
+
+        private static bool IsFinancialReadReceipt(string? responseJson) =>
+            responseJson?.Contains($"\"_serverReceiptKind\":\"{FinancialReadReceiptKind}\"", StringComparison.Ordinal) == true;
 
         private async Task<bool> CanReadVendorHistoryAsync(long organizationId, long userId,
             IEnumerable<string?> responseJson, CancellationToken cancellationToken) =>
             !responseJson.Any(IsVendorReadReceipt) ||
             (await AuthorizeWrenActionAsync(WrenActionTypes.ReadVendors, organizationId, userId, cancellationToken)).IsAvailable;
+
+        private async Task<bool> CanReadFinancialHistoryAsync(long organizationId, long userId,
+            IEnumerable<string?> responseJson, CancellationToken cancellationToken) =>
+            !responseJson.Any(IsFinancialReadReceipt) ||
+            (await AuthorizeWrenActionAsync(WrenActionTypes.ReadFinances, organizationId, userId, cancellationToken)).IsAvailable;
 
         public async Task<ServiceResponse<bool>> ArchiveConversationAsync(
             long organizationId, long userId, long conversationId, CancellationToken cancellationToken = default)

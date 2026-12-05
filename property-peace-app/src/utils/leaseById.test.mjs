@@ -33,3 +33,8 @@ test('lease detail page uses by-ID resolution rather than only the current proje
   const page = readFileSync(new URL('../pages/landlord/lease.jsx', import.meta.url), 'utf8');
   assert.match(page, /leaseById\(properties, leaseId\)/);
 });
+
+test('lease detail page renders the authorized by-ID response while the property cache is still loading', () => {
+  const page = readFileSync(new URL('../pages/landlord/lease.jsx', import.meta.url), 'utf8');
+  assert.match(page, /leaseById\(properties, leaseId\) \?\? scopedLeaseDetails/);
+});

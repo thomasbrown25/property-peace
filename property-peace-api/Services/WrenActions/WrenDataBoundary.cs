@@ -61,6 +61,8 @@ public static class WrenDataBoundary
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["portfolio"] = "/landlord/properties",
+            ["finances"] = "/landlord/finances",
+            ["checklists"] = "/landlord/checklists",
             ["rent-payments"] = "/landlord/finances?tab=payments",
             ["rent-collection"] = "/landlord/leases?view=overdue",
             ["lease-rent-ledger"] = "/landlord/leases",

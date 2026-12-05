@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as ownerHome from './ownerHome.js';
 import * as rentMetrics from './rentCollectionMetrics.js';
+import { getPropertyNextUnpaidRentDate } from '../sections/landlord/property/propertyHeaderMetrics.mjs';
+
+test('the property and dashboard use the same scheduled date when advance rent moves the next unpaid date', () => {
+  const records = [{ propertyId: 155, leaseId: 244, dueDate: '2027-01-01T00:00:00',
+    currentBillingPeriod: { nextUnpaidDueDate: '2027-02-01', paidInFull: true } }];
+  const propertyHeader = readFileSync(new URL('../sections/landlord/property/PropertyHeader.jsx', import.meta.url), 'utf8');
+
+  assert.equal(ownerHome.getPropertyRentDueDate(155, records), '2027-01-01');
+  assert.equal(rentMetrics.getPropertyRentDueDate(155, records), '2027-01-01');
+  assert.equal(getPropertyNextUnpaidRentDate(records, 155), '2027-02-01');
+  assert.match(propertyHeader, /getPropertyRentDueDate\(propertyId, rentRecords/);
+  assert.match(propertyHeader, /label="Next unpaid rent"/);
+});
 
 test('the Leases and Dashboard overdue totals use the same collection amount', () => {
   const summary = { expectedThisMonth: 6900, collectedThisMonth: 0, remainingThisMonth: 1200, outstanding: 6900, overdue: 5700 };

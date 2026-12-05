@@ -42,7 +42,7 @@ public sealed class WrenChatRelationalAdversarialTests
         var contender = Service(contenderDb, model.Object);
         var firstRequest = new WrenChatRequestDto
         {
-            ClientRequestId = "relational-race-key-001", Message = "portfolio overview"
+            ClientRequestId = "relational-race-key-001", Message = "Describe my rental unit layouts"
         };
 
         var firstTask = winner.ChatAsync(101, 201, firstRequest);
@@ -50,7 +50,7 @@ public sealed class WrenChatRelationalAdversarialTests
         var second = await contender.ChatAsync(101, 201, new WrenChatRequestDto
         {
             ClientRequestId = firstRequest.ClientRequestId,
-            Message = differentPayload ? "maintenance overview" : firstRequest.Message
+            Message = differentPayload ? "Describe my lease renewal options" : firstRequest.Message
         });
         releaseModel.SetResult(true);
         var first = await firstTask;
@@ -71,7 +71,7 @@ public sealed class WrenChatRelationalAdversarialTests
     {
         await using var database = await RelationalDatabase.CreateAsync();
         var model = CompletedModel();
-        var request = new WrenChatRequestDto { ClientRequestId = "scoped-replay-key-001", Message = "portfolio overview" };
+        var request = new WrenChatRequestDto { ClientRequestId = "scoped-replay-key-001", Message = "Describe my rental unit layouts" };
 
         await using (var db = database.Context())
             (await Service(db, model.Object).ChatAsync(101, 201, request)).Success.Should().BeTrue();

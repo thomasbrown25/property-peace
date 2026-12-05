@@ -11,10 +11,13 @@ public partial class AICopilotService
     private const RegexOptions TenantDraftPatternOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private const string TenantNamePattern = @"[\p{L}][\p{L}'’.-]*(?:\s+[\p{L}][\p{L}'’.-]*){0,2}";
     private static readonly Regex DirectTenantMessageDraft = new(
-        $@"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:draft|write)\s+(?:a\s+)?(?:message|note)\s+to\s+(?<recipient>{TenantNamePattern})\s+(?:saying|that)\s+(?<facts>.+)$",
+        $@"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:draft|write)\s+(?:(?:a|an)\s+)?(?:message|note|e-?mail)\s+to\s+(?<recipient>{TenantNamePattern})\s+(?:saying|that)\s+(?<facts>.+)$",
         TenantDraftPatternOptions | RegexOptions.Singleline);
     private static readonly Regex RentTenantFollowUpDraft = new(
         @"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:follow\s*up|remind|message)\s+(?:with\s+)?(?:the\s+)?(?:(?<property>[^.!?]+?)\s+)?tenant\s+(?:about|regarding)\s+rent\b",
+        TenantDraftPatternOptions);
+    private static readonly Regex OverdueTenantEmailDraft = new(
+        @"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:draft|write)\s+(?:(?:a|an)\s+)?(?:message|note|e-?mail)\s+to\s+(?:the\s+)?tenant\s+(?:at|in|for)\s+(?<property>.+?)\s+(?:about|regarding)\s+(?:(?:the|their)\s+)?(?:overdue|past[- ]due|unpaid)\s+rent\b",
         TenantDraftPatternOptions);
     private static readonly Regex ReplaceTenantDraft = new(
         @"^(?:please\s+)?replace\s+(?:the|this|that)\s+draft\s+with:\s*(?<body>.+)$",
@@ -39,6 +42,7 @@ public partial class AICopilotService
     {
         var direct = DirectTenantMessageDraft.Match(message);
         var rentFollowUp = RentTenantFollowUpDraft.Match(message);
+        if (!rentFollowUp.Success) rentFollowUp = OverdueTenantEmailDraft.Match(message);
         var replace = ReplaceTenantDraft.Match(message);
         var tone = TenantDraftTone.Match(message);
         var recipientReply = previousDraft is { NeedsRecipient: true } && !TenantDraftOtherRequest.IsMatch(message)
@@ -60,6 +64,9 @@ public partial class AICopilotService
             {
                 var visible = await ReadablePropertyViews(organizationId, propertyId).ToListAsync(cancellationToken);
                 var matches = FindStatusProperties(reference, visible, organizationId);
+                if (matches.Count == 0)
+                    matches = visible.Where(property => string.Equals(property.Name?.Trim(), $"{reference.Trim()} Property",
+                        StringComparison.OrdinalIgnoreCase)).ToList();
                 if (matches.Count != 1)
                     return DraftMessage("Which property should I check for the rent follow-up? Use its name or street address.");
                 propertyId = matches[0].Id;
@@ -151,7 +158,7 @@ public partial class AICopilotService
         var candidate = candidates[0];
         var opening = usuallyOnTime ? "I know you’re usually on time, so I wanted to check in" : "I wanted to check in";
         var draft = new TenantMessageDraft(candidate.Tenant.Id, candidate.Record.LeaseId, propertyId, TenantName(candidate.Tenant),
-            $"Hello {candidate.Tenant.Firstname},\n\n{opening} about the outstanding rent balance. Please feel free to reach out if you have questions or would like to talk it through.\n\nThank you.",
+            $"Hello {candidate.Tenant.Firstname},\n\n{opening} about the {FormatMoney(candidate.Record.OverdueAmount)} in overdue rent shown on your lease. Please feel free to reach out if you have questions or would like to talk it through.\n\nThank you.",
             true, candidate.Record.OverdueAmount, UsuallyPaysOnTime: usuallyOnTime);
         return BuildDraftTurn(draft, "Here’s a draft based on Rent Collection. Draft only. Nothing was sent.");
     }

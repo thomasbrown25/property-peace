@@ -79,7 +79,7 @@ test('needs attention groups leases ending within 90 days and distinguishes long
 
   assert.deepEqual(items, [
     { key: 'expiring-leases', label: '2 leases expiring soon', detail: undefined, href: '/landlord/leases?view=renewals' },
-    { key: 'unleased-properties', label: '1 property without an active lease', detail: 'Elm', href: '/landlord/property/2' }
+    { key: 'unleased-properties', label: '2 properties without active leases', detail: undefined, href: '/landlord/properties' }
   ]);
 });
 

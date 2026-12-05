@@ -31,6 +31,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         internal long? ResolvedPaymentId { get; set; }
         public long ConversationId { get; set; }
         public long? ConversationPropertyId { get; set; }
+        public bool ConversationReused { get; set; }
         public string ConversationTitle { get; set; } = string.Empty;
         public long UserMessageId { get; set; }
         public long AssistantMessageId { get; set; }

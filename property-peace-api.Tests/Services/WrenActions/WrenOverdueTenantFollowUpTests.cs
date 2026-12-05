@@ -307,8 +307,10 @@ public sealed class WrenOverdueTenantFollowUpTests
         model.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task Chat_RentFollowUpWithMultipleEligibleTenants_ClarifiesWithoutDraftingOrSending()
+    [Theory]
+    [InlineData("Follow up with the Edgemont tenant about rent. Be nice about it, they're usually on time.", true)]
+    [InlineData("Draft an email to the tenant at Edgemont about overdue rent.", false)]
+    public async Task Chat_RentFollowUpWithMultipleEligibleTenants_ClarifiesWithoutDraftingOrSending(string prompt, bool usuallyOnTime)
     {
         await using var db = Db();
         SeedAuthority(db, manager: true);
@@ -332,7 +334,7 @@ public sealed class WrenOverdueTenantFollowUpTests
         var result = await service.ChatAsync(OrganizationId, UserId, new()
         {
             ClientRequestId = "rent-follow-up-ambiguous", PropertyId = propertyId,
-            Message = "Follow up with the Edgemont tenant about rent. Be nice about it, they're usually on time."
+            Message = prompt
         });
 
         result.Success.Should().BeTrue();
@@ -346,7 +348,8 @@ public sealed class WrenOverdueTenantFollowUpTests
         });
         selected.Success.Should().BeTrue();
         selected.Data!.TenantMessageDraft!.RecipientName.Should().Be("Casey Morgan");
-        selected.Data.TenantMessageDraft.Message.Should().Contain("usually on time");
+        selected.Data.TenantMessageDraft.Message.Should().Contain("in overdue rent");
+        if (usuallyOnTime) selected.Data.TenantMessageDraft.Message.Should().Contain("usually on time");
         selected.Data.PendingConfirmation.Should().BeNull();
         sender.VerifyNoOtherCalls();
         rentCollection.Verify(source => source.GetRentCollection(OrganizationId, propertyId, null, true, null), Times.Exactly(2));

@@ -13,6 +13,7 @@ public static class WrenActionTypes
     public const string ReadUrgentMessages = "read.urgent_messages";
     public const string ReadTenantContacts = "read.tenant_contacts";
     public const string ReadVendors = "read.vendors";
+    public const string ReadFinances = "read.finances";
 
     public const string CreateMaintenanceRequest = "maintenance.request.create";
     public const string EditMaintenanceRequest = "maintenance.request.edit";
@@ -54,6 +55,7 @@ public static class WrenActionTypes
         ReadUrgentMessages,
         ReadTenantContacts,
         ReadVendors,
+        ReadFinances,
         CreateMaintenanceRequest,
         EditMaintenanceRequest,
         DeleteMaintenanceRequest,

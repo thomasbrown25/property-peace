@@ -122,6 +122,13 @@ test('safe Wren navigation accepts only approved landlord destinations', () => {
   ]) assert.equal(safeWrenNavigationRoute(route), null);
 });
 
+test('renewal navigation preserves the requested day window and optional property scope', () => {
+  const route = '/landlord/leases?view=renewals&days=60&propertyId=42';
+  assert.equal(safeWrenNavigationRoute(route), route);
+  assert.equal(safeWrenNavigationRoute('/landlord/leases?view=renewals&days=1000'), null);
+  assert.equal(safeWrenNavigationRoute('/landlord/leases?view=overdue&days=60'), null);
+});
+
 test('popup opens a requested record while full-page Wren requires an explicit page command', () => {
   const showRequest = { route: '/landlord/maintenance/42', explicit: false };
   assert.equal(resolveWrenAutoNavigation(showRequest, false), showRequest.route);

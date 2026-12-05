@@ -110,6 +110,13 @@ export function getPropertyBillingDueByLease(records, propertyId) {
   return dueByLease;
 }
 
+export function getPropertyNextUnpaidRentDate(records, propertyId) {
+  return [...getPropertyBillingDueByLease(records, propertyId).values()]
+    .map(({ date }) => typeof date === 'string' ? date.slice(0, 10) : null)
+    .filter((date) => date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T12:00:00Z`)))
+    .sort()[0] ?? null;
+}
+
 export function getPropertyBillingProgress(records, propertyId) {
   const periods = forProperty(records, propertyId).map((record) => read(record, 'currentBillingPeriod')).filter(Boolean);
   const names = new Set(periods.map((period) => read(period, 'period')));

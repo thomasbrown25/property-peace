@@ -21,7 +21,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             "portfolio", "rent-payments", "maintenance", "leases-applications", "urgent-messages"
         };
         private const string RecentLateRentQuestion = "Want me to check which tenants on active leases paid rent late in the past few months?";
-        private const string OverdueRentReceiptKind = "overdue-rent-status-v1";
+        private const string OverdueRentReceiptKind = "overdue-rent-status-v2";
+        private const string LegacyOverdueRentReceiptKind = "overdue-rent-status-v1";
         private const string RentCollectionSourceKind = "rent-collection";
         private const string TenantMessageDraftReceiptKey = "_tenantMessageDraft";
 
@@ -158,6 +159,33 @@ namespace brownstone_hub_api.Services.AICopilotService
                         ServiceResponse<WrenChatResponseDto>.CreateError("Property not found.", statusCode: 404),
                         "rejected", "not_found", cancellationToken);
 
+                if (conversation == null && inputRedaction.RedactionCount == 0 && !WriteCapabilityRequest.IsMatch(rawInput) &&
+                    !Regex.IsMatch(rawInput, @"\b(?:draft|write|send|assign|schedule|remind)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                {
+                    // Opening the launcher starts a new client-side draft, so a repeated quick
+                    // question arrives without a conversation ID. Reuse the most recent active
+                    // conversation that began with this exact sanitized question instead of
+                    // creating another identically titled history item. Legacy conversations
+                    // containing unrecoverable redaction markers or a failed generated reply are
+                    // deliberately excluded so the user can get a fresh answer.
+                    var reusableCandidates = await _dataContext.WrenConversations.AsNoTracking()
+                        .Where(x => x.OrganizationId == organizationId && x.UserId == userId && !x.IsArchived &&
+                            x.PropertyId == propertyId && !x.Messages.Any(m => m.Role == "user" && m.Content != safeInput) &&
+                            !x.Messages.Any(m => m.Role == "assistant" && (m.Content.Contains("[ADDRESS]") || m.Content.Contains("[PERSON]") ||
+                                m.Content.Contains("I couldn't generate a complete answer right now."))))
+                        .OrderByDescending(x => x.UpdatedAt).ThenByDescending(x => x.Id)
+                        .Take(50)
+                        .Select(x => new { x.Id, Prompt = x.Messages.Where(m => m.Role == "user")
+                            .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).Select(m => m.Content).FirstOrDefault() })
+                        .ToListAsync(cancellationToken);
+                    if (reusableCandidates.FirstOrDefault(x => x.Prompt == safeInput) is { } reusable)
+                    {
+                        conversation = await _dataContext.WrenConversations.SingleOrDefaultAsync(x => x.Id == reusable.Id &&
+                            x.OrganizationId == organizationId && x.UserId == userId && !x.IsArchived, cancellationToken);
+                        if (conversation != null) isFirstTurn = false;
+                    }
+                }
+
                 if (conversation == null)
                 {
                     conversation = new WrenConversation
@@ -208,9 +236,13 @@ namespace brownstone_hub_api.Services.AICopilotService
                     historyWithAccess.Select(entry => entry.Access), cancellationToken);
                 var canReadVendorHistory = await CanReadVendorHistoryAsync(organizationId, userId,
                     storedHistory.Select(message => message.ResponseJson), cancellationToken);
+                var canReadFinancialHistory = await CanReadFinancialHistoryAsync(organizationId, userId,
+                    storedHistory.Select(message => message.ResponseJson), cancellationToken);
                 var authorizedHistory = historyWithAccess.Where(entry => HasMaintenanceAccess(entry.Access, visibleHistory) &&
-                    (canReadVendorHistory || !IsVendorReadReceipt(entry.Message.ResponseJson))).ToList();
+                    (canReadVendorHistory || !IsVendorReadReceipt(entry.Message.ResponseJson)) &&
+                    (canReadFinancialHistory || !IsFinancialReadReceipt(entry.Message.ResponseJson))).ToList();
                 var history = authorizedHistory
+                    .Where(entry => entry.Message.Role != "assistant" || !IsLegacyUnreliableWrenReply(entry.Message.Content, entry.Message.ResponseJson))
                     .Select(entry => new WrenHistoryEntry(entry.Message.Role, entry.Message.Content,
                         ReadResponseMetadata(entry.Message.ResponseJson)?.FollowUpQuestion)).ToList();
                 var hasSwitchedProperty = switchedProperty || storedHistory.Any(message => message.ResponseJson == PropertyContextSwitchReceipt);
@@ -237,7 +269,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                 var maintenanceView = ViewNavigationIntent.Match(rawInput);
                 var explicitMaintenanceNavigation = maintenanceView.Groups["explicit"].Success || PageOpeningRequest.IsMatch(rawInput);
                 var refersToCurrentRequest = CurrentRequestView.IsMatch(rawInput);
-                var wantsMaintenanceView = (maintenanceView.Success || explicitMaintenanceNavigation) && (hasMaintenanceReference || hasMaintenanceSubject ||
+                var urgentMaintenanceRead = UrgentMaintenanceRead.IsMatch(rawInput);
+                var wantsMaintenanceView = (explicitMaintenanceNavigation || maintenanceView.Success && !urgentMaintenanceRead) && (hasMaintenanceReference || hasMaintenanceSubject ||
                     MaintenancePageSubject.IsMatch(rawInput) ||
                     (request.ContextMaintenanceRequestId.HasValue || lastAssistantAccess is { RequestIds.Length: > 0 }) && refersToCurrentRequest);
                 var wantsSpecificMaintenance = wantsMaintenanceView && (hasMaintenanceReference || refersToCurrentRequest ||
@@ -256,7 +289,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                         null, recentReply, cancellationToken, lastAssistantAccess.RequestIds);
                 }
                 var maintenanceRead = !isStandaloneGreeting &&
-                    (hasMaintenanceReference || hasMaintenanceSubject || casualMaintenanceListQuestion || currentMaintenanceQuestion || wantsMaintenanceView);
+                    (hasMaintenanceReference || hasMaintenanceSubject || casualMaintenanceListQuestion || currentMaintenanceQuestion || wantsMaintenanceView || urgentMaintenanceRead);
                 var asksForOverdueRent = IsOverdueRentStatusRequest(safeInput);
                 var asksForRentCollectionStatus = IsRentCollectionStatusRequest(safeInput);
                 var statusUpdate = maintenanceRead || asksForOverdueRent || asksForRentCollectionStatus ? Match.Empty : statusPhrase;
@@ -330,6 +363,14 @@ namespace brownstone_hub_api.Services.AICopilotService
                     var capabilities = await DescribeWrenCapabilitiesAsync(organizationId, userId, cancellationToken);
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, capabilities, isFirstTurn,
                         cancellationToken, sensitiveValues);
+                }
+
+                if (isStandaloneGreeting)
+                {
+                    var content = safeInput.StartsWith("yo", StringComparison.OrdinalIgnoreCase)
+                        ? "Hey, what's up? How can I help you today?" : "Hi! How can I help you today?";
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, new() { Content = content },
+                        isFirstTurn, cancellationToken, sensitiveValues);
                 }
 
                 var propertyContextDiffersFromPage = currentPropertyContext != pagePropertyId;
@@ -420,6 +461,88 @@ namespace brownstone_hub_api.Services.AICopilotService
                         cancellationToken, sensitiveValues, exactAllowedDisplayValues: propertyRename.DisplayValues,
                         confirmation: propertyRename.Confirmation);
 
+                var ordinal = PropertyOrdinal(rawInput);
+                if (ordinal.HasValue || FocusedMonthlyRentRead.IsMatch(rawInput))
+                {
+                    long? detailPropertyId = null;
+                    if (ordinal is { } index)
+                    {
+                        var list = authorizedHistory.AsEnumerable().Reverse()
+                            .TakeWhile(entry => entry.Message.ResponseJson != PropertyContextSwitchReceipt)
+                            .Where(entry => entry.Message.Role == "assistant")
+                            .Select(entry => ReadPortfolioPropertyIds(entry.Message.ResponseJson)).FirstOrDefault(ids => ids != null);
+                        if (list == null || index < 0 || index >= list.Length)
+                            return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                                new() { Content = "Which property do you mean? Tell me its name or ask me to list your properties first." },
+                                isFirstTurn, cancellationToken, sensitiveValues);
+                        detailPropertyId = list[index];
+                    }
+                    else
+                    {
+                        var scope = await ResolvePropertyReadFocusAsync(conversation, currentPropertyContext, false, cancellationToken);
+                        detailPropertyId = scope.Focus?.PropertyId;
+                    }
+
+                    if (detailPropertyId is { } detailId && (!conversation.PropertyId.HasValue || detailId == conversation.PropertyId))
+                    {
+                        var detail = await ReadPropertyDetailAsync(organizationId, userId, detailId,
+                            includeNavigation: false, explicitNavigation: false, cancellationToken);
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                            detail ?? new() { Content = "That property isn’t available in this chat’s scope." }, isFirstTurn,
+                            cancellationToken, sensitiveValues, detail?.Sources, detail?.VoiceDisplayValues,
+                            propertyFocus: detail == null ? null : new PropertyFocus(detailId));
+                    }
+                }
+
+                if (!WriteCapabilityRequest.IsMatch(rawInput) && ChecklistScheduleRead.IsMatch(rawInput))
+                {
+                    var mention = await FindNamedPropertyMentionAsync(organizationId, conversation.PropertyId, rawInput, cancellationToken);
+                    if (mention == null && ChecklistNamedScope.IsMatch(rawInput))
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                            new() { Content = "I couldn’t match that property. Tell me its name or street address and I’ll check for scheduled checklist handoffs." },
+                            isFirstTurn, cancellationToken, sensitiveValues);
+                    var scope = await ResolvePropertyReadFocusAsync(conversation, currentPropertyContext, AsksAboutPortfolio(rawInput),
+                        cancellationToken, mention);
+                    if (scope.Error != null)
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage, new() { Content = scope.Error },
+                            isFirstTurn, cancellationToken, sensitiveValues);
+                    var upcoming = await ReadUpcomingChecklistsAsync(organizationId, scope.Focus?.PropertyId, rawInput, cancellationToken);
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, upcoming.Response,
+                        isFirstTurn, cancellationToken, sensitiveValues, upcoming.Response.Sources, upcoming.DisplayValues, propertyFocus: scope.Focus);
+                }
+
+                var portfolioRead = MatchPortfolioRead(rawInput);
+                if (portfolioRead is { } read && !statusUpdate.Success && !hasMaintenanceReference && !explicitMaintenanceNavigation)
+                {
+                    var isOverview = read is PortfolioRead.Overview or PortfolioRead.Risks;
+                    var mention = isOverview ? null : await FindNamedPropertyMentionAsync(organizationId,
+                        conversation.PropertyId, rawInput, cancellationToken);
+                    var scope = isOverview
+                        ? (Focus: new PropertyFocus(conversation.PropertyId), Error: (string?)null)
+                        : await ResolvePropertyReadFocusAsync(conversation, currentPropertyContext,
+                            AsksAboutPortfolio(rawInput) && mention == null, cancellationToken, mention);
+                    if (scope.Error != null)
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                            new() { Content = scope.Error }, isFirstTurn, cancellationToken, sensitiveValues);
+
+                    var portfolio = await ReadPortfolioFactsAsync(conversation, scope.Focus?.PropertyId, read, rawInput,
+                        request.ClientTimeZone, cancellationToken);
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, portfolio.Response,
+                        isFirstTurn, cancellationToken, sensitiveValues, portfolio.Response.Sources, portfolio.DisplayValues,
+                        maintenanceAccess: portfolio.Access, serverNavigation: portfolio.Response.Navigation,
+                        propertyFocus: scope.Focus, portfolioPropertyIds: portfolio.PropertyIds);
+                }
+
+                if (TenantDirectoryQuestion.IsMatch(rawInput))
+                {
+                    if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadTenantContacts, organizationId, userId, cancellationToken)).IsAvailable)
+                        return await TerminalizeChatErrorAsync(operation, ServiceResponse<WrenChatResponseDto>.CreateError(
+                            WrenActionErrorCodes.Forbidden, statusCode: StatusCodes.Status403Forbidden), "rejected", "forbidden", cancellationToken);
+                    var tenants = await ReadTenantContactsAsync(organizationId, conversation.PropertyId, null, TenantContactField.NamesOnly, cancellationToken);
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage, tenants.Response,
+                        isFirstTurn, cancellationToken, sensitiveValues, tenants.Sources, tenants.AllowedDisplayValues);
+                }
+
                 if (!maintenanceRead && !statusUpdate.Success &&
                     await TryResolveContextualRecordViewWithDraftAsync(conversation, currentPropertyContext, rawInput, previousContextualRecordDraft,
                         cancellationToken, propertyContextDiffersFromPage ? null : request.ContextListingId,
@@ -430,12 +553,33 @@ namespace brownstone_hub_api.Services.AICopilotService
 
                 if (!maintenanceRead && !statusUpdate.Success &&
                     (await TryReadWorkspaceAsync(conversation, currentPropertyContext, rawInput, cancellationToken) ??
-                     await TryReadNamedPropertyAsync(organizationId, propertyId, currentPropertyContext, rawInput, cancellationToken) ??
+                     await TryReadNamedPropertyAsync(organizationId, userId, propertyId, currentPropertyContext, rawInput, cancellationToken) ??
                      await TryResolveLandlordViewAsync(conversation, currentPropertyContext, rawInput, cancellationToken)) is { } view)
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, view, isFirstTurn,
                         cancellationToken, sensitiveValues, view.Sources, view.VoiceDisplayValues,
                         serverReceiptKind: view.Navigation?.Route == "/landlord/vendors" ? VendorReadReceiptKind : null,
                         serverNavigation: view.Navigation);
+
+                if (!maintenanceRead && !statusUpdate.Success && !PageOpeningRequest.IsMatch(rawInput) && IsFinancialReadQuestion(rawInput))
+                {
+                    if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadFinances, organizationId, userId, cancellationToken)).IsAvailable)
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                            new() { Content = "You need owner or manager access to view financial reports in this workspace." },
+                            isFirstTurn, cancellationToken, sensitiveValues);
+
+                    var mention = await FindNamedPropertyMentionAsync(organizationId, conversation.PropertyId, rawInput, cancellationToken);
+                    var focus = await ResolvePropertyReadFocusAsync(conversation, currentPropertyContext, AsksAboutPortfolio(rawInput),
+                        cancellationToken, mention);
+                    if (focus.Error != null)
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                            new() { Content = focus.Error }, isFirstTurn, cancellationToken, sensitiveValues);
+
+                    if (await TryBuildFinancialReadTurnAsync(organizationId, focus.Focus?.PropertyId,
+                        await ReadWorkflowLocalTodayAsync(userId, request.ClientTimeZone), rawInput, cancellationToken) is { } financial)
+                        return await PersistAssistantResponseAsync(operation, conversation, userMessage, financial,
+                            isFirstTurn, cancellationToken, sensitiveValues, financial.Sources, financial.VoiceDisplayValues,
+                            serverReceiptKind: FinancialReadReceiptKind, propertyFocus: focus.Focus);
+                }
 
                 // A page request can overlap a report or unavailable data category. Give the planner
                 // a chance to identify the page before those handlers return their usual response.
@@ -623,13 +767,11 @@ namespace brownstone_hub_api.Services.AICopilotService
 
                 var plan = statusUpdate.Success
                     ? new WrenReadPlan { Scopes = ["portfolio", "rent-payments", "maintenance"] }
-                    : isStandaloneGreeting
-                        ? new WrenReadPlan { AnswerWithoutOrganizationData = true }
-                        : acceptedLateRentFollowUp
-                            ? new WrenReadPlan { Scopes = ["rent-payments"] }
-                            : maintenanceRead || normalizedPrompt == "summarizeurgentmaintenance"
-                                ? new WrenReadPlan { Scopes = ["maintenance"] }
-                                : earlyPagePlan ?? await PlanGeneralReadAsync();
+                    : acceptedLateRentFollowUp
+                        ? new WrenReadPlan { Scopes = ["rent-payments"] }
+                        : maintenanceRead
+                            ? new WrenReadPlan { Scopes = ["maintenance"] }
+                            : earlyPagePlan ?? await PlanGeneralReadAsync();
                 if (earlyPagePlan == null && await CompletePlannedPageAsync(plan) is { } pageResponse)
                     return pageResponse;
 
@@ -677,6 +819,14 @@ namespace brownstone_hub_api.Services.AICopilotService
                 var context = new Dictionary<string, object>();
                 if (propertyId.HasValue) context["Scope"] = "Selected property only";
                 var contextSensitiveValues = new List<string?>(sensitiveValues);
+                var readReferences = new Dictionary<(string Kind, long Id), string>();
+                string ReadReference(string kind, long id)
+                {
+                    if (!readReferences.TryGetValue((kind, id), out var reference))
+                        readReferences[(kind, id)] = reference = $"{kind} {readReferences.Count + 1}";
+                    return reference;
+                }
+                var contextToday = DateTime.UtcNow.Date;
                 List<LoadLeaseDto>? leases = null;
                 List<LoadPaymentDto>? payments = null;
                 MaintenanceContext? maintenanceContext = null;
@@ -699,11 +849,20 @@ namespace brownstone_hub_api.Services.AICopilotService
                             properties ??= await _propertyRepository.GetPropertiesByOrganizationId(organizationId);
                             if (propertyId.HasValue) properties = properties.Where(p => p.Id == propertyId).ToList();
                             contextSensitiveValues.InsertRange(0, properties.SelectMany(p => new[] { p.Name, p.StreetAddress }));
+                            var currentLeasesByUnit = properties.Any(property => property.Units is { Count: > 0 })
+                                ? (await ReadCurrentPortfolioLeasesAsync(organizationId, propertyId, contextToday, cancellationToken))
+                                    .DistinctBy(lease => lease.UnitId).ToDictionary(lease => lease.UnitId)
+                                : new Dictionary<long, PortfolioLease>();
                             context["Portfolio"] = properties.Take(60).Select(p => new
                             {
-                                Label = "Property record",
+                                Label = ReadReference("Property", p.Id),
                                 UnitCount = p.Units?.Count ?? 0,
-                                Units = p.Units?.Take(100).Select(u => new { Label = "Unit record", u.RentAmount }).ToList()
+                                Units = p.Units?.Take(100).Select(u =>
+                                {
+                                    var lease = currentLeasesByUnit.GetValueOrDefault(u.Id);
+                                    return new { Label = ReadReference("Unit", u.Id), HasCurrentLease = lease != null,
+                                        RentAmount = lease?.Rent, RentFrequency = lease?.Frequency, CurrentLease = lease == null ? null : ReadReference("Lease", lease.Id) };
+                                }).ToList()
                             }).ToList();
                             break;
                         case "rent-payments":
@@ -724,13 +883,16 @@ namespace brownstone_hub_api.Services.AICopilotService
                             {
                                 Leases = leases.Take(150).Select(l => new
                                 {
-                                    Property = "Property record", Unit = "Unit record", l.RentAmount, l.RentDueDay, l.StartDate, l.EndDate, l.IsActive,
+                                    Label = ReadReference("Lease", l.Id), Property = ReadReference("Property", l.PropertyId),
+                                    Unit = ReadReference("Unit", l.UnitId), l.RentAmount, l.RentFrequency, l.RentDueDay, l.StartDate, l.EndDate,
+                                    IsCurrent = LeaseOccupancy.IsActiveOn(l, contextToday),
                                     TenantCount = l.Tenants.Count
-                                }),
+                                }).ToList(),
                                 Payments = ValidRentPayments(payments).Take(200).Select(p => new
                                 {
-                                    Property = "Property record", Unit = "Unit record", p.Amount, p.PaymentDate, p.Status
-                                })
+                                    Lease = ReadReference("Lease", p.LeaseId), Property = ReadReference("Property", p.PropertyId),
+                                    Unit = p.UnitId is { } unitId ? ReadReference("Unit", unitId) : null, p.Amount, p.PaymentDate, p.Status
+                                }).ToList()
                             };
                             break;
                         case "maintenance":
@@ -759,9 +921,11 @@ namespace brownstone_hub_api.Services.AICopilotService
                             {
                                 Leases = leases.Take(150).Select(l => new
                                 {
-                                    Property = "Property record", Unit = "Unit record", l.StartDate, l.EndDate, l.RentAmount, l.IsActive,
+                                    Label = ReadReference("Lease", l.Id), Property = ReadReference("Property", l.PropertyId),
+                                    Unit = ReadReference("Unit", l.UnitId), l.StartDate, l.EndDate, l.RentAmount, l.RentFrequency,
+                                    IsCurrent = LeaseOccupancy.IsActiveOn(l, contextToday),
                                     TenantCount = l.Tenants.Count
-                                }),
+                                }).ToList(),
                                 Applications = applications.Take(100).Select(a => new
                                 {
                                     Applicant = "Applicant record", Property = "Property record", Unit = "Unit record", a.Status, a.CreatedAt
@@ -840,7 +1004,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, propertyList,
                         isFirstTurn, cancellationToken, outputSensitiveValues, serverSources, authorizedPropertyNames,
                         serverNavigation: maintenanceView.Success ? new() { Route = "/landlord/properties", Explicit = maintenanceView.Groups["explicit"].Success } : null,
-                        propertyFocus: readFocus);
+                        propertyFocus: readFocus, portfolioPropertyIds: properties.Take(WrenDataBoundary.MaxItems).Select(property => property.Id).ToArray());
                 }
 
                 if (timingQuestion && properties != null && leases != null && payments != null)
@@ -940,7 +1104,11 @@ namespace brownstone_hub_api.Services.AICopilotService
                     var filter = requestedPage.Filter?.Trim().ToLowerInvariant();
                     if (destination == NamedPropertyDestination && filter == null && propertyMention != null)
                     {
-                        var view = BuildNamedPropertyView(propertyMention.Properties, explicitNavigation: true);
+                        var view = propertyMention.Properties is [var property]
+                            ? await ReadPropertyDetailAsync(organizationId, userId, property.Id, includeNavigation: true,
+                                explicitNavigation: true, cancellationToken, includeDetails: false)
+                            : new WrenChatResponseDto { Content = "I found more than one property with that name. Which street address should I open?" };
+                        if (view == null) return null;
                         return await PersistAssistantResponseAsync(operation, conversation, userMessage, view, isFirstTurn,
                             cancellationToken, sensitiveValues, view.Sources, view.VoiceDisplayValues, serverNavigation: view.Navigation);
                     }
@@ -1389,7 +1557,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             WrenContextualRecordDraft? contextualRecordDraft = null,
             WrenExpenseListingDraft? expenseListingDraft = null,
             WrenLeasePropertyDraft? leasePropertyDraft = null,
-            TenantMessageDraft? tenantMessageDraft = null)
+            TenantMessageDraft? tenantMessageDraft = null,
+            long[]? portfolioPropertyIds = null)
         {
             // The model call is complete before this short transaction. SQL identity generation may
             // require an initial save, but assistant content remains invisible unless metadata and
@@ -1449,6 +1618,9 @@ namespace brownstone_hub_api.Services.AICopilotService
 
             response.ConversationId = conversation.Id;
             response.ConversationPropertyId = conversation.PropertyId;
+            // The browser combines this with its original null conversation ID before it reloads
+            // the persisted transcript. Existing-chat turns can also carry this flag harmlessly.
+            response.ConversationReused = !isFirstTurn;
             response.ConversationTitle = conversation.Title;
             response.UserMessageId = userMessage.Id;
             response.AssistantMessageId = assistant.Id;
@@ -1481,14 +1653,18 @@ namespace brownstone_hub_api.Services.AICopilotService
             if (serverPropertyContextChoice != null) response.Content = PropertyContextQuestion(serverPropertyContextChoice);
             var responseJson = JsonSerializer.Serialize(response);
             var hasMaintenanceEvidence = maintenanceAccess is { RequestIds.Length: > 0 };
+            var storedDisplayValues = exactAllowedDisplayValues?.Select(value => SafeMaintenanceLabel(value, allowAddress: true))
+                .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(80).ToArray() ?? [];
             if (!string.IsNullOrWhiteSpace(serverReceiptKind) || hasMaintenanceEvidence || maintenanceDraft != null || paymentDraft != null ||
                 checklistConditionDraft != null || propertyFocus != null || contextualRecordDraft != null || expenseListingDraft != null ||
-                response.ResolvedPaymentId is > 0 || leasePropertyDraft != null || tenantMessageDraft != null)
+                response.ResolvedPaymentId is > 0 || leasePropertyDraft != null || tenantMessageDraft != null || portfolioPropertyIds != null || storedDisplayValues.Length > 0)
             {
                 var receipt = System.Text.Json.Nodes.JsonNode.Parse(responseJson)!.AsObject();
                 if (serverReceiptKind != null) receipt["_serverReceiptKind"] = serverReceiptKind;
                 if (serverRentPropertyId.HasValue) receipt["_rentPropertyId"] = serverRentPropertyId.Value;
                 if (propertyFocus != null) receipt[PropertyFocusReceiptKey] = System.Text.Json.Nodes.JsonValue.Create(propertyFocus.PropertyId);
+                if (portfolioPropertyIds != null) receipt[PortfolioPropertyListReceiptKey] = JsonSerializer.SerializeToNode(portfolioPropertyIds);
+                if (storedDisplayValues.Length > 0) receipt[StoredDisplayValuesKey] = JsonSerializer.SerializeToNode(storedDisplayValues);
                 if (hasMaintenanceEvidence)
                     receipt[MaintenanceReceiptKey] = JsonSerializer.SerializeToNode(maintenanceAccess);
                 if (maintenanceDraft != null)
@@ -1782,6 +1958,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                 @"\b(?:(?:overdue|past[-\s]due|late|unpaid|delinquent)\s+(?:rent|payments?)
                     |(?:rent(?:\s+payments?)?|payments?)\s+(?:(?:is|are|still|currently)\s+)*(?:overdue|past[-\s]due|late|unpaid|delinquent|in\s+arrears)
                     |(?:behind|late|overdue)\s+(?:on|with)\s+(?:(?:their|the|my|our)\s+)?rent
+                    |(?:leases?|tenants?|residents?)\s+(?:(?:are|is|still|currently)\s+)*(?:overdue|past[-\s]due|in\s+arrears)
+                    |(?:overdue|past[-\s]due|delinquent)\s+(?:leases?|tenants?|residents?)
+                    |(?:tenants?|renters?|residents?)\s+(?:hasn['’]t|haven['’]t|has\s+not|have\s+not)\s+paid
                     |(?:hasn['’]t|haven['’]t|has\s+not|have\s+not)\s+paid\s+(?:their\s+)?rent)\b", options);
             if (!hasArrearsLanguage) return false;
 
