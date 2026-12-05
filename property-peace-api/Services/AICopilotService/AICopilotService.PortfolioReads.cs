@@ -25,20 +25,22 @@ public partial class AICopilotService
     private static readonly Regex ExpirationWindow = new(@"\b(?:next|within|in)\s+(?:the\s+next\s+)?(?<days>\d{1,3})\s+days?\b", ReadPhraseOptions);
     private static readonly Regex OpenMaintenanceRead = new(@"\b(?:open|unresolved|outstanding|active)\s+(?:(?:my|our|the)\s+)?(?:maintenance|repairs?)(?:\s+(?:requests?|tickets?))?\b", ReadPhraseOptions);
     private static readonly Regex UrgentMaintenanceRead = new(@"\b(?:(?:urgent|high[- ]priority|emergency)\s+(?:open\s+)?(?:maintenance|repair(?:s|\s+requests?))|(?:maintenance|repairs?)\s+(?:that\s+(?:are|is)\s+)?(?:urgent|high[- ]priority))\b", ReadPhraseOptions);
+    private static readonly Regex HighPriorityMaintenanceRead = new(
+        @"\b(?:high[-\s]priority\s+(?:open\s+)?(?:maintenance|repairs?|tickets?)|(?:maintenance(?:\s+requests?)?|repairs?|tickets?)\s+(?:(?:that\s+)?(?:is|are)\s+)?high[-\s]priority)\b", ReadPhraseOptions);
     private static readonly Regex OrdinalPropertyRead = new(@"^\s*(?:(?:and|so)\s+)?(?:(?:what|how)\s+about|tell\s+me\s+about|show\s+me|open)\s+(?:the\s+)?(?<ordinal>first|second|third|fourth|fifth|sixth|seventh|eighth|[1-8](?:st|nd|rd|th))\s+(?:one|property)\s*[?.!]*$", ReadPhraseOptions);
     private static readonly Regex FocusedMonthlyRentRead = new(@"^\s*(?:(?:and|so)\s+)?(?:how\s+much\s+(?:is\s+(?:that|it|the\s+rent)|does\s+it\s+rent\s+for)\s+(?:per|a|each)\s+month|what(?:['’]s|\s+is)\s+(?:(?:its|the)\s+)?monthly\s+rent)\s*[?.!]*$", ReadPhraseOptions);
     private static readonly Regex ChecklistScheduleRead = new(@"\b(?:(?:upcoming|scheduled)\s+(?:[\w-]+\s+){0,3}checklists?|checklists?\b.{0,40}\b(?:coming\s+up|upcoming|scheduled))\b", ReadPhraseOptions);
     private static readonly Regex ChecklistNamedScope = new(@"\b(?:for|at)\s+(?!this|that|the\s+current).+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private enum PortfolioRead { Overview, Risks, RentRoll, AverageRent, OverdueRatio, Expirations, OpenMaintenance }
+    private enum PortfolioRead { Overview, Risks, RentRoll, AverageRent, OverdueRatio, Expirations, OpenMaintenance, HighPriorityMaintenance }
     private sealed record PortfolioProperty(long Id, string Name, string? Address, int UnitCount, bool HasLongTermUnits)
     {
         public string Label => SafeMaintenanceLabel(Name, true) ?? SafeMaintenanceLabel(Address, true) ?? "Unnamed property";
     }
 
     private sealed record PortfolioLease(long Id, long UnitId, long PropertyId, decimal? Rent, string? Frequency, DateTime? EndDate);
-    private sealed record PortfolioMaintenance(long Id, long PropertyId, string Property, string? Address, string Title,
-        string OrderNumber, EMaintenanceStatus Status, EMaintenancePriority Priority)
+    private sealed record PortfolioMaintenance(long Id, string Property, string? Address, string Title,
+        EMaintenanceStatus Status, EMaintenancePriority Priority)
     {
         public string PropertyLabel => SafeMaintenanceLabel(Property, true) ?? SafeMaintenanceLabel(Address, true) ?? "Unnamed property";
         public string RequestLabel => SafeMaintenanceLabel(Title) ?? "Maintenance request";
@@ -58,6 +60,7 @@ public partial class AICopilotService
             return input.Contains("average", StringComparison.OrdinalIgnoreCase) ? PortfolioRead.AverageRent : PortfolioRead.RentRoll;
         }
         if (ExpirationQuestion.IsMatch(input) && !LeaseReference.IsMatch(input)) return PortfolioRead.Expirations;
+        if (HighPriorityMaintenanceRead.IsMatch(input)) return PortfolioRead.HighPriorityMaintenance;
         if (OpenMaintenanceRead.IsMatch(input) && !UrgentMaintenanceRead.IsMatch(input)) return PortfolioRead.OpenMaintenance;
         return null;
     }
@@ -67,8 +70,8 @@ public partial class AICopilotService
     {
         var organizationId = conversation.OrganizationId;
         var userId = conversation.UserId;
-        if (kind == PortfolioRead.OpenMaintenance)
-            return await ReadOpenMaintenanceSummaryAsync(organizationId, userId, propertyId, cancellationToken);
+        if (kind is PortfolioRead.OpenMaintenance or PortfolioRead.HighPriorityMaintenance)
+            return await ReadOpenMaintenanceSummaryAsync(organizationId, userId, propertyId, kind == PortfolioRead.HighPriorityMaintenance, cancellationToken);
 
         var today = await ReadWorkflowLocalTodayAsync(userId, clientTimeZone);
         var properties = await _dataContext.Properties.AsNoTracking()
@@ -85,7 +88,7 @@ public partial class AICopilotService
 
         var currentUnits = leases.DistinctBy(lease => lease.UnitId).ToList();
         var knownRentLeases = currentUnits.Where(lease => lease.Rent.HasValue).ToList();
-        var monthlyRent = knownRentLeases.Sum(MonthlyRentEquivalent);
+        var monthlyRent = knownRentLeases.Sum(lease => RentCalculator.MonthlyEquivalent(lease.Rent, lease.Frequency));
         var completeRent = knownRentLeases.Count == currentUnits.Count;
         var estimatedRent = knownRentLeases.Any(lease => !string.IsNullOrWhiteSpace(lease.Frequency) &&
             !string.Equals(lease.Frequency.Trim(), "monthly", StringComparison.OrdinalIgnoreCase));
@@ -166,7 +169,7 @@ public partial class AICopilotService
                 var propertyLeases = leasesByProperty[property.Id].ToList();
                 var propertyUnits = propertyLeases.DistinctBy(lease => lease.UnitId).ToList();
                 var rent = propertyUnits.Count == 0 ? null : propertyUnits.All(lease => lease.Rent.HasValue)
-                    ? FormatMoney(propertyUnits.Sum(MonthlyRentEquivalent)) : "Rent incomplete";
+                    ? FormatMoney(propertyUnits.Sum(lease => RentCalculator.MonthlyEquivalent(lease.Rent, lease.Frequency))) : "Rent incomplete";
                 return new WrenResultItemDto { Title = property.Label,
                     Detail = $"{CountLabel(property.UnitCount, "unit")} · {CountLabel(propertyLeases.Count, "active lease")}", Value = rent };
             }).ToList();
@@ -188,15 +191,6 @@ public partial class AICopilotService
             .Select(lease => new PortfolioLease(lease.Id, lease.UnitId, lease.Unit.PropertyId, lease.RentAmount,
                 lease.RentFrequency, lease.EndDate)).ToListAsync(cancellationToken);
     }
-
-    private static decimal MonthlyRentEquivalent(PortfolioLease lease) => (lease.Rent ?? 0m) * (lease.Frequency?.Trim().ToLowerInvariant() switch
-    {
-        "daily" => 365m / 12m,
-        "weekly" => 52m / 12m,
-        "biweekly" or "bi-weekly" or "fortnightly" => 26m / 12m,
-        "yearly" or "annually" => 1m / 12m,
-        _ => 1m
-    });
 
     private static PortfolioReadResponse BuildPortfolioExpirations(string input, long? propertyId, DateTime today, List<PortfolioProperty> properties,
         List<PortfolioLease> leases, DateTime now)
@@ -239,26 +233,31 @@ public partial class AICopilotService
         .OrderByDescending(request => request.Urgency).ThenByDescending(request => request.Priority)
         .ThenByDescending(request => request.UpdatedAt).ThenByDescending(request => request.Id)
         .Take(WrenDataBoundary.MaxItems)
-        .Select(request => new PortfolioMaintenance(request.Id, request.PropertyId, request.Property.Name, request.Property.StreetAddress,
-            request.Title, request.OrderNumber, request.Status, request.Priority))
+        .Select(request => new PortfolioMaintenance(request.Id, request.Property.Name, request.Property.StreetAddress,
+            request.Title, request.Status, request.Priority))
         .ToListAsync(cancellationToken);
 
     private async Task<PortfolioReadResponse> ReadOpenMaintenanceSummaryAsync(long organizationId, long userId,
-        long? propertyId, CancellationToken cancellationToken)
+        long? propertyId, bool highPriorityOnly, CancellationToken cancellationToken)
     {
         var query = OpenPortfolioMaintenance(organizationId, userId, propertyId);
+        if (highPriorityOnly) query = query.Where(request => request.Priority == EMaintenancePriority.High);
         var total = await query.CountAsync(cancellationToken);
         var rows = await ReadPortfolioMaintenanceRowsAsync(query, cancellationToken);
         var targets = await query.Select(row => new { row.PropertyId, row.Property.Name, row.Property.StreetAddress }).Distinct()
             .OrderBy(row => row.Name).ThenBy(row => row.PropertyId).Take(WrenDataBoundary.MaxItems + 1).ToListAsync(cancellationToken);
         var labels = targets.Select(row => SafeMaintenanceLabel(row.Name, true) ?? SafeMaintenanceLabel(row.StreetAddress, true) ?? "Unnamed property").ToList();
-        var content = total == 0 ? "There are no open maintenance requests in this scope."
-            : $"There {(total == 1 ? "is" : "are")} {CountLabel(total, "open maintenance request")}: " +
-                DescribeSubset(labels, WrenDataBoundary.MaxItems, label => label) + ".";
-        if (total > rows.Count) content += $" Showing {rows.Count} of {total} requests.";
+        var subject = highPriorityOnly ? "high-priority maintenance request" : "open maintenance request";
+        var content = total == 0 ? $"There are no {subject}s in this scope."
+            : $"There {(total == 1 ? "is" : "are")} {CountLabel(total, subject)}: " +
+                (highPriorityOnly
+                    ? DescribeSubset(rows, WrenDataBoundary.MaxItems, row => $"{row.RequestLabel} at {row.PropertyLabel}{RequestNumber(row)}", total)
+                    : DescribeSubset(labels, WrenDataBoundary.MaxItems, label => label)) + ".";
+        if (!highPriorityOnly && total > rows.Count) content += $" Showing {rows.Count} of {total} requests.";
         return new(new()
         {
-            Content = content, ConversationTitle = "Open maintenance", Sources = [BuildSource("maintenance", DateTime.UtcNow)],
+            Content = content, ConversationTitle = highPriorityOnly ? "High-priority maintenance" : "Open maintenance",
+            Sources = [BuildSource("maintenance", DateTime.UtcNow)],
             Items = rows.Select(row => new WrenResultItemDto
             {
                 Title = row.PropertyLabel, Detail = $"{row.RequestLabel}{RequestNumber(row)} · {row.Status}", Value = row.Priority.ToString()
@@ -301,7 +300,7 @@ public partial class AICopilotService
         }, cards.Select(card => (string?)card.Title).ToList());
     }
 
-    private static string RequestNumber(PortfolioMaintenance request) => SafeMaintenanceLabel(request.OrderNumber) is { } number ? $" ({number})" : "";
+    private static string RequestNumber(PortfolioMaintenance request) => FormattableString.Invariant($" (MR-{request.Id})");
     private static string CountLabel(int count, string singular, string? plural = null) => $"{count} {(count == 1 ? singular : plural ?? singular + "s")}";
 
     private static string DescribeSubset<T>(IReadOnlyList<T> rows, int limit, Func<T, string> label, int? total = null)

@@ -43,21 +43,14 @@ public partial class AICopilotService
         var report = MonthlyReportIntent.IsMatch(input);
         if (!report && ContainsDepositQuestion(input))
         {
-            var through = localToday.Date.AddDays(1);
-            var deposits = await _dataContext.Deposits.AsNoTracking()
-                .Where(deposit => (deposit.OrganizationId == organizationId || deposit.OrganizationId == null) &&
-                    deposit.Lease.Unit.Property.OrganizationId == organizationId &&
-                    (!propertyId.HasValue || deposit.Lease.Unit.PropertyId == propertyId) &&
-                    deposit.ReceivedDate != default && deposit.ReceivedDate < through)
-                .Select(deposit => new { deposit.Amount, deposit.RefundedDate, deposit.RefundAmount }).ToListAsync(cancellationToken);
-            var held = deposits.Sum(deposit => Math.Max(0m, deposit.Amount -
-                (deposit.RefundedDate < through ? deposit.RefundAmount ?? deposit.Amount : 0m)));
+            var receipts = await ReadFinalizedDepositReceiptsAsync(organizationId, propertyId, cancellationToken);
+            var received = receipts.Sum(NetReceipt);
             return new()
             {
-                Content = $"You hold {Currency(held)} in recorded security deposits after recorded refunds.",
-                ConversationTitle = "Security deposits held",
+                Content = $"You have received {Currency(received)} in finalized security-deposit payments after refunds and unrecovered disputes.",
+                ConversationTitle = "Security deposits received",
                 Sources = [FinancialSource()],
-                Metrics = [new() { Label = "Security deposits held", Value = held.ToString("0.00", CultureInfo.InvariantCulture), Money = true }]
+                Metrics = [new() { Label = "Security deposits received", Value = received.ToString("0.00", CultureInfo.InvariantCulture), Money = true }]
             };
         }
 
@@ -124,6 +117,17 @@ public partial class AICopilotService
 
     private static decimal NetReceipt(MoneyCenterPaymentRecord payment) =>
         PaymentCashBasisPolicy.NetReceiptAmount(payment.Amount, payment.RefundedAmount, payment.UnrecoveredDisputeAmount);
+
+    // Deposit entities may express a lease obligation. A Payment linked to a deposit is the receipt;
+    // use the same Money Center projection as Finances so Wren cannot count an unpaid stated amount.
+    private async Task<IReadOnlyList<MoneyCenterPaymentRecord>> ReadFinalizedDepositReceiptsAsync(long organizationId,
+        long? propertyId, CancellationToken cancellationToken)
+    {
+        var payments = await new EfMoneyCenterDataSource(_dataContext)
+            .LoadPaymentsAsync(organizationId, propertyId, null, cancellationToken);
+        return payments.Where(payment => payment.IsDeposit && PaymentCashBasisPolicy.IsFinalized(payment.Status))
+            .ToList();
+    }
 
     private static string Currency(decimal value) => value.ToString("C2", CultureInfo.GetCultureInfo("en-US"));
 

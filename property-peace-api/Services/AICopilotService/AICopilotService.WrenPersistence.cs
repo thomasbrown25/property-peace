@@ -4,6 +4,7 @@ using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.WrenActions;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace brownstone_hub_api.Services.AICopilotService
 {
@@ -11,6 +12,10 @@ namespace brownstone_hub_api.Services.AICopilotService
     {
         private const string StoredDisplayValuesKey = "_verifiedDisplayValues";
         private const string LegacyWrenReplyMessage = "This older Wren answer may be incomplete or out of date. Ask the question again for a current answer.";
+        private static readonly Regex LegacyPortfolioCount = new(@"\b\d[\d,]*\s+(?:units?|propert(?:y|ies))\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        private static readonly Regex LegacyOverdueAvailability = new(@"\b(?:can['’]t|cannot|couldn['’]t) determine which leases are overdue\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         public async Task<ServiceResponse<List<WrenConversationSummaryDto>>> ListConversationsAsync(
             long organizationId, long userId, bool includeArchived = false, CancellationToken cancellationToken = default)
@@ -202,10 +207,51 @@ namespace brownstone_hub_api.Services.AICopilotService
 
         private static bool IsLegacyUnreliableWrenReply(string content, string? json) =>
             content.Contains("I couldn't generate a complete answer right now.", StringComparison.Ordinal) ||
+            HasLegacyWrenIdentity(content) ||
+            (!HasCurrentHistoryReceipt(json) && (HasLegacyUnavailableReply(content) || IsLegacySnapshotReply(content, json))) ||
             (json?.Contains(StoredDisplayValuesKey, StringComparison.Ordinal) != true &&
                 (HasUnrecoverableName(content) || HasUnrecoverableName(json))) ||
             (json?.Contains(OverdueRentReceiptKind, StringComparison.Ordinal) != true &&
                 content.Contains("No—none of your active leases have overdue rent right now.", StringComparison.Ordinal));
+
+        private static bool HasCurrentHistoryReceipt(string? json) =>
+            json?.Contains($"\"{WrenHistoryReplyVersionKey}\":{WrenHistoryReplyVersion}", StringComparison.Ordinal) == true;
+
+        private static bool IsLegacySnapshotReply(string content, string? json)
+        {
+            if (json != null && (json.Contains(LegacyOverdueRentReceiptKind, StringComparison.Ordinal) ||
+                json.Contains(OverdueRentReceiptKind, StringComparison.Ordinal) ||
+                json.Contains(FinancialReadReceiptKind, StringComparison.Ordinal) ||
+                json.Contains("\"Kind\":\"portfolio\"", StringComparison.Ordinal) ||
+                json.Contains("\"kind\":\"portfolio\"", StringComparison.Ordinal))) return true;
+
+            // Older model answers did not always carry source metadata. An inventory count or a
+            // dollar figure tied to rent, finances, deposits, or the portfolio is a snapshot too.
+            if (LegacyPortfolioCount.IsMatch(content)) return true;
+            return content.Contains('$') &&
+                (content.Contains("rent", StringComparison.OrdinalIgnoreCase) ||
+                 content.Contains("income", StringComparison.OrdinalIgnoreCase) ||
+                 content.Contains("expense", StringComparison.OrdinalIgnoreCase) ||
+                 content.Contains("deposit", StringComparison.OrdinalIgnoreCase) ||
+                 content.Contains("portfolio", StringComparison.OrdinalIgnoreCase) ||
+                 content.Contains("unit", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool HasLegacyUnavailableReply(string content) =>
+            content.Contains("rent collection is unavailable", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("not available yet", StringComparison.OrdinalIgnoreCase) ||
+            LegacyOverdueAvailability.IsMatch(content) ||
+            content.Contains("can't access", StringComparison.OrdinalIgnoreCase) &&
+                content.Contains("Wren AI", StringComparison.OrdinalIgnoreCase);
+
+        // Percy can be a real tenant name. Only replace the old assistant identity, never an
+        // ordinary record that happens to mention a person named Percy.
+        private static bool HasLegacyWrenIdentity(string content) =>
+            content.Contains("I'm Percy", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("I am Percy", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("Percy AI", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("as Percy", StringComparison.OrdinalIgnoreCase) ||
+            content.Contains("in Percy right now", StringComparison.OrdinalIgnoreCase);
 
         private static bool HasUnrecoverableName(string? content) => content != null &&
             (content.Contains("[ADDRESS]", StringComparison.Ordinal) || content.Contains("[PERSON]", StringComparison.Ordinal));

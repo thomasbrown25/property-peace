@@ -221,13 +221,8 @@ public partial class AICopilotService
                 Value = lease.DepositAmount.Value.ToString("C", CultureInfo.GetCultureInfo("en-US"))
             });
 
-        var deposits = await _dataContext.Deposits.AsNoTracking()
-            .Where(deposit => deposit.LeaseId == lease.Id && (deposit.OrganizationId == organizationId || deposit.OrganizationId == null) &&
-                deposit.Lease.Unit.Property.OrganizationId == organizationId && !deposit.Lease.IsDeleted && !deposit.Lease.Unit.Property.IsDeleted)
-            .Select(deposit => new { deposit.Amount, deposit.RefundAmount, deposit.RefundedDate })
-            .ToListAsync(cancellationToken);
-        var held = deposits.Sum(deposit => deposit.RefundedDate == null ? deposit.Amount :
-            Math.Max(0m, deposit.Amount - (deposit.RefundAmount ?? deposit.Amount)));
+        var receipts = await ReadFinalizedDepositReceiptsAsync(organizationId, lease.PropertyId, cancellationToken);
+        var held = receipts.Where(payment => payment.LeaseId == lease.Id).Sum(NetReceipt);
         if (held > 0)
             response.Items.Add(new WrenResultItemDto
             {

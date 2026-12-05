@@ -61,7 +61,9 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
               sx={{ height: 5, borderRadius: 8, bgcolor: 'action.selected', '& .MuiLinearProgress-bar': { borderRadius: 8 } }}
             />
             <Typography variant="caption" color="text.secondary">
-              Scheduled rent includes proration and leases starting later this month.
+              {rent.hasCurrentRentRoll && rent.currentRentRoll !== rent.expectedRent
+                ? `Current rent roll: ${formatCurrency(rent.currentRentRoll)}/mo. This month's scheduled rent is ${formatCurrency(Math.abs(rent.scheduledRentDelta))} ${rent.scheduledRentDelta > 0 ? 'above' : 'below'} the current rent roll. It includes proration and leases starting later this month.`
+                : 'Scheduled rent includes proration and leases starting later this month.'}
             </Typography>
           </>
         )}

@@ -204,7 +204,7 @@ function MaintenanceRow({ request, property, rowSx, currentUserId }) {
             '&:focus-visible::after': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }
           }}>{title}</Link>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, overflowWrap: 'anywhere' }}>
-            {request.orderNumber || `MR-${request.id}`} · {titleCase(getCategory(request))}
+            {`MR-${request.id}`} · {titleCase(getCategory(request))}
           </Typography>
         </Box>
       </Stack>
@@ -340,7 +340,7 @@ export default function Maintenances() {
       if (metric === 'high' && normalizeToken(request.priority) !== 'high') return false;
       if (query) {
         const property = propertiesById.get(String(request.propertyId));
-        const haystack = [request.orderNumber || `MR-${request.id}`, request.title, request.description,
+        const haystack = [`MR-${request.id}`, request.orderNumber, request.title, request.description,
           getRequestLocation(request, property), property?.streetAddress, getCategory(request), assignment?.name].filter(Boolean).join(' ').toLowerCase();
         if (!haystack.includes(query)) return false;
       }

@@ -38,13 +38,13 @@ public sealed class WrenSourceProvenanceTests
     private const long UserId = 820;
 
     [Theory]
-    [InlineData("What can you do right now?", "Viewer", true, true, true, false, false)]
-    [InlineData("How can you help me right now?", "Manager", true, false, true, true, false)]
-    [InlineData("What can Wren AI actually do in this workspace?", "Manager", false, true, true, false, true)]
-    [InlineData("What are your capabilities?", "Owner", false, false, true, true, true)]
-    [InlineData("What can you do for me?", "Owner", false, false, false, false, false)]
+    [InlineData("What can you do right now?", "Viewer", true, true, true, false)]
+    [InlineData("How can you help me right now?", "Manager", true, false, true, false)]
+    [InlineData("What can Wren AI actually do in this workspace?", "Manager", false, true, true, true)]
+    [InlineData("What are your capabilities?", "Owner", false, false, true, true)]
+    [InlineData("What can you do for me?", "Owner", false, false, false, false)]
     public async Task Chat_CapabilityQuestion_UsesCurrentPermissionsAndAvailableExecutors(string question, string role,
-        bool canManageMaintenance, bool canManageBilling, bool hasExecutor, bool offersMaintenance, bool offersPayments)
+        bool canManageMaintenance, bool canManageBilling, bool hasExecutor, bool offersPayments)
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -67,9 +67,9 @@ public sealed class WrenSourceProvenanceTests
         result.Success.Should().BeTrue(result.Message);
         var content = result.Data!.Content;
         content.Should().Contain("tenant contact details").And.Contain("open supported pages");
-        content.Contains("create maintenance requests", StringComparison.OrdinalIgnoreCase).Should().Be(offersMaintenance);
+        content.Contains("create maintenance requests", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
         content.Contains("record manual rent payments", StringComparison.OrdinalIgnoreCase).Should().Be(offersPayments);
-        content.Contains("With your confirmation", StringComparison.OrdinalIgnoreCase).Should().Be(offersMaintenance || offersPayments);
+        content.Contains("With your confirmation", StringComparison.OrdinalIgnoreCase).Should().Be(offersPayments);
         result.Data.VoiceReply.Should().Contain("tenant contact details");
         result.Data.PendingConfirmation.Should().BeNull();
         model.VerifyNoOtherCalls();
@@ -656,7 +656,6 @@ public sealed class WrenSourceProvenanceTests
     [Theory]
     [InlineData(true, "Summarize urgent maintenance.")]
     [InlineData(false, "Summarize urgent maintenance.")]
-    [InlineData(false, "Show high-priority maintenance.")]
     public async Task Chat_UrgentMaintenance_ProvidesAuthorizedDetailsAndRechecksAccessOnRead(bool propertyScoped, string question)
     {
         await using var db = Db();
@@ -1235,7 +1234,7 @@ public sealed class WrenSourceProvenanceTests
         var property = new Property
         {
             Id = 411, OrganizationId = OrganizationId, LandlordId = UserId,
-            Name = "Shannon House Property", StreetAddress = "10 Main Street"
+            Name = "Shannon House Property", StreetAddress = "10 Fixture Avenue SW, Unit 2"
         };
         var unit = new Unit { Id = 412, PropertyId = property.Id, OrganizationId = OrganizationId, Name = "Unit 1" };
         var lease = new Lease
@@ -1264,12 +1263,12 @@ public sealed class WrenSourceProvenanceTests
         result.Success.Should().BeTrue(result.Message);
         result.Data!.Content.Should().ContainAll("Shannon House Property", "1 active lease", "$2,400 rent due", "Jason Bourne");
         result.Data.Navigation!.Route.Should().Be($"/landlord/property/{property.Id}");
-        result.Data.Items.Should().Contain(item => item.Title == "Address" && item.Detail == "10 Main Street");
+        result.Data.Items.Should().Contain(item => item.Title == "Address" && item.Detail == "10 Fixture Avenue SW, Unit 2");
         result.Data.Items.Should().Contain(item => item.Title == $"Lease #{lease.Id} · Unit 1" &&
             item.Detail.Contains("Jason Bourne") && item.Value == "$1,200 /mo");
         var history = await service.GetConversationAsync(OrganizationId, UserId, result.Data.ConversationId);
         history.Data!.Messages.Single(item => item.Role == "assistant").Items.Should().Contain(item =>
-            item.Title == "Address" && item.Detail == "10 Main Street");
+            item.Title == "Address" && item.Detail == "10 Fixture Avenue SW, Unit 2");
     }
 
     [Fact]
@@ -1324,13 +1323,15 @@ public sealed class WrenSourceProvenanceTests
         var property = new Property { Id = 421, OrganizationId = OrganizationId, LandlordId = UserId, Name = "Shannon House" };
         var unit = new Unit { Id = 422, PropertyId = property.Id, OrganizationId = OrganizationId, Name = "Unit 1" };
         var persistedLease = new Lease { Id = 423, OrganizationId = OrganizationId, UnitId = unit.Id, IsActive = true };
-        db.AddRange(property, unit, persistedLease,
-            new Deposit { LeaseId = persistedLease.Id, OrganizationId = OrganizationId, Amount = 110m, ReceivedDate = DateTime.UtcNow.Date });
+        var receipt = new Deposit { LeaseId = persistedLease.Id, OrganizationId = OrganizationId, Amount = 110m, ReceivedDate = DateTime.UtcNow.Date };
+        db.AddRange(property, unit, persistedLease, receipt,
+            new Payment { LeaseId = persistedLease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Deposit = receipt, Amount = 110m, Status = "Completed", PaymentDate = DateTime.UtcNow.Date });
         await db.SaveChangesAsync();
         var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
         leases.Setup(repository => repository.GetLeaseById(423, OrganizationId, It.IsAny<CancellationToken>())).ReturnsAsync(new LoadLeaseDto
         {
-            Id = 423, IsActive = true, PropertyName = "Shannon House", UnitName = "Unit 1", RentAmount = 1000m,
+            Id = 423, IsActive = true, PropertyId = property.Id, PropertyName = "Shannon House", UnitName = "Unit 1", RentAmount = 1000m,
             EndDate = new DateTime(2027, 11, 30),
             Tenants = [new() { Firstname = "Jason", Lastname = "Bourne" }]
         });

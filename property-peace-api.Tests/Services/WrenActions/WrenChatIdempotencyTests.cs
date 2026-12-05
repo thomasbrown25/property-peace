@@ -147,7 +147,56 @@ public sealed class WrenChatIdempotencyTests
     }
 
     [Fact]
-    public async Task GetConversation_LegacyRedactedOrFailedAssistantReplies_AreMarkedForARetry()
+    public async Task Chat_RentStatusAliases_ReuseOnlyTheSafePortfolioConversation()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var reusable = new WrenConversation
+        {
+            OrganizationId = OrganizationId,
+            UserId = UserId,
+            Title = "Rent status",
+            Messages =
+            [
+                new() { Role = "user", Content = "How much rent is overdue?" },
+                new() { Role = "assistant", Content = "An earlier rent status reply.", ResponseJson = "{\"_serverReceiptKind\":\"overdue-rent-status-v2\"}" },
+                // An ordinary follow-up must not prevent safe topic reuse.
+                new() { Role = "user", Content = "Show the balances." },
+                new() { Role = "assistant", Content = "The balances are listed above." }
+            ]
+        };
+        var propertyConversation = new WrenConversation
+        {
+            OrganizationId = OrganizationId,
+            UserId = UserId,
+            PropertyId = 903,
+            Title = "Rent status",
+            Messages = [new() { Role = "user", Content = "How much rent is overdue?" }]
+        };
+        db.WrenConversations.AddRange(reusable, propertyConversation);
+        await db.SaveChangesAsync();
+
+        var rentCollection = new Mock<IRentCollectionService>(MockBehavior.Strict);
+        rentCollection.Setup(x => x.GetRentCollection(OrganizationId, null, null, true, null))
+            .ReturnsAsync(ServiceResponse<brownstone_hub_api.Dtos.RentCollection.RentCollectionResponseDto>.CreateSuccess(new()
+            {
+                RentRecords = []
+            }));
+        var service = Service(db, Model().Object, rentCollection.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "rent-status-alias-001", Message = "What is the current overdue rent status?"
+        });
+
+        result.Success.Should().BeTrue();
+        result.Data!.ConversationReused.Should().BeTrue();
+        result.Data.ConversationId.Should().Be(reusable.Id);
+        result.Data.ConversationId.Should().NotBe(propertyConversation.Id);
+    }
+
+    [Fact]
+    public async Task GetConversation_LegacyUnreliableAssistantReplies_AreMarkedForARetry()
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -155,14 +204,24 @@ public sealed class WrenChatIdempotencyTests
         db.WrenConversations.Add(conversation);
         db.WrenMessages.AddRange(
             new WrenMessage { Conversation = conversation, Role = "assistant", Content = "[ADDRESS] $4,500" },
-            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "I couldn't generate a complete answer right now. Your message was saved, and no property records were changed." });
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "I couldn't generate a complete answer right now. Your message was saved, and no property records were changed." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "I'm Percy, your property assistant." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Rent collection is unavailable." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "A legacy rent snapshot.", ResponseJson = "{\"_serverReceiptKind\":\"overdue-rent-status-v2\"}" },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "A legacy finance snapshot.", ResponseJson = "{\"_serverReceiptKind\":\"finances-read-v1\"}" },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Your portfolio has 13 units." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "I can’t determine which leases are overdue." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Your portfolio has 12 units.", ResponseJson = "{\"_wrenHistoryReplyVersion\":2}" },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Percy is the tenant on the overdue lease." });
         await db.SaveChangesAsync();
 
         var result = await Service(db, Mock.Of<IOpenAIService>()).GetConversationAsync(OrganizationId, UserId, conversation.Id);
 
         result.Success.Should().BeTrue();
-        result.Data!.Messages.Should().OnlyContain(message =>
+        result.Data!.Messages.Take(8).Should().OnlyContain(message =>
             message.Content == "This older Wren answer may be incomplete or out of date. Ask the question again for a current answer.");
+        result.Data.Messages[8].Content.Should().Be("Your portfolio has 12 units.");
+        result.Data.Messages[9].Content.Should().Be("Percy is the tenant on the overdue lease.");
     }
 
     [Fact]
@@ -308,7 +367,7 @@ public sealed class WrenChatIdempotencyTests
         db.Users.Add(new User { Id = UserId, FirstName = "Wren", Email = "idempotency@example.test" });
         db.OrganizationMembers.Add(new OrganizationMember
         {
-            OrganizationId = OrganizationId, UserId = UserId, Role = "Viewer", IsActive = true
+            OrganizationId = OrganizationId, UserId = UserId, Role = "Manager", IsActive = true
         });
         db.SaveChanges();
     }
@@ -316,7 +375,7 @@ public sealed class WrenChatIdempotencyTests
     private static DataContext Db() => new(new DbContextOptionsBuilder<DataContext>()
         .UseInMemoryDatabase($"wren-idempotency-{Guid.NewGuid()}", options => options.EnableNullChecks(false)).Options);
 
-    private static AICopilotService Service(DataContext db, IOpenAIService model)
+    private static AICopilotService Service(DataContext db, IOpenAIService model, IRentCollectionService? rentCollection = null)
     {
         var properties = new Mock<IPropertyRepository>();
         properties.Setup(x => x.GetPropertiesByOrganizationId(OrganizationId))
@@ -325,6 +384,7 @@ public sealed class WrenChatIdempotencyTests
             properties.Object, Mock.Of<ITenantRepository>(), Mock.Of<ILeaseRepository>(),
             Mock.Of<IPaymentRepository>(), Mock.Of<IMaintenanceRequestRepository>(), Mock.Of<IApplicationRepository>(),
             Mock.Of<IChecklistRepository>(), Mock.Of<IConversationRepository>(), Mock.Of<IActionSuppressionService>(),
-            Mock.Of<IUserRepository>(), db, model, NullLogger<AICopilotService>.Instance, Mock.Of<IRentCollectionService>(MockBehavior.Strict));
+            Mock.Of<IUserRepository>(), db, model, NullLogger<AICopilotService>.Instance,
+            rentCollection ?? Mock.Of<IRentCollectionService>(MockBehavior.Strict));
     }
 }

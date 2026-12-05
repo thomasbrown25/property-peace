@@ -24,10 +24,50 @@ public partial class AICopilotService
         @"\b(?:all\s+(?:(?:my|our|the)\s+)?properties|(?:across|throughout)\s+(?:(?:my|our|the)\s+)?portfolio|(?:whole|entire)\s+(?:portfolio|workspace|organization)|portfolio[-\s]wide)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex RelativePropertyReference = new(
-        @"\b(?:(?:this|that|current|open)\s+(?:property|house|building|rental)|rename\s+this\s+to)\b",
+        @"\b(?:(?:this|that|current|selected|open)\s+(?:property|house|building|rental)|rename\s+this\s+to)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex RelativeReportLocation = new(@"\b(?:here|(?:at|in|for|from)\s+(?:there|it|this\s+one|that\s+one))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static bool AsksAboutPortfolio(string input) => PortfolioWideRead.IsMatch(input) || IsPropertyListRequest(input);
+
+    private static bool IsRelativeReportProperty(string input) =>
+        RelativePropertyReference.IsMatch(input) || RelativeReportLocation.IsMatch(input);
+
+    // A name or an explicit reference may scope a report for this turn. Only the selector's
+    // pinned property can scope a general report. Page navigation and past answers are context.
+    private async Task<(PropertyFocus? Focus, string? Error)> ResolvePropertyReportAsync(WrenConversation conversation,
+        long? pagePropertyId, string input, CancellationToken cancellationToken)
+    {
+        if (PortfolioWideRead.IsMatch(input))
+            return conversation.PropertyId.HasValue
+                ? (null, "Choose All properties in the scope selector to check the full portfolio.")
+                : (new PropertyFocus(null), null);
+
+        var mention = await FindNamedPropertyMentionAsync(conversation.OrganizationId, null, input, cancellationToken);
+        if (mention is { Properties.Count: > 1 })
+            return (null, "I found more than one matching property. Which property should I check? You can use its street address.");
+        if (mention?.Properties is [var property])
+            return conversation.PropertyId is { } pinned && pinned != property.Id
+                ? (null, "This chat is scoped to a different property. Select the property you want me to check.")
+                : (new PropertyFocus(property.Id), null);
+
+        if (!IsRelativeReportProperty(input)) return (new PropertyFocus(conversation.PropertyId), null);
+
+        var relative = await ResolvePropertyReadFocusAsync(conversation, pagePropertyId, false, cancellationToken);
+        return relative.Focus?.PropertyId != null || relative.Error != null
+            ? relative : (null, "Which property should I check? Open it or tell me its name.");
+    }
+
+    private async Task<string?> LabelPropertyReportAsync(WrenChatResponseDto response, long organizationId,
+        long? propertyId, CancellationToken cancellationToken)
+    {
+        if (!propertyId.HasValue) return null;
+        var property = await ReadablePropertyViews(organizationId, propertyId).SingleOrDefaultAsync(cancellationToken);
+        var label = OverdueRentPropertyLabel(property) ?? "the selected property";
+        response.Content = $"For {label}.\n\n{response.Content}";
+        return label;
+    }
 
     private async Task<long?> ReadRequestPagePropertyAsync(long organizationId, WrenChatRequestDto request, CancellationToken cancellationToken)
     {

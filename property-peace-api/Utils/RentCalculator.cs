@@ -13,6 +13,17 @@ namespace brownstone_hub_api.Utils
 {
     public static class RentCalculator
     {
+        /// <summary>Normalizes a rent installment to its monthly equivalent for rent-roll reporting.</summary>
+        public static decimal MonthlyEquivalent(decimal? rentAmount, string? rentFrequency) => (rentAmount ?? 0m) *
+            (rentFrequency?.Trim().ToLowerInvariant() switch
+            {
+                "daily" => 365m / 12m,
+                "weekly" => 52m / 12m,
+                "biweekly" or "bi-weekly" or "fortnightly" => 26m / 12m,
+                "yearly" or "annually" => 1m / 12m,
+                _ => 1m
+            });
+
         public sealed record RentBalanceProjection(
             decimal CurrentMonthRentDue,
             decimal PriorPeriodOverdueRent,

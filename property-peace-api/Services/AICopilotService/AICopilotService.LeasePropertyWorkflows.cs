@@ -26,7 +26,7 @@ public partial class AICopilotService
     internal static readonly JsonSerializerOptions LeasePropertyDraftJson = new(JsonSerializerDefaults.Web);
     private const RegexOptions LeasePropertyOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex LeaseCreateIntent = new(@"\b(?:create|start|add|make)\s+(?:a\s+)?(?:new\s+)?lease\b", LeasePropertyOptions);
-    private static readonly Regex LeaseRenewIntent = new(@"\b(?:renew|extend)\s+(?:this|the|my|a)?\s*lease\b", LeasePropertyOptions);
+    private static readonly Regex LeaseRenewIntent = new(@"\b(?:renew|extend)\s+(?:(?:this|the|my|a)\s+)?(?:(?:[\p{L}\p{Nd}.'’-]+\s+){0,8})lease\b", LeasePropertyOptions);
     private static readonly Regex DollarAmount = new(@"\$\s*(?<amount>[0-9][0-9,]*(?:\.[0-9]{1,2})?)\b", LeasePropertyOptions);
     private static readonly Regex LeaseStart = new(@"\b(?:start(?:ing)?|begin(?:ning)?)\s+(?:on\s+)?(?<date>[A-Za-z]+\s+\d{1,2}(?:,?\s+\d{4})?|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})\b", LeasePropertyOptions);
     private static readonly Regex LeaseEnd = new(@"\b(?:end(?:ing)?|through|until)\s+(?:on\s+)?(?<date>[A-Za-z]+\s+\d{1,2}(?:,?\s+\d{4})?|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})\b", LeasePropertyOptions);

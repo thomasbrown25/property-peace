@@ -68,13 +68,27 @@ function WrenPaymentReview({ payment, open, onClose }) {
     }
   };
 
+  const dismiss = async () => {
+    if (submitting) return;
+    if (!payment.onDismiss) {
+      onClose();
+      return;
+    }
+    setSubmitting(true);
+    try {
+      setMessage(await payment.onDismiss() || '');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
-    <ThemeAdaptiveDrawer open={open} onClose={onClose} anchor="right" aria-labelledby={titleId}
+    <ThemeAdaptiveDrawer open={open} onClose={dismiss} anchor="right" aria-labelledby={titleId}
       ModalProps={{ disableEnforceFocus: true }}
       PaperProps={{ sx: { width: { xs: '100%', sm: DRAWER_WIDTH }, bgcolor: 'background.paper' } }}>
       <Toolbar sx={{ px: 2.5, justifyContent: 'space-between' }}>
         <Typography id={titleId} variant="h6">Record Payment</Typography>
-        <IconButton aria-label="Close" onClick={onClose}><CloseOutlined /></IconButton>
+        <IconButton aria-label="Close" onClick={dismiss}><CloseOutlined /></IconButton>
       </Toolbar>
       <Divider />
       <Stack spacing={2} sx={{ p: 3 }}>
@@ -90,7 +104,7 @@ function WrenPaymentReview({ payment, open, onClose }) {
         <Stack direction="row" spacing={1}>
           <Button variant="contained" disabled={!payment.isReadyForConfirmation || !payment.onResolve || submitting}
             onClick={() => resolve(true)}>Confirm payment</Button>
-          <Button onClick={payment.onResolve ? () => resolve(false) : onClose} disabled={submitting}>Cancel</Button>
+          <Button onClick={payment.onResolve ? () => resolve(false) : dismiss} disabled={submitting}>Cancel</Button>
         </Stack>
       </Stack>
     </ThemeAdaptiveDrawer>

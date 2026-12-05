@@ -40,7 +40,7 @@ public partial class AICopilotService
         @"\b(?:which|what)\s+property\s+(?:is|was|does|did)\s+(?:it|this|that)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex MaintenanceReferenceSubject = new(
-        @"\b(?:requests?|tickets?)\b|\bMR[\s-]+[0-9]{4}[\s-]+[0-9]+\b",
+        @"\b(?:requests?|tickets?)\b|\bMR[\s-]+[0-9]+\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex MaintenanceDetailFollowUp = new(
         @"^\s*(?:(?:ok(?:ay)?|alright|so|and|yeah|uh)[,.]?\s+)?(?:(?:what(?:['’]s|\s+is)|show me|tell me)\s+(?:its\s+|the\s+)?(?:current\s+)?status(?:\s+(?:of|on|for)\s+(?:it|(?:this|that)(?:\s+one)?))?|(?:how|what)\s+about\s+(?:the\s+)?(?:status|vendor|assignment)|(?:who|which\s+vendor)\s+(?:(?:is|was)\s+)?(?:assigned|handling it)|(?:tell me|what can you tell me)\s+(?:more\s+)?about\s+it|(?:can you\s+)?read\s+(?:it|that)\s+out(?:\s+to me)?)\b[?.!\s]*$",
@@ -119,6 +119,21 @@ public partial class AICopilotService
         // A property may be named with its street address. Only allow a complete address obtained
         // from an authorized property field; never allow unrelated text next to the address.
         return safe.RedactionCount == 0 || (allowAddress && safe.RedactionCount == 1 && safe.Text == "[ADDRESS]") ? value : null;
+    }
+
+    // Only call this with Property.StreetAddress after the caller has completed its authorization check.
+    // A stored address can legitimately include a directional or unit suffix that generic redaction
+    // does not consume as part of the address token; it is still an approved display value, not free text.
+    private static string? SafeAuthorizedPropertyAddress(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        value = value.Trim();
+        if (value.Length > WrenDataBoundary.MaxExactSensitiveValueLength || value.Any(char.IsControl) ||
+            MaintenancePrivateText.IsMatch(value) || HasUnrecoverableName(value)) return null;
+        var redacted = WrenDataBoundary.Redact(value, WrenRedactionProfile.GeneratedOutput);
+        var addressSuffix = redacted.Text.Replace("[ADDRESS]", string.Empty, StringComparison.Ordinal);
+        return redacted.RedactionCount == 0 || redacted.Text.Contains("[ADDRESS]", StringComparison.Ordinal) && !addressSuffix.Contains('[')
+            ? value : null;
     }
 
     private async Task<List<string?>> ReadMaintenanceDisplayValuesAsync(long organizationId, long userId, long? propertyId, long[] ids,
@@ -219,7 +234,7 @@ public partial class AICopilotService
             .Select(request => new
             {
                 request.Id, request.Title, request.Description, request.LandlordSummary, request.LocationDetails,
-                request.Status, request.Priority, request.Urgency, request.OrderNumber, request.CreatedAt, request.UpdatedAt, request.TriagedAtUtc,
+                request.Status, request.Priority, request.Urgency, request.CreatedAt, request.UpdatedAt, request.TriagedAtUtc,
                 request.AcknowledgeByUtc, request.ActionByUtc, request.ScheduledDate, request.CompletedAt,
                 request.AssignedToType, request.AssignedAt, request.EstimateRequired, request.StopTroubleshooting,
                 PhotoCount = request.Images.Count,
@@ -273,7 +288,7 @@ public partial class AICopilotService
                 Title = Safe(request.Title), Description = Safe(request.Description, 1_200),
                 LandlordSummary = Safe(request.LandlordSummary, 500), IssueLocation = Safe(request.LocationDetails),
                 Status = request.Status.ToString(), Priority = request.Priority.ToString(), Urgency = request.Urgency.ToString(),
-                OrderNumber = Safe(request.OrderNumber, 50), request.CreatedAt, request.UpdatedAt, request.TriagedAtUtc,
+                OrderNumber = FormattableString.Invariant($"MR-{request.Id}"), request.CreatedAt, request.UpdatedAt, request.TriagedAtUtc,
                 request.AcknowledgeByUtc, request.ActionByUtc, request.ScheduledDate, request.CompletedAt,
                 Assignment = new { Type = request.AssignedToType.ToString(), Name = Label(display.Vendor ?? display.TeamMember ?? display.Contact), request.AssignedAt },
                 request.EstimateRequired, request.StopTroubleshooting, request.PhotoCount,

@@ -43,7 +43,7 @@ public partial class AICopilotService
         @"\b(?:reference|check)\s*(?:number|no\.?|#)?\s*(?<reference>[A-Za-z0-9][A-Za-z0-9 -]{0,90})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex PaymentDateToken = new(@"\b(?:on\s+[0-9]|dated\s+\S)", PaymentInputOptions);
     private static readonly Regex CancelPaymentDraft = new(
-        @"^\s*(?:never\s+mind|cancel(?:\s+(?:the|this|that)\s+(?:payment|draft))?|stop(?:\s+drafting)?|forget\s+it)[.!?\s]*$", PaymentInputOptions);
+        @"^\s*(?:never\s+mind|cancel(?:\s+(?:(?:the|this|that)\s+)?(?:payment|draft))?|stop(?:\s+drafting)?|forget\s+it)[.!?\s]*$", PaymentInputOptions);
     private static readonly Regex LatestLeaseReference = new(
         @"\b(?:latest|most\s+recent|newest|last)\s+(?:created\s+)?lease\b", PaymentInputOptions);
     private static readonly Regex ActiveLeaseReference = new(
@@ -88,8 +88,40 @@ public partial class AICopilotService
         catch (JsonException) { return null; }
     }
 
-    private static bool CanHandlePaymentTurn(string rawInput, WrenPaymentDraft? previousDraft) =>
-        previousDraft is not null || PaymentWriteIntent.IsMatch(rawInput);
+    private static bool CanHandlePaymentTurn(string rawInput, WrenPaymentDraft? previousDraft)
+    {
+        if (PaymentWriteIntent.IsMatch(rawInput)) return true;
+        if (previousDraft is null) return false;
+        if (CancelPaymentDraft.IsMatch(rawInput)) return true;
+
+        // A draft must not claim every subsequent chat turn. In particular, closing the
+        // payment review leaves its last draft in history until the next response, so a
+        // new maintenance request or another unrelated task must be allowed to route
+        // normally instead of being treated as a payment field.
+        return previousDraft.Awaiting switch
+        {
+            "lease" => LeaseIdReference.IsMatch(rawInput) || LatestLeaseReference.IsMatch(rawInput) ||
+                ActiveLeaseReference.IsMatch(rawInput) || IsBareLeaseChoice(rawInput),
+            "payment" => PaymentIdReference.IsMatch(rawInput) || LatestPaymentReference.IsMatch(rawInput) ||
+                DemonstrativePaymentReference.IsMatch(rawInput),
+            "amount" => PaymentAmount.IsMatch(rawInput) || SpokenPaymentAmount.IsMatch(rawInput) ||
+                BarePaymentAmount.IsMatch(rawInput),
+            "date" => PaymentDate.IsMatch(rawInput) || RelativePaymentDate.IsMatch(rawInput) ||
+                SpokenPaymentDate.IsMatch(rawInput) || BarePaymentDate.IsMatch(rawInput),
+            "fields" => PaymentAmount.IsMatch(rawInput) || SpokenPaymentAmount.IsMatch(rawInput) ||
+                PaymentDate.IsMatch(rawInput) || RelativePaymentDate.IsMatch(rawInput) ||
+                SpokenPaymentDate.IsMatch(rawInput) || BarePaymentAmount.IsMatch(rawInput) ||
+                BarePaymentDate.IsMatch(rawInput) || PaymentReferenceInput.IsMatch(rawInput),
+            _ => false
+        };
+    }
+
+    private static bool IsBareLeaseChoice(string rawInput) =>
+        !MatchMaintenanceCreateIntent(rawInput).Success && !RecordExpenseIntent.IsMatch(rawInput) &&
+        !PublishListingIntent.IsMatch(rawInput) && !LeaseCreateIntent.IsMatch(rawInput) &&
+        !LeaseRenewIntent.IsMatch(rawInput) &&
+        Regex.IsMatch(rawInput, @"^\s*[\p{L}\p{Nd}][\p{L}\p{Nd} .,'’-]{0,100}\s*[.!?]*\s*$",
+            PaymentInputOptions);
 
     private Task<WrenPaymentTurn?> TryBuildPaymentMutationAsync(long organizationId, long userId,
         WrenConversation conversation, long userMessageId, string rawInput, WrenPaymentDraft? previousDraft,
