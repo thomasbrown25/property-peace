@@ -56,36 +56,48 @@ namespace brownstone_hub_api.Services.AICopilotService
 
             var activeActionConversationIds = new HashSet<long>();
             var presentationPropertyScopes = new Dictionary<long, long?>();
-            if (!includeArchived && conversations.Count > 0)
+            if (conversations.Count > 0)
             {
                 var conversationIds = conversations.Select(conversation => conversation.Id).ToArray();
-                var now = DateTime.UtcNow;
-                activeActionConversationIds = await _dataContext.WrenActionConfirmations
-                    .AsNoTracking()
-                    .Where(confirmation => conversationIds.Contains(confirmation.ConversationId) &&
-                        confirmation.OrganizationId == organizationId && confirmation.UserId == userId &&
-                        confirmation.Status == "pending" && confirmation.ExpiresAt > now)
-                    .Select(confirmation => confirmation.ConversationId)
-                    .ToHashSetAsync(cancellationToken);
-
-                // A draft only remains actionable when it belongs to the latest assistant reply.
-                // Looking at older receipts would resurrect a flow the user has subsequently dismissed.
-                var latestAssistantReceipts = await ownedConversations
-                    .Where(conversation => conversationIds.Contains(conversation.Id))
-                    .Select(conversation => new
-                    {
-                        ConversationId = conversation.Id,
-                        ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
-                            .OrderByDescending(message => message.CreatedAt).ThenByDescending(message => message.Id)
-                            .Select(message => message.ResponseJson).FirstOrDefault()
-                    })
-                    .ToListAsync(cancellationToken);
-                foreach (var receipt in latestAssistantReceipts)
+                var detailConversationIds = conversations.Where(conversation => NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
+                    .Select(conversation => conversation.Id).ToArray();
+                if (detailConversationIds.Length > 0)
                 {
-                    if (HasLiveHistoryDraft(receipt.ResponseJson)) activeActionConversationIds.Add(receipt.ConversationId);
-                    presentationPropertyScopes[receipt.ConversationId] =
-                        ReadResponseMetadata(receipt.ResponseJson)?.ResponseScope?.PropertyId ??
-                        ReadPropertyFocusReceipt(receipt.ResponseJson)?.PropertyId;
+                    // The first answer set this title. Later questions can use a different property.
+                    var detailReceipts = await ownedConversations.Where(conversation => detailConversationIds.Contains(conversation.Id))
+                        .Select(conversation => new
+                        {
+                            conversation.Id,
+                            ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
+                                .OrderBy(message => message.CreatedAt).ThenBy(message => message.Id)
+                                .Select(message => message.ResponseJson).FirstOrDefault()
+                        }).ToListAsync(cancellationToken);
+                    foreach (var receipt in detailReceipts)
+                        presentationPropertyScopes[receipt.Id] = ReadResponseMetadata(receipt.ResponseJson)?.ResponseScope?.PropertyId ??
+                            ReadPropertyFocusReceipt(receipt.ResponseJson)?.PropertyId;
+                }
+                if (!includeArchived)
+                {
+                    var now = DateTime.UtcNow;
+                    activeActionConversationIds = await _dataContext.WrenActionConfirmations
+                        .AsNoTracking()
+                        .Where(confirmation => conversationIds.Contains(confirmation.ConversationId) &&
+                            confirmation.OrganizationId == organizationId && confirmation.UserId == userId &&
+                            confirmation.Status == "pending" && confirmation.ExpiresAt > now)
+                        .Select(confirmation => confirmation.ConversationId)
+                        .ToHashSetAsync(cancellationToken);
+
+                    // An older receipt must not resurrect a flow the user subsequently dismissed.
+                    var latestAssistantReceipts = await ownedConversations.Where(conversation => conversationIds.Contains(conversation.Id))
+                        .Select(conversation => new
+                        {
+                            conversation.Id,
+                            ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
+                                .OrderByDescending(message => message.CreatedAt).ThenByDescending(message => message.Id)
+                                .Select(message => message.ResponseJson).FirstOrDefault()
+                        }).ToListAsync(cancellationToken);
+                    foreach (var receipt in latestAssistantReceipts)
+                        if (HasLiveHistoryDraft(receipt.ResponseJson)) activeActionConversationIds.Add(receipt.Id);
                 }
             }
 
@@ -101,10 +113,22 @@ namespace brownstone_hub_api.Services.AICopilotService
                     .Select(group => group.First())
                     .ToList();
 
+            var detailPropertyIds = conversations.Where(conversation => NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
+                .Select(conversation => SidebarPresentationScope(conversation, presentationPropertyScopes))
+                .OfType<long>().Distinct().ToArray();
+            var detailProperties = detailPropertyIds.Length > 0 &&
+                (await AuthorizeWrenActionAsync(WrenActionTypes.ReadPortfolio, organizationId, userId, cancellationToken)).IsAvailable
+                ? await ReadablePropertyViews(organizationId, null).Where(property => detailPropertyIds.Contains(property.Id))
+                    .ToDictionaryAsync(property => property.Id, cancellationToken)
+                : null;
             foreach (var conversation in conversations)
             {
-                conversation.Title = WrenDataBoundary.Redact(conversation.Title,
+                var title = WrenDataBoundary.Redact(conversation.Title,
                     WrenRedactionProfile.GeneratedOutput, sensitiveValues, WrenDataBoundary.MaxLabelLength).Text;
+                var propertyLabel = SidebarPresentationScope(conversation, presentationPropertyScopes) is { } detailPropertyId
+                    ? OverdueRentPropertyLabel(detailProperties?.GetValueOrDefault(detailPropertyId))
+                    : null;
+                conversation.Title = PresentConversationTitle(title, propertyLabel);
                 conversation.LastMessagePreview = WrenDataBoundary.Redact(conversation.LastMessagePreview,
                     WrenRedactionProfile.GeneratedOutput, sensitiveValues, 180).Text;
             }
@@ -222,8 +246,22 @@ namespace brownstone_hub_api.Services.AICopilotService
                 confirmations.Values, cancellationToken);
             var confirmationRoutes = await ReadMaintenanceConfirmationRoutesAsync(confirmations.Values, organizationId, userId,
                 cancellationToken);
-            conversation.Title = WrenDataBoundary.Redact(conversation.Title,
-                WrenRedactionProfile.GeneratedOutput, sensitiveValues, WrenDataBoundary.MaxLabelLength).Text;
+            string? detailPropertyLabel = null;
+            if (NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
+            {
+                var firstAssistant = conversation.Messages.FirstOrDefault(message => message.Role == "assistant");
+                var detailReceipt = firstAssistant != null ? metadataByMessage.GetValueOrDefault(firstAssistant.Id) : null;
+                var detailPropertyId = ReadResponseMetadata(detailReceipt)?.ResponseScope?.PropertyId ??
+                    ReadPropertyFocusReceipt(detailReceipt)?.PropertyId ?? conversation.PropertyId;
+                if (detailPropertyId.HasValue &&
+                    (await AuthorizeWrenActionAsync(WrenActionTypes.ReadPortfolio, organizationId, userId, cancellationToken)).IsAvailable)
+                {
+                    var detail = await ReadablePropertyViews(organizationId, detailPropertyId).SingleOrDefaultAsync(cancellationToken);
+                    detailPropertyLabel = OverdueRentPropertyLabel(detail);
+                }
+            }
+            conversation.Title = PresentConversationTitle(WrenDataBoundary.Redact(conversation.Title,
+                WrenRedactionProfile.GeneratedOutput, sensitiveValues, WrenDataBoundary.MaxLabelLength).Text, detailPropertyLabel);
             foreach (var message in conversation.Messages)
             {
                 IEnumerable<string?> allowedDisplayValues = verifiedDisplaysByMessage.GetValueOrDefault(message.Id) ?? [];
@@ -279,7 +317,9 @@ namespace brownstone_hub_api.Services.AICopilotService
             ReadPaymentDraft(json) != null ||
             ReadChecklistConditionDraft(json) != null ||
             ReadExpenseListingDraft(json) != null ||
-            ReadLeasePropertyDraft(json) != null;
+            ReadLeasePropertyDraft(json) != null ||
+            ReadTenantMessageDraft(json) != null ||
+            ReadContextualRecordDraft(json) != null;
 
         private static bool HasActivePendingConfirmation(string? json,
             IReadOnlyDictionary<long, WrenActionConfirmation> confirmations)
@@ -290,14 +330,29 @@ namespace brownstone_hub_api.Services.AICopilotService
         }
 
         private static string NormalizeConversationTitle(string? title) =>
-            ConversationTitleWhitespace.Replace((title ?? string.Empty).Trim(), " ").ToUpperInvariant();
+            ConversationTitleWhitespace.Replace(PresentConversationTitle(title).TrimEnd('.', '?', '!'), " ").ToUpperInvariant();
+
+        private static string PresentConversationTitle(string? title, string? propertyLabel = null)
+        {
+            var text = ConversationTitleWhitespace.Replace((title ?? string.Empty).Trim(), " ");
+            if (HasUnrecoverableName(text))
+                return RecordExpenseIntent.IsMatch(text) ? "Record expense" : "Wren chat";
+
+            return text.TrimEnd('.', '?', '!').ToUpperInvariant() switch
+            {
+                "PORTFOLIO SUMMARY" or "PROPERTY PORTFOLIO OVERVIEW" or "PORTFOLIO OVERVIEW" => "Portfolio summary",
+                "LEASE RENEWALS" or "UPCOMING LEASE RENEWALS" or "UPCOMING LEASE EXPIRATIONS" => "Upcoming lease renewals",
+                "LEASE RENEWAL" or "RENEW LEASE" or "LEASE RENEWAL REQUEST" => "Lease renewal request",
+                "PROPERTY DETAILS" when propertyLabel != null => BuildConversationTitle($"Property details · {propertyLabel}"),
+                _ => text
+            };
+        }
 
         private static long? SidebarPresentationScope(WrenConversationSummaryDto conversation,
             IReadOnlyDictionary<long, long?> presentationPropertyScopes) =>
-            conversation.PropertyId ??
-                (NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS"
-                    ? presentationPropertyScopes.GetValueOrDefault(conversation.Id)
-                    : null);
+            NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS"
+                ? presentationPropertyScopes.GetValueOrDefault(conversation.Id) ?? conversation.PropertyId
+                : conversation.PropertyId;
 
         private static bool IsLegacySnapshotReply(string content, string? json)
         {

@@ -76,6 +76,38 @@ public sealed class WrenFinancialReadsTests
     }
 
     [Fact]
+    public async Task FinancialRead_DepositBalanceIncludesTheScheduledLeaseOnItsStartDate()
+    {
+        await using var db = Db();
+        SeedFinancialRecords(db);
+        db.Leases.Add(new Lease
+        {
+            Id = 246,
+            OrganizationId = 71,
+            UnitId = 12,
+            IsActive = true,
+            StartDate = new DateTime(2026, 12, 15),
+            EndDate = new DateTime(2027, 12, 14),
+            DepositAmount = 599.89m
+        });
+        await db.SaveChangesAsync();
+
+        var service = Service(db);
+        var response = await service.TryBuildFinancialReadTurnAsync(71, null, new DateTime(2026, 12, 5),
+            "How much do I hold in total deposits?", CancellationToken.None);
+
+        response.Should().NotBeNull();
+        response!.Content.Should().Contain("$1,950.00").And.NotContain("$2,549.89");
+        response.Metrics.Should().Contain(metric => metric.Label == "Stated deposit charges" && metric.Value == "1950.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Paid against deposit charges" && metric.Value == "310.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Remaining deposit charges" && metric.Value == "1640.00");
+
+        var afterStart = await service.TryBuildFinancialReadTurnAsync(71, null, new DateTime(2026, 12, 15),
+            "How much do I hold in total deposits?", CancellationToken.None);
+        afterStart!.Metrics.Should().Contain(metric => metric.Label == "Stated deposit charges" && metric.Value == "2549.89");
+    }
+
+    [Fact]
     public async Task FinancialRead_DepositTotalUsesFinalizedReceiptsRatherThanLeaseDepositAmounts()
     {
         await using var db = Db();
@@ -154,8 +186,8 @@ public sealed class WrenFinancialReadsTests
         db.OrganizationMembers.Add(new OrganizationMember { OrganizationId = 71, UserId = 81, Role = "Manager", IsActive = true });
         db.Properties.Add(new Property { Id = 11, OrganizationId = 71, LandlordId = 81, Name = "Maple House" });
         db.Units.Add(new Unit { Id = 12, OrganizationId = 71, PropertyId = 11, Name = "Unit 1" });
-        db.Leases.Add(new Lease { Id = 244, OrganizationId = 71, UnitId = 12, StartDate = new DateTime(2026, 1, 1),
-            EndDate = new DateTime(2027, 1, 1), DepositAmount = 1000m });
+        db.Leases.Add(new Lease { Id = 244, OrganizationId = 71, UnitId = 12, IsActive = false, StartDate = new DateTime(2025, 1, 1),
+            EndDate = new DateTime(2025, 12, 31), DepositAmount = 1000m });
         db.Deposits.Add(new Deposit { Id = 14, OrganizationId = 71, LeaseId = 244, Amount = 110m, ReceivedDate = new DateTime(2026, 1, 2) });
         db.Payments.Add(new Payment { Id = 15, OrganizationId = 71, LeaseId = 244, PropertyId = 11, DepositId = 14,
             Amount = 110m, Status = "Completed", PaymentDate = new DateTime(2026, 1, 2) });

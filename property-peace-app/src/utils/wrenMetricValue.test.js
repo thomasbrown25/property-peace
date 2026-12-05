@@ -3,8 +3,12 @@ import test from 'node:test';
 import { formatWrenMetricValue, hasWrenDisplayValue, isZeroWrenMetricValue } from './wrenMetricValue.js';
 
 test('Wren money metrics accept model-formatted currency without rendering NaN', () => {
-  assert.equal(formatWrenMetricValue({ value: '$2,500', money: true }), '$2,500');
-  assert.equal(formatWrenMetricValue({ value: '2500.00', money: true }), '$2,500');
+  assert.equal(formatWrenMetricValue({ value: '$2,500', money: true }), '$2,500.00');
+  assert.equal(formatWrenMetricValue({ value: '2500.00', money: true }), '$2,500.00');
+});
+
+test('Wren money metrics retain cents so cards reconcile with the response text', () => {
+  assert.equal(formatWrenMetricValue({ value: '2549.89', money: true }), '$2,549.89');
 });
 
 test('Wren money metrics never expose NaN for malformed values', () => {

@@ -1,5 +1,34 @@
 namespace brownstone_hub_api.Dtos.RentCollection
 {
+    public sealed class ScheduledRentBreakdownDto
+    {
+        public long LeaseId { get; set; }
+        public string PropertyName { get; set; } = string.Empty;
+        public string? UnitName { get; set; }
+        public decimal CurrentRentRoll { get; set; }
+        public decimal ScheduledRent { get; set; }
+    }
+
+    public sealed class CashReceiptBreakdownDto
+    {
+        public long PaymentId { get; set; }
+        public long LeaseId { get; set; }
+        public string PropertyName { get; set; } = string.Empty;
+        public DateTime PaymentDate { get; set; }
+        public decimal Amount { get; set; }
+        public decimal AppliedToScheduledRent { get; set; }
+        public string Type { get; set; } = "Rent";
+    }
+
+    public sealed class ScheduledRentAllocationDto
+    {
+        public long PaymentId { get; set; }
+        public long LeaseId { get; set; }
+        public string PropertyName { get; set; } = string.Empty;
+        public DateTime PaymentDate { get; set; }
+        public decimal Amount { get; set; }
+    }
+
     public class RentCollectionSummaryDto
     {
         public long? PropertyId { get; set; }
@@ -11,6 +40,12 @@ namespace brownstone_hub_api.Dtos.RentCollection
         public decimal CollectedThisMonth { get; set; }
         /// <summary>Finalized payment receipts dated in the selected month, before allocating them to rent periods.</summary>
         public decimal CashReceivedThisMonth { get; set; }
+        /// <summary>Lease-level bridge from today's monthly rent roll to this calendar month's schedule.</summary>
+        public List<ScheduledRentBreakdownDto> ScheduledRentBreakdown { get; set; } = [];
+        /// <summary>Posted receipts in the selected calendar month, on the same basis as Finances.</summary>
+        public List<CashReceiptBreakdownDto> CashReceiptBreakdown { get; set; } = [];
+        /// <summary>Finalized rent credits allocated oldest-first to the selected month's scheduled rent.</summary>
+        public List<ScheduledRentAllocationDto> ScheduledRentAllocations { get; set; } = [];
         public decimal ExpectedThisMonth { get; set; } // Prorated expected rent for current month
         public decimal RemainingThisMonth { get; set; }
         public decimal Outstanding { get; set; }

@@ -260,6 +260,12 @@ test('maintenance pages use readiness-scoped vendors, activity summaries, and no
   assert.doesNotMatch(list, /resolveMaintenanceRequest|reopenMaintenanceRequest|deleteMaintenance\(/);
 });
 
+test('maintenance list releases its initial loading state when the request list cannot be read', async () => {
+  const hook = await readFile(new URL('../hooks/useFetchMaintenances.js', import.meta.url), 'utf8');
+
+  assert.match(hook, /catch \(error\) \{[\s\S]*?GET_CURRENT_MAINTENANCES_FAILED[\s\S]*?GET_MAINTENANCES_HISTORY_FAILED[\s\S]*?setLoadError/);
+});
+
 test('landlord maintenance detail hides the top progress selector while preserving its reusable component contract', async () => {
   const landlord = await readFile(new URL('../pages/landlord/maintenance.jsx', import.meta.url), 'utf8');
   const component = await readFile(new URL('../components/maintenance/MaintenanceStatusFlow.jsx', import.meta.url), 'utf8');

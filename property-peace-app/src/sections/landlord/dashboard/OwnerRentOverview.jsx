@@ -65,13 +65,67 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
                 ? `Current rent roll: ${formatCurrency(rent.currentRentRoll)}/mo. This month's scheduled rent is ${formatCurrency(Math.abs(rent.scheduledRentDelta))} ${rent.scheduledRentDelta > 0 ? 'above' : 'below'} the current rent roll. It includes proration and leases starting later this month.`
                 : 'Scheduled rent includes proration and leases starting later this month.'}
             </Typography>
+            {rent.scheduledRentBreakdown.length > 0 && (
+              <Box component="section" aria-label="Scheduled rent reconciliation" sx={{ pt: 0.5 }}>
+                <Stack direction="row" justifyContent="space-between" flexWrap="wrap" columnGap={1} sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">Scheduled rent by lease</Typography>
+                  <Typography variant="caption" color="text.secondary">Rent roll → Scheduled</Typography>
+                </Stack>
+                {rent.scheduledRentBreakdown.map((row) => (
+                  <Stack key={row.leaseId} direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.25 }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {row.propertyName}{row.unitName ? ` · ${row.unitName}` : ''}
+                      {row.scheduledRent !== row.currentRentRoll && ` (${formatCurrency(row.scheduledRent - row.currentRentRoll)} change)`}
+                    </Typography>
+                    <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {formatCurrency(row.currentRentRoll)} → {formatCurrency(row.scheduledRent)}
+                    </Typography>
+                  </Stack>
+                ))}
+              </Box>
+            )}
           </>
         )}
         {rent?.hasCashReceivedThisMonth && (
-          <Typography variant="caption" color="text.secondary">
-            Cash received this month: {formatCurrency(rent.cashReceivedThisMonth)}. Scheduled-rent progress uses {formatCurrency(rent.income)} applied to this month's charges.
-            {rent.cashReceiptDelta !== 0 && ` ${formatCurrency(Math.abs(rent.cashReceiptDelta))} is the difference between the two measures. Cash receipts can include deposits, lease fees, and payments for other rent periods; scheduled-rent allocation can include receipts posted before this month.`}
-          </Typography>
+          <>
+            <Typography variant="caption" color="text.secondary">
+              Cash received this month: {formatCurrency(rent.cashReceivedThisMonth)}. Scheduled-rent progress uses {formatCurrency(rent.income)} applied to this month's charges.
+            </Typography>
+            {(rent.cashReceiptBreakdown.length > 0 || rent.scheduledRentAllocations.length > 0) && (
+              <Box component="section" aria-label="Cash and scheduled rent reconciliation" sx={{ pt: 0.5 }}>
+                <Stack direction="row" justifyContent="space-between" flexWrap="wrap" columnGap={1} sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">Posted cash receipts</Typography>
+                  <Typography variant="caption" color="text.secondary">Received → Applied</Typography>
+                </Stack>
+                {rent.cashReceiptBreakdown.map((row) => (
+                  <Stack key={row.paymentId} direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.25 }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {row.propertyName} · {row.type} · {row.paymentDate ? format(new Date(row.paymentDate), 'MMM d') : 'Posted'}
+                      {row.appliedToScheduledRent !== row.amount && ` (${formatCurrency(row.amount - row.appliedToScheduledRent)} not applied to this month's scheduled rent)`}
+                    </Typography>
+                    <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {formatCurrency(row.amount)} → {formatCurrency(row.appliedToScheduledRent)}
+                    </Typography>
+                  </Stack>
+                ))}
+                {rent.scheduledRentAllocations.length > 0 && (
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75, mb: 0.5 }}>
+                    Payments and adjustments applied to this month's scheduled rent
+                  </Typography>
+                )}
+                {rent.scheduledRentAllocations.map((row) => (
+                  <Stack key={`allocation-${row.paymentId}`} direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.25 }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {row.propertyName} · {row.paymentDate ? format(new Date(row.paymentDate), 'MMM d') : 'Posted'}
+                    </Typography>
+                    <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {formatCurrency(row.amount)}
+                    </Typography>
+                  </Stack>
+                ))}
+              </Box>
+            )}
+          </>
         )}
         <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" columnGap={2}>
           <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={2}>

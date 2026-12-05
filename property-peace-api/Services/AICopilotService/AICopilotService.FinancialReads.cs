@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using brownstone_hub_api.Dtos.AICopilot;
+using brownstone_hub_api.Enums;
 using brownstone_hub_api.Services.MoneyCenter;
 using brownstone_hub_api.Utils;
 using Microsoft.EntityFrameworkCore;
@@ -45,10 +46,10 @@ public partial class AICopilotService
         var report = MonthlyReportIntent.IsMatch(input);
         if (!report && ContainsDepositQuestion(input))
         {
-            var deposits = await ReadDepositChargeSummaryAsync(organizationId, propertyId, null, cancellationToken);
+            var deposits = await ReadDepositChargeSummaryAsync(organizationId, propertyId, null, localToday, cancellationToken);
             return new()
             {
-                Content = $"Your lease deposit charges total {Currency(deposits.Stated)} ({Currency(deposits.SecurityStated)} security deposits): {Currency(deposits.Paid)} is paid against those charges and {Currency(deposits.Remaining)} remains. " +
+                Content = $"Your current long-term leases have stated deposit charges of {Currency(deposits.Stated)} ({Currency(deposits.SecurityStated)} security deposits): {Currency(deposits.Paid)} is paid against those charges and {Currency(deposits.Remaining)} remains. " +
                     $"Finalized payments classified as deposits total {Currency(deposits.ClassifiedReceipts)}. Stated charges include security, pet, and other lease deposits.",
                 ConversationTitle = "Lease deposit balances",
                 Sources = [FinancialSource()],
@@ -142,14 +143,21 @@ public partial class AICopilotService
     // reads. It deliberately credits only Deposit records and finalized DepositId payments; ordinary
     // rent payments must never be inferred to be deposits from a lease's remaining balance.
     private async Task<DepositChargeSummary> ReadDepositChargeSummaryAsync(long organizationId, long? propertyId,
-        long? leaseId, CancellationToken cancellationToken)
+        long? leaseId, DateTime? currentLeaseDate, CancellationToken cancellationToken)
     {
-        var leases = await _dataContext.Leases.AsNoTracking()
-            .Where(lease => lease.OrganizationId == organizationId && !lease.IsDeleted && !lease.Unit.Property.IsDeleted &&
+        var leaseQuery = _dataContext.Leases.AsNoTracking()
+            .Where(lease => (lease.OrganizationId == organizationId || lease.OrganizationId == null) &&
+                !lease.IsDeleted && !lease.Unit.Property.IsDeleted &&
                 lease.Unit.Property.OrganizationId == organizationId && lease.Unit.Property.Organization != null &&
                 lease.Unit.Property.Organization.IsActive && !lease.Unit.Property.Organization.IsDeleted &&
                 (!propertyId.HasValue || lease.Unit.PropertyId == propertyId.Value) &&
-                (!leaseId.HasValue || lease.Id == leaseId.Value))
+                (!leaseId.HasValue || lease.Id == leaseId.Value));
+        // Portfolio deposit totals must use the same current long-term lease scope as Wren's
+        // portfolio and rent-roll reads. An explicit lease lookup intentionally remains historical.
+        if (!leaseId.HasValue && currentLeaseDate.HasValue)
+            leaseQuery = leaseQuery.Where(LeaseOccupancy.ActiveOn(currentLeaseDate.Value))
+                .Where(lease => lease.Unit.RentalMode == ERentalMode.LongTerm);
+        var leases = await leaseQuery
             .Select(lease => new { lease.Id, Security = lease.DepositAmount ?? 0m, Pet = lease.PetDepositAmount ?? 0m })
             .ToListAsync(cancellationToken);
         if (leases.Count == 0) return new(0m, 0m, 0m, 0m, 0m);

@@ -319,7 +319,9 @@ namespace brownstone_hub_api.Services.AICopilotService
                 }
                 var maintenanceRead = !isStandaloneGreeting &&
                     (hasMaintenanceReference || hasMaintenanceSubject || casualMaintenanceListQuestion || currentMaintenanceQuestion || wantsMaintenanceView || urgentMaintenanceRead);
-                var asksForOverdueRent = IsOverdueRentStatusRequest(safeInput);
+                var asksForOverdueRent = IsOverdueRentStatusRequest(safeInput) ||
+                    (!switchedProperty && ReadOverdueRentReceipt(lastAssistant?.ResponseJson) != null &&
+                        OverdueRentLocationFollowUp.IsMatch(rawInput));
                 var asksForRentCollectionStatus = IsRentCollectionStatusRequest(safeInput);
                 var portfolioRead = MatchPortfolioRead(rawInput);
                 var generalReport = !IsRelativeReportProperty(rawInput) && (portfolioRead.HasValue ||
@@ -346,7 +348,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                     inputForHistory = MaintenancePrivateText.Replace(inputForHistory, "[PRIVATE]");
                 safeInput = WrenDataBoundary.Redact(inputForHistory, WrenRedactionProfile.UserInput, sensitiveValues).Text;
                 if (conversation.Id == 0)
-                    conversation.Title = BuildConversationTitle(safeInput);
+                    conversation.Title = BuildConversationTitle(PresentConversationTitle(safeInput));
 
                 var userMessage = operation.UserMessageId.HasValue
                     ? await _dataContext.WrenMessages.SingleAsync(x =>
@@ -370,15 +372,19 @@ namespace brownstone_hub_api.Services.AICopilotService
                     await _dataContext.SaveChangesAsync(cancellationToken);
                 }
 
+                var renewalCapability = ReadRenewalCapability(rawInput);
                 if (CancelWrenDraft.IsMatch(rawInput))
                 {
                     var hasDraft = previousMaintenanceDraft != null || previousPaymentDraft != null || previousExpenseListingDraft != null ||
                         previousLeasePropertyDraft != null || previousChecklistConditionDraft != null || previousTenantMessageDraft != null ||
                         previousContextualRecordDraft != null;
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage,
-                        new() { ConversationTitle = "Draft cancellation" }, isFirstTurn, cancellationToken, sensitiveValues,
+                        renewalCapability ?? new() { ConversationTitle = "Draft cancellation" }, isFirstTurn, cancellationToken, sensitiveValues,
                         discardDrafts: true, discardedDraftLabel: previousPaymentDraft != null ? "the rent payment draft" : hasDraft ? "the draft" : null);
                 }
+                if (renewalCapability != null)
+                    return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                        renewalCapability, isFirstTurn, cancellationToken, sensitiveValues);
 
                 if (previousTenantMessageDraft != null &&
                     ReadResponseMetadata(lastAssistant?.ResponseJson)?.PendingConfirmation?.ActionLabel == TenantMessageConfirmationLabel)
@@ -1637,14 +1643,14 @@ namespace brownstone_hub_api.Services.AICopilotService
             // The model call is complete before this short transaction. SQL identity generation may
             // require an initial save, but assistant content remains invisible unless metadata and
             // the completed operation receipt commit with it.
-            var title = conversation.Title;
+            var title = PresentConversationTitle(conversation.Title);
             if (isFirstTurn)
             {
                 // Direct answers already have a server-generated activity label for their topic.
                 var candidate = string.IsNullOrWhiteSpace(response.ConversationTitle) ? response.ActivityLabel : response.ConversationTitle;
                 var sanitized = WrenDataBoundary.Redact(candidate, WrenRedactionProfile.GeneratedOutput, exactSensitiveValues);
                 if (!string.IsNullOrWhiteSpace(sanitized.Text) && sanitized.RedactionCount == 0)
-                    title = BuildConversationTitle(sanitized.Text);
+                    title = BuildConversationTitle(PresentConversationTitle(sanitized.Text));
             }
             response.ConversationTitle = title;
             response.Navigation = serverNavigation;
@@ -1697,9 +1703,12 @@ namespace brownstone_hub_api.Services.AICopilotService
             {
                 var declined = await DiscardPendingWrenConfirmationsAsync(conversation, cancellationToken);
                 response.DraftsDiscarded = discardedDraftLabel != null || declined > 0;
-                response.Content = response.DraftsDiscarded
+                var cancellation = response.DraftsDiscarded
                     ? $"Okay, I’ve discarded {discardedDraftLabel ?? "the pending action"}."
                     : "There’s no draft or pending action to discard in this chat.";
+                response.Content = string.IsNullOrWhiteSpace(response.Content)
+                    ? cancellation
+                    : $"{response.Content}\n\n{cancellation}";
                 assistant.Content = response.Content;
             }
             _dataContext.WrenMessages.Add(assistant);
@@ -1944,8 +1953,8 @@ namespace brownstone_hub_api.Services.AICopilotService
         private static List<Dtos.Property.LoadPropertyDto> FindStatusProperties(string reference,
             List<Dtos.Property.LoadPropertyDto> properties, long organizationId)
         {
-            static string NormalizeReference(string value) => Regex.Replace(
-                Regex.Replace(value.Trim(), @"^(?:the|my|our)\s+|\s+property$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            static string NormalizeReference(string? value) => Regex.Replace(
+                Regex.Replace(value?.Trim() ?? "", @"^(?:the|my|our)\s+|\s+property$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
                 @"[^\p{L}\p{Nd}]", "").ToUpperInvariant();
 
             var target = NormalizeReference(reference);

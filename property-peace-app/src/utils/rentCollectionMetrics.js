@@ -35,6 +35,8 @@ const FINALIZED_RENT_STATUSES = new Set(['completed', 'paid']);
 
 const readDate = (item, ...keys) => keys.map((key) => item?.[key]).find(Boolean);
 const readAmount = (item) => finiteNonNegative(item?.amount ?? item?.Amount);
+const readList = (value) => Array.isArray(value) ? value : [];
+const readText = (item, camel, pascal) => item?.[camel] ?? item?.[pascal] ?? '';
 
 const toLocalDateKey = (value) => {
   const date = value instanceof Date ? value : new Date(value || '');
@@ -71,8 +73,30 @@ export const normalizeRentCollectionMetrics = (summary = {}) => {
   const hasCurrentRentRoll = currentRentRollValue != null && Number.isFinite(Number(currentRentRollValue)) && Number(currentRentRollValue) >= 0;
   const currentRentRoll = finiteNonNegative(currentRentRollValue);
   const scheduledRentDelta = expectedRent - currentRentRoll;
+  const scheduledRentBreakdown = readList(summary?.scheduledRentBreakdown ?? summary?.ScheduledRentBreakdown).map((row) => ({
+    leaseId: readText(row, 'leaseId', 'LeaseId'),
+    propertyName: readText(row, 'propertyName', 'PropertyName') || 'Lease',
+    unitName: readText(row, 'unitName', 'UnitName'),
+    currentRentRoll: finiteNonNegative(readText(row, 'currentRentRoll', 'CurrentRentRoll')),
+    scheduledRent: finiteNonNegative(readText(row, 'scheduledRent', 'ScheduledRent'))
+  }));
+  const cashReceiptBreakdown = readList(summary?.cashReceiptBreakdown ?? summary?.CashReceiptBreakdown).map((row) => ({
+    paymentId: readText(row, 'paymentId', 'PaymentId'),
+    propertyName: readText(row, 'propertyName', 'PropertyName') || 'Lease',
+    paymentDate: readText(row, 'paymentDate', 'PaymentDate'),
+    amount: finiteNonNegative(readText(row, 'amount', 'Amount')),
+    appliedToScheduledRent: finiteNonNegative(readText(row, 'appliedToScheduledRent', 'AppliedToScheduledRent')),
+    type: readText(row, 'type', 'Type') || 'Rent'
+  }));
+  const scheduledRentAllocations = readList(summary?.scheduledRentAllocations ?? summary?.ScheduledRentAllocations).map((row) => ({
+    paymentId: readText(row, 'paymentId', 'PaymentId'),
+    propertyName: readText(row, 'propertyName', 'PropertyName') || 'Lease',
+    paymentDate: readText(row, 'paymentDate', 'PaymentDate'),
+    amount: finiteNonNegative(readText(row, 'amount', 'Amount'))
+  }));
   const metrics = {
     expectedRent, income, remainingRent, collectionPct, currentRentRoll, hasCurrentRentRoll, scheduledRentDelta,
+    scheduledRentBreakdown, cashReceiptBreakdown, scheduledRentAllocations,
     ...(hasCashReceivedThisMonth
       ? { cashReceivedThisMonth, hasCashReceivedThisMonth: true, cashReceiptDelta: cashReceivedThisMonth - income }
       : {})

@@ -221,7 +221,8 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
         lease.EndDate = DateTime.Today.AddYears(1);
         _leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, true)).ReturnsAsync([lease]);
         _payments.Setup(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId)).ReturnsAsync([
-            new LoadPaymentDto { LeaseId = lease.Id, Amount = 1_000m, Status = "Completed", PaymentDate = DateTime.Today }
+            new LoadPaymentDto { Id = 1, LeaseId = lease.Id, Amount = 1_000m, Status = "Completed", PaymentDate = DateTime.Today },
+            new LoadPaymentDto { Id = 2, LeaseId = lease.Id, Amount = 1_056m, Status = "Paid", PaymentDate = DateTime.Today }
         ]);
 
         var receiptDate = DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Utc);
@@ -234,9 +235,9 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
             new Payment { Id = 1, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
                 Amount = 1_000m, Status = "Completed", PaymentDate = receiptDate },
             new Payment { Id = 2, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
-                Amount = 1_100m, Status = "Paid", PaymentDate = receiptDate },
+                Amount = 1_056m, Status = "Paid", PaymentDate = receiptDate },
             new Payment { Id = 3, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
-                Amount = 66m, Status = "Succeeded", PaymentDate = receiptDate },
+                Amount = 110m, Status = "Succeeded", PaymentDate = receiptDate, DepositId = 301 },
             new Payment { Id = 4, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
                 Amount = 800m, Status = "Refunded", PaymentDate = receiptDate },
             new Payment { Id = 5, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
@@ -252,10 +253,18 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
         var result = await _sut.GetRentCollection(OrganizationId);
 
         result.Success.Should().BeTrue();
-        result.Data!.Summary.CollectedThisMonth.Should().Be(0m,
+        result.Data!.Summary.CollectedThisMonth.Should().Be(1_000m,
             "current-period collection remains an oldest-unpaid credit allocation");
         result.Data.Summary.CashReceivedThisMonth.Should().Be(2_166m,
             "cash received uses Finances' raw posted payment-date basis, excluding refunded, dated-out, and deleted-lease rows");
+        result.Data.Summary.CashReceiptBreakdown.Should().BeEquivalentTo([
+            new { PaymentId = 1L, Amount = 1_000m, Type = "Rent", AppliedToScheduledRent = 0m },
+            new { PaymentId = 2L, Amount = 1_056m, Type = "Rent", AppliedToScheduledRent = 1_000m },
+            new { PaymentId = 3L, Amount = 110m, Type = "Deposit", AppliedToScheduledRent = 0m }
+        ], options => options.ExcludingMissingMembers());
+        result.Data.Summary.CashReceiptBreakdown.Sum(receipt => receipt.Amount).Should().Be(result.Data.Summary.CashReceivedThisMonth);
+        result.Data.Summary.ScheduledRentAllocations.Should().ContainSingle().Which.Amount.Should().Be(1_000m);
+        result.Data.Summary.CashReceiptBreakdown.Sum(receipt => receipt.Amount - receipt.AppliedToScheduledRent).Should().Be(1_166m);
     }
 
     [Fact]
@@ -370,14 +379,19 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
         laterStart.EndDate = laterStart.StartDate.Value.AddYears(1);
         _leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, true))
             .ReturnsAsync([currentOne, currentTwo, laterStart]);
-        AddLiveRentRollLease(201, 301, 2_100m, "Monthly", DateTime.Today.AddMonths(-2));
-        AddLiveRentRollLease(202, 302, 2_100m, "Monthly", DateTime.Today.AddMonths(-1));
-        AddLiveRentRollLease(203, 303, 1_000m, "Monthly", DateTime.Today.AddDays(1));
+        AddLiveRentRollLease(currentOne.Id, 301, 2_100m, "Monthly", DateTime.Today.AddMonths(-2));
+        AddLiveRentRollLease(currentTwo.Id, 302, 2_100m, "Monthly", DateTime.Today.AddMonths(-1));
+        AddLiveRentRollLease(laterStart.Id, 303, 1_000m, "Monthly", DateTime.Today.AddDays(1));
 
         var result = await _sut.GetRentCollection(OrganizationId);
 
         result.Success.Should().BeTrue();
         result.Data!.Summary.CurrentRentRoll.Should().Be(4_200m);
+        var rows = result.Data.Summary.ScheduledRentBreakdown;
+        rows.Sum(row => row.CurrentRentRoll).Should().Be(4_200m);
+        rows.Sum(row => row.ScheduledRent).Should().Be(result.Data.Summary.ExpectedThisMonth);
+        if (DateTime.Today.AddDays(1).Month == DateTime.Today.Month)
+            rows.Should().ContainSingle(row => row.LeaseId == laterStart.Id).Which.CurrentRentRoll.Should().Be(0m);
     }
 
     [Fact]

@@ -22,6 +22,9 @@ public partial class AICopilotService
     private static readonly Regex LeadingOverdueRentProperty = new(
         $@"\bdoes\s+(?<property>[^.!?]+?)\s+have\s+(?:any\s+)?{RentArrears}\s+{RentPayments}\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex OverdueRentLocationFollowUp = new(
+        @"^\s*(?:and|(?:and\s+)?(?:what|how)\s+about)\s+(?:at|for|in|on)\s+(?<property>.+?)\s*[?.!]*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private sealed record OverdueRentReceipt(long? PropertyId, bool HasOverdue);
 
@@ -196,6 +199,8 @@ public partial class AICopilotService
 
         var reference = OverdueRentProperty.Match(question).Groups["property"];
         if (!reference.Success) reference = LeadingOverdueRentProperty.Match(question).Groups["property"];
+        var locationFollowUp = OverdueRentLocationFollowUp.Match(question);
+        if (!reference.Success && locationFollowUp.Success) reference = locationFollowUp.Groups["property"];
         if (IsRelativeReportProperty(question) && (!reference.Success || IsRelativeReportProperty(reference.Value) ||
             NormalizeForMatch(reference.Value) is "there" or "it" or "thatone" or "thisone"))
         {
@@ -214,7 +219,10 @@ public partial class AICopilotService
             var contextual = await ResolvePropertyReportAsync(conversation, contextPropertyId, question, cancellationToken);
             return (contextual.Focus?.PropertyId, contextual.Error);
         }
-        var matches = FindStatusProperties(reference.Value, await _propertyRepository.GetPropertiesByOrganizationId(organizationId), organizationId);
+        var properties = locationFollowUp.Success
+            ? await ReadablePropertyViews(organizationId, null).ToListAsync(cancellationToken)
+            : await _propertyRepository.GetPropertiesByOrganizationId(organizationId);
+        var matches = FindStatusProperties(reference.Value, properties, organizationId);
         return matches.Count switch
         {
             0 => (null, "I couldn’t match that property in this workspace. Tell me its name or open the property you mean."),

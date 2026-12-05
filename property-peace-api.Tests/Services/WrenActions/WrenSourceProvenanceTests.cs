@@ -684,16 +684,19 @@ public sealed class WrenSourceProvenanceTests
             AssignedContactName = "River Repairs",
             AssignedContactEmail = "vendor@example.test",
             ActionByUtc = actionDeadline,
+            CreatedAt = actionDeadline.UtcDateTime,
             PreferredWindows = [new() { StartsAtUtc = actionDeadline, EndsAtUtc = actionDeadline.AddHours(2), AccessInstructions = "Use hidden spare key 8263" }],
             Estimates = [new() { Status = MaintenanceEstimateStatus.Submitted, Amount = 125, Scope = "Replace supply line" }],
             Attachments = [new() { LifecycleState = MaintenanceAttachmentLifecycleState.Active, MediaType = MaintenanceAttachmentMediaType.Photo,
                 Purpose = MaintenanceAttachmentPurpose.Intake, FileName = "private-photo.jpg", BlobName = "private-blob-path" }]
         };
         db.MaintenanceRequests.AddRange(request,
-            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = otherProperty.Id, Priority = EMaintenancePriority.High, Title = "Outside selected property" },
-            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = property.Id, Priority = EMaintenancePriority.High, Status = EMaintenanceStatus.Resolved, Title = "Previously resolved leak" },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = otherProperty.Id, Priority = EMaintenancePriority.High,
+                CreatedAt = actionDeadline.UtcDateTime, Title = "Outside selected property" },
+            new MaintenanceRequest { OrganizationId = OrganizationId, PropertyId = property.Id, Priority = EMaintenancePriority.High,
+                Status = EMaintenanceStatus.Resolved, CreatedAt = actionDeadline.UtcDateTime, Title = "Previously resolved leak" },
             new MaintenanceRequest { OrganizationId = 999, PropertyId = (await db.Properties.SingleAsync(item => item.OrganizationId == 999)).Id,
-                Priority = EMaintenancePriority.High, Title = "Other organization report" });
+                Priority = EMaintenancePriority.High, CreatedAt = actionDeadline.UtcDateTime, Title = "Other organization report" });
         var timeline = new Conversation { OrganizationId = OrganizationId, Participants = [new() { UserId = UserId }] };
         db.Conversations.Add(timeline);
         await db.SaveChangesAsync();
@@ -1263,6 +1266,7 @@ public sealed class WrenSourceProvenanceTests
         result.Success.Should().BeTrue(result.Message);
         result.Data!.Content.Should().ContainAll("Shannon House Property", "1 active lease", "$2,400 rent due", "Jason Bourne");
         result.Data.Navigation!.Route.Should().Be($"/landlord/property/{property.Id}");
+        result.Data.Navigation.Explicit.Should().BeFalse();
         result.Data.Items.Should().Contain(item => item.Title == "Address" && item.Detail == "10 Fixture Avenue SW, Unit 2");
         result.Data.Items.Should().Contain(item => item.Title == $"Lease #{lease.Id} · Unit 1" &&
             item.Detail.Contains("Jason Bourne") && item.Value == "$1,200 /mo");

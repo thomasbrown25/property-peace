@@ -30,6 +30,7 @@ import { isTenantMessageConfirmation, latestWrenConfirmation, parseWrenVoiceConf
 import { getWrenChecklistCameraIntent } from 'utils/wrenChecklistCamera';
 import { chooseWrenPropertyContext, readWrenPropertyContextChoice } from 'utils/wrenPropertyContext';
 import { latestWrenResponseScope, readWrenResponseScope } from 'utils/wrenResponseScope';
+import { getWrenScopeSwitch, isWrenScopeSwitchCommand } from 'utils/wrenScopeSwitch';
 import axiosServices from 'utils/axios';
 
 const WrenConversationContext = createContext(null);
@@ -346,12 +347,7 @@ export function WrenConversationProvider({ children }) {
   const pagePropertyLabel = readField(pageProperty, 'name', 'Name') || readField(pageProperty, 'streetAddress', 'StreetAddress');
   const selectedScopeLabel = hasResponseScope
     ? responseScopePropertyId == null ? 'All properties' : responseScopeLabel || 'Selected property'
-    : propertyLabel
-    || (availableProperties.length === 1
-      ? readField(availableProperties[0], 'name', 'Name')
-        || readField(availableProperties[0], 'streetAddress', 'StreetAddress')
-        || readField(availableProperties[0], 'address', 'Address')
-      : 'All properties');
+    : activePropertyId == null ? 'All properties' : propertyLabel || 'Selected property';
   const clearConversation = ({ id = null, propertyId = null } = {}) => {
     voice.end();
     setChecklistCamera(null);
@@ -517,11 +513,12 @@ export function WrenConversationProvider({ children }) {
     if (!voiceMode) voice.end();
 
     let prompt = incomingPrompt;
-    let selectedPropertyId = activePropertyId;
+    const selectedPropertyId = activePropertyId;
+    const switchingScope = isWrenScopeSwitchCommand(incomingPrompt);
     let propertyContextChoiceMessageId = null;
     let acceptedPropertyChoice = null;
     const propertyChoice = propertyChoiceRef.current;
-    if (!cancelPaymentDraft && propertyChoice && propertyChoice.pageContextKey === pageContextKey && propertyChoice.conversationId === conversationIdRef.current) {
+    if (!cancelPaymentDraft && !switchingScope && propertyChoice && propertyChoice.pageContextKey === pageContextKey && propertyChoice.conversationId === conversationIdRef.current) {
       const chosenId = chooseWrenPropertyContext(incomingPrompt, propertyChoice);
       if (chosenId == null) {
         const clarification = `Say ${propertyChoice.chatPropertyName} or ${propertyChoice.pagePropertyName} so I use the right property.`;
@@ -560,7 +557,7 @@ export function WrenConversationProvider({ children }) {
     const conversationId = conversationIdRef.current;
     const contextPropertyId = pagePropertyId;
     const override = propertyContextOverrideRef.current;
-    const confirmedContextPropertyId = override?.pageContextKey === pageContextKey && override?.conversationId === conversationId
+    const confirmedContextPropertyId = !switchingScope && override?.pageContextKey === pageContextKey && override?.conversationId === conversationId
       ? override.propertyId : null;
     const requestAttempt = chatRequestAttemptRef.current.begin({
       message: prompt,
@@ -648,9 +645,10 @@ export function WrenConversationProvider({ children }) {
       const serverConversationPropertyId = recordId(readField(response, 'conversationPropertyId', 'ConversationPropertyId'));
       const responseScope = readWrenResponseScope(response);
       const draftsDiscarded = Boolean(readField(response, 'draftsDiscarded', 'DraftsDiscarded'));
-      const switchedConversationProperty = hasConversationPropertyId &&
-        acceptedPropertyChoice?.pagePropertyId === confirmedContextPropertyId &&
-        serverConversationPropertyId === acceptedPropertyChoice.pagePropertyId;
+      const switchedConversationProperty = hasConversationPropertyId && (switchingScope ||
+        acceptedPropertyChoice?.pagePropertyId === confirmedContextPropertyId) &&
+        serverConversationPropertyId !== recordId(selectedPropertyId);
+      if (switchingScope && switchedConversationProperty) propertyContextOverrideRef.current = null;
       if (hasConversationPropertyId) setActivePropertyId(serverConversationPropertyId);
       if (responseScope !== undefined) {
         setResponseScopePropertyId(responseScope.propertyId);
@@ -780,6 +778,22 @@ export function WrenConversationProvider({ children }) {
     }
   };
 
+  const switchConversationScope = async (propertyId = null) => {
+    const switchRequest = getWrenScopeSwitch({
+      conversationId: conversationIdRef.current,
+      currentPropertyId: activePropertyId,
+      propertyId
+    });
+    if (switchRequest.kind === 'none') return;
+    if (switchRequest.kind === 'local') {
+      setActivePropertyId(switchRequest.propertyId);
+      setResponseScopePropertyId(null);
+      setHasResponseScope(false);
+      return;
+    }
+    return handleSend(switchRequest.prompt);
+  };
+
   const updateInput = (value) => {
     chatRequestAttemptRef.current.inputChanged(value);
     setInput(value);
@@ -884,7 +898,7 @@ export function WrenConversationProvider({ children }) {
       messages, input, thinking, voice, voiceActive, chatSendBlocked, chatArchived, conversationLoading, conversationError, handleChecklistPhotoUpload,
       checklistCamera, requestChecklistCamera, requestChecklistCameraCapture, closeChecklistCamera,
       availableProperties, activePropertyId, propertyLabel, responseScopePropertyId, hasResponseScope, selectedScopeLabel, showFollowUpReplies,
-      confirmationLoading, confirmationErrors, handleResolveConfirmation, handleSend, updateInput,
+      confirmationLoading, confirmationErrors, handleResolveConfirmation, handleSend, switchConversationScope, updateInput,
       startNewConversation, openDock, closeDock, dockOpen, dockUnavailable, pagePropertyLabel
     }}>
       {children}
