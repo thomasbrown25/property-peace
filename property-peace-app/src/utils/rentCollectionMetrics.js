@@ -60,6 +60,9 @@ const isFinalizedRentPayment = (payment) => {
 export const normalizeRentCollectionMetrics = (summary = {}) => {
   const expectedRent = finiteNonNegative(summary?.expectedThisMonth ?? summary?.ExpectedThisMonth);
   const income = finiteNonNegative(summary?.collectedThisMonth ?? summary?.CollectedThisMonth);
+  const cashReceivedValue = summary?.cashReceivedThisMonth ?? summary?.CashReceivedThisMonth;
+  const hasCashReceivedThisMonth = cashReceivedValue != null && Number.isFinite(Number(cashReceivedValue)) && Number(cashReceivedValue) >= 0;
+  const cashReceivedThisMonth = finiteNonNegative(cashReceivedValue);
   const collectedAgainstExpected = Math.min(expectedRent, income);
   const remainingRent = Math.max(0, expectedRent - collectedAgainstExpected);
   const collectionPct = expectedRent > 0 ? Math.min(100, (collectedAgainstExpected / expectedRent) * 100) : 0;
@@ -68,7 +71,13 @@ export const normalizeRentCollectionMetrics = (summary = {}) => {
   const hasCurrentRentRoll = currentRentRollValue != null && Number.isFinite(Number(currentRentRollValue)) && Number(currentRentRollValue) >= 0;
   const currentRentRoll = finiteNonNegative(currentRentRollValue);
   const scheduledRentDelta = expectedRent - currentRentRoll;
-  return { expectedRent, income, remainingRent, collectionPct, currentRentRoll, hasCurrentRentRoll, scheduledRentDelta };
+  const metrics = {
+    expectedRent, income, remainingRent, collectionPct, currentRentRoll, hasCurrentRentRoll, scheduledRentDelta,
+    ...(hasCashReceivedThisMonth
+      ? { cashReceivedThisMonth, hasCashReceivedThisMonth: true, cashReceiptDelta: cashReceivedThisMonth - income }
+      : {})
+  };
+  return metrics;
 };
 
 export const buildCurrentMonthMoneySeries = ({ payments = [], expenses = [], now = new Date() } = {}) => {

@@ -27,6 +27,20 @@ namespace brownstone_hub_api.Tests.Services.WrenActions;
 
 public sealed class WrenTenantMessagePreviewTests
 {
+    [Fact]
+    public async Task NamedOverdueEmailUsesThatPropertyEvenWhileViewingAnotherLease()
+    {
+        await using var fixture = new Fixture();
+        fixture.OverdueAmount = 1200m;
+        var draft = await fixture.Chat("Draft an email to the tenant at Edgemont about overdue rent.",
+            pinProperty: false, contextPropertyId: 302, contextLeaseId: 502);
+        Assert.Equal("Casey Example", draft.TenantMessageDraft?.RecipientName);
+        Assert.Contains("$1,200 in overdue rent shown on your lease", draft.TenantMessageDraft?.Message);
+        Assert.Contains("Draft only. Nothing was sent.", draft.Content);
+        Assert.Null(draft.PendingConfirmation);
+        fixture.Sender.VerifyNoOtherCalls();
+    }
+
     [Theory]
     [InlineData("Send this draft by email", "email")]
     [InlineData("Send this draft by text", "text")]
@@ -303,12 +317,14 @@ public sealed class WrenTenantMessagePreviewTests
             return Assert.IsType<WrenConversationDto>(result.Data);
         }
 
-        public async Task<WrenChatResponseDto> Chat(string message, long? conversationId = null)
+        public async Task<WrenChatResponseDto> Chat(string message, long? conversationId = null, bool pinProperty = true,
+            long? contextPropertyId = null, long? contextLeaseId = null)
         {
             var result = await _service.ChatAsync(101, 201, new WrenChatRequestDto
             {
                 ClientRequestId = $"tenant-preview-{Guid.NewGuid():N}",
-                ConversationId = conversationId, PropertyId = conversationId is null ? 301 : null, Message = message
+                ConversationId = conversationId, PropertyId = conversationId is null && pinProperty ? 301 : null,
+                ContextPropertyId = contextPropertyId, ContextLeaseId = contextLeaseId, Message = message
             });
             Assert.True(result.Success, result.Message);
             return Assert.IsType<WrenChatResponseDto>(result.Data);

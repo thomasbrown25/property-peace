@@ -90,8 +90,9 @@ public partial class AICopilotService
         var actionType = creating ? WrenActionTypes.CreateLease : renewing ? WrenActionTypes.RenewLease :
             propertyMatch.Success ? WrenActionTypes.UpdateProperty : unitMatch.Success ? WrenActionTypes.UpdateUnit : previousDraft!.ActionType;
         if (previousDraft?.ActionType != actionType) previousDraft = null;
-        if (_leaseService is null || _propertyService is null || _unitService is null ||
-            !(await AuthorizeWrenActionAsync(actionType, organizationId, userId, cancellationToken)).IsAvailable)
+        if (_leaseService is null || _propertyService is null || _unitService is null || _maintenanceCommands is null)
+            return actionType == WrenActionTypes.RenewLease ? RenewalUnavailable() : Reply("The requested action tool is not available yet.");
+        if (!(await AuthorizeWrenActionAsync(actionType, organizationId, userId, cancellationToken)).IsAvailable)
             return Reply("You need landlord access in this workspace to make that change.");
 
         if (actionType is WrenActionTypes.UpdateProperty or WrenActionTypes.UpdateUnit)
@@ -106,6 +107,11 @@ public partial class AICopilotService
         WrenConversation conversation, long userMessageId, long? contextPropertyId, long? contextLeaseId, string rawInput,
         WrenLeasePropertyDraft? previous, CancellationToken cancellationToken)
     {
+        var renewing = actionType == WrenActionTypes.RenewLease;
+        WrenLeasePropertyTurn MissingLeaseDetails(WrenLeasePropertyDraft pending, string question) => renewing
+            ? RenewalUnavailable()
+            : LeaseFollowUp(actionType, pending, question);
+
         var (propertyId, mention, error) = await ResolveLeasePropertyTargetAsync(conversation, contextPropertyId, previous, rawInput, cancellationToken);
         var input = mention?.ModelInput ?? rawInput;
         var draft = ParseLeaseValues(input, previous, null) with
@@ -113,8 +119,8 @@ public partial class AICopilotService
             ActionType = actionType, PropertyId = propertyId,
             StartedByMessageId = previous?.StartedByMessageId ?? userMessageId
         };
-        if (error != null) return LeaseFollowUp(actionType, draft with { Awaiting = "property" }, error);
-        if (propertyId is not > 0) return LeaseFollowUp(actionType, draft with { Awaiting = "property" }, "Which property should this lease be for?");
+        if (error != null) return MissingLeaseDetails(draft with { Awaiting = "property" }, error);
+        if (propertyId is not > 0) return MissingLeaseDetails(draft with { Awaiting = "property" }, "Which property should this lease be for?");
         var property = await _dataContext.Properties.AsNoTracking().SingleOrDefaultAsync(p => p.Id == propertyId && p.OrganizationId == organizationId && !p.IsDeleted, cancellationToken);
         if (property is null) return Reply("That property is no longer available in this workspace.");
 
@@ -126,20 +132,23 @@ public partial class AICopilotService
             .Select(lease => (long?)lease.UnitId).SingleOrDefaultAsync(cancellationToken) : null;
         var unitId = unitMatches.Length == 1 ? unitMatches[0].Id : previous?.PropertyId == property.Id ? previous.UnitId : null;
         unitId ??= leaseUnitId ?? (units.Count == 1 ? units[0].Id : null);
-        if (unitId is null) return LeaseFollowUp(actionType, draft with { UnitId = null, Awaiting = "unit" },
+        if (unitId is null) return MissingLeaseDetails(draft with { UnitId = null, Awaiting = "unit" },
             $"Which unit at {PropertyLabel(property.Name, property.StreetAddress)} should I use? {WorkflowUnitChoices(units.Select(item => item.Name))}");
         var unit = units.SingleOrDefault(u => u.Id == unitId);
         if (unit is null || unit.RentalMode != Enums.ERentalMode.LongTerm) return Reply("That unit is not available for a long-term lease.");
 
         long? sourceLeaseId = previous?.LeaseId ?? contextLeaseId;
         Lease? source = null;
-        if (actionType == WrenActionTypes.RenewLease)
+        if (renewing)
         {
-            source = await _dataContext.Leases.AsNoTracking().Where(l => l.Id == sourceLeaseId && l.UnitId == unitId && !l.IsDeleted &&
-                    l.Unit.Property.OrganizationId == organizationId).SingleOrDefaultAsync(cancellationToken)
-                ?? await _dataContext.Leases.AsNoTracking().Where(l => l.UnitId == unitId && !l.IsDeleted && l.Unit.Property.OrganizationId == organizationId)
-                    .OrderByDescending(l => l.StartDate).FirstOrDefaultAsync(cancellationToken);
-            if (source is null) return Reply("I couldn’t find a lease to renew for that unit.");
+            var candidates = await _dataContext.Leases.AsNoTracking().Where(lease => lease.UnitId == unitId && lease.IsActive &&
+                    !lease.IsDeleted && (lease.LeaseAgreement == null || lease.LeaseAgreement.IsDrafted != true) &&
+                    lease.Unit.Property.OrganizationId == organizationId &&
+                    (lease.OrganizationId == organizationId || lease.OrganizationId == null) &&
+                    (sourceLeaseId == null || lease.Id == sourceLeaseId))
+                .Take(2).ToListAsync(cancellationToken);
+            if (candidates is not [var renewalSource]) return RenewalUnavailable();
+            source = renewalSource;
             sourceLeaseId = source.Id;
         }
 
@@ -151,19 +160,24 @@ public partial class AICopilotService
             LeaseId = sourceLeaseId,
             StartedByMessageId = previous?.StartedByMessageId ?? userMessageId
         };
-        if (parsed.StartDate is null) return LeaseFollowUp(actionType, parsed with { Awaiting = "start date" }, "What is the lease start date?");
-        if (parsed.EndDate is null && parsed.LeaseLength is null) return LeaseFollowUp(actionType, parsed with { Awaiting = "term" }, "What is the lease end date or term length in months?");
+        if (parsed.StartDate is null) return MissingLeaseDetails(parsed with { Awaiting = "start date" }, "What is the lease start date?");
+        if (parsed.EndDate is null && parsed.LeaseLength is not (>= 1 and <= 99))
+            return MissingLeaseDetails(parsed with { Awaiting = "term" }, "What is the lease end date or term length in months?");
         var endDate = parsed.EndDate ?? parsed.StartDate.Value.AddMonths(parsed.LeaseLength!.Value);
-        if (endDate <= parsed.StartDate) return LeaseFollowUp(actionType, parsed with { EndDate = null, Awaiting = "term" }, "The lease end date must be after its start date. What end date should I use?");
+        if (endDate <= parsed.StartDate) return MissingLeaseDetails(parsed with { EndDate = null, Awaiting = "term" }, "The lease end date must be after its start date. What end date should I use?");
         var frequency = source?.RentFrequency?.Trim().ToLowerInvariant() switch
         {
+            "weekly" => "Weekly",
+            "biweekly" or "bi-weekly" or "fortnightly" => "Biweekly",
             "quarterly" => "Quarterly",
-            "yearly" => "Yearly",
-            _ => "Monthly"
+            "yearly" or "annually" => "Yearly",
+            null or "" or "monthly" => "Monthly",
+            _ => null
         };
+        if (frequency == null) return RenewalUnavailable();
         var cadence = frequency.ToLowerInvariant();
-        if (parsed.RentAmount is not (> 0 and <= 10_000_000m)) return LeaseFollowUp(actionType, parsed with { Awaiting = "rent" }, $"What is the {cadence} rent?");
-        if (parsed.RentDueDay is not (>= 1 and <= 31)) return LeaseFollowUp(actionType, parsed with { Awaiting = "due day" }, "What day should rent be due?");
+        if (parsed.RentAmount is not (> 0 and <= 10_000_000m)) return MissingLeaseDetails(parsed with { Awaiting = "rent" }, $"What is the {cadence} rent?");
+        if (parsed.RentDueDay is not (>= 1 and <= 31)) return MissingLeaseDetails(parsed with { Awaiting = "due day" }, "What day should rent be due?");
 
         var tenantName = parsed.TenantName;
         var tenants = _dataContext.Tenants.AsNoTracking().Where(t => t.OrganizationId == organizationId && !t.IsDeleted);
@@ -173,7 +187,7 @@ public partial class AICopilotService
             var normalizedName = tenantName.Trim().ToLowerInvariant();
             tenantMatches = await tenants.Where(t => (t.Firstname + " " + t.Lastname).ToLower() == normalizedName)
                 .Select(t => new LeaseWorkflowTenant(t.Id, t.Firstname, t.Lastname)).Take(2).ToListAsync(cancellationToken);
-            if (tenantMatches.Count != 1) return LeaseFollowUp(actionType, parsed with { Awaiting = "tenant" },
+            if (tenantMatches.Count != 1) return MissingLeaseDetails(parsed with { Awaiting = "tenant" },
                 tenantMatches.Count == 0 ? $"I couldn’t find tenant {tenantName}. What is the tenant’s full name?" : $"I found more than one tenant named {tenantName}. Please be more specific.");
         }
         else if (source is not null)
@@ -184,7 +198,7 @@ public partial class AICopilotService
                 .Select(t => new LeaseWorkflowTenant(t.Id, t.Firstname, t.Lastname)).ToListAsync(cancellationToken);
         }
         else tenantMatches = [];
-        if (tenantMatches.Count == 0) return LeaseFollowUp(actionType, parsed with { Awaiting = "tenant" }, "Who is the tenant for this lease?");
+        if (tenantMatches.Count == 0) return MissingLeaseDetails(parsed with { Awaiting = "tenant" }, "Who is the tenant for this lease?");
 
         var payload = new LeasePropertyMutationPayload(actionType == WrenActionTypes.RenewLease ? "renew" : "create", property.Id, unit.Id,
             sourceLeaseId, tenantMatches[0].Id, parsed.StartDate, endDate, parsed.RentAmount, parsed.LeaseLength ?? MonthsBetween(parsed.StartDate.Value, endDate),
@@ -377,6 +391,12 @@ public partial class AICopilotService
             Content = message,
             ConversationTitle = actionType == WrenActionTypes.RenewLease ? "Lease renewal" : "New lease"
         }, Draft: draft);
+
+    private static WrenLeasePropertyTurn RenewalUnavailable() => new(new WrenChatResponseDto
+    {
+        Content = "I can’t prepare a renewal from the verified lease details here. Open the lease in Property Peace to renew it.",
+        ConversationTitle = "Lease renewal"
+    });
 
     private static WrenLeasePropertyDraft ParseLeaseValues(string input, WrenLeasePropertyDraft? previous, Lease? source)
     {

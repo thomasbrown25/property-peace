@@ -19,6 +19,7 @@ public partial class AICopilotService
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex PublishListingIntent = new(@"\bpublish\b[^.!?]{0,100}\blisting\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex ListingPropertyTarget = WorkflowInput(@"\blisting\s+(?:for|at|in|on)\s+\S");
     private static readonly Regex ExpenseAmountInput = WorkflowInput(@"(?:[-−]\s*)?(?:\$\s*(?<value>-?\d[\d,]*(?:\.\d{1,2})?)|\b(?<value>-?\d[\d,]*(?:\.\d{1,2})?)\s+dollars?\b)(?![\d,.]\d)");
     private static readonly Regex ExpenseDateInput = WorkflowInput(@"\b(?<date>today|yesterday|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4})\b");
     private static readonly Regex ExpenseCategoryInput = WorkflowInput(@"\b(?:category(?:\s+is)?|under|categorized\s+as)\s+(?<value>[a-z][a-z &-]{1,60}?)(?=\s+(?:today|yesterday|on\s+\d|at|for)\b|[,.!?]|$)");
@@ -61,20 +62,28 @@ public partial class AICopilotService
         if (newAction == null && WorkflowCancel.IsMatch(input)) return CommerceReply("I discarded the draft.");
 
         var draft = newAction == null ? previousDraft! : new WrenExpenseListingDraft(newAction, null, "", DateTime.UtcNow.AddMinutes(30));
-        if (!(await AuthorizeWrenActionAsync(draft.Action, conversation.OrganizationId, conversation.UserId, cancellationToken)).IsAvailable ||
-            _maintenanceCommands == null || (draft.Action == WrenActionTypes.RecordExpense ? _expenseService == null : _listingPublication == null))
+        var publishing = draft.Action == WrenActionTypes.PublishListing;
+        if (_maintenanceCommands == null || (publishing ? _listingPublication == null : _expenseService == null))
+            return publishing ? ListingPublicationUnavailable() : CommerceReply("The expense recording tool is not available yet.");
+        if (!(await AuthorizeWrenActionAsync(draft.Action, conversation.OrganizationId, conversation.UserId, cancellationToken)).IsAvailable)
             return CommerceReply("Your workspace access does not allow that change through Wren.");
 
         var mention = await FindNamedPropertyMentionAsync(conversation.OrganizationId, null, input, cancellationToken);
-        if (mention is { Properties.Count: > 1 }) return CommerceReply("Which property should I use? Say its full name or street address.", draft);
+        if (mention is { Properties.Count: > 1 }) return publishing ? ListingPublicationUnavailable() :
+            CommerceReply("Which property should I use? Say its full name or street address.", draft);
         var namedId = mention?.Properties[0].Id;
         if (conversation.PropertyId.HasValue && namedId.HasValue && namedId != conversation.PropertyId)
-            return CommerceReply("This chat is scoped to a different property. Open the property you named and choose it before making the change.");
+            return publishing ? ListingPublicationUnavailable() :
+                CommerceReply("This chat is scoped to a different property. Open the property you named and choose it before making the change.");
         var scoped = conversation.PropertyId ?? namedId ?? draft.PropertyId ?? pagePropertyId ??
             (await ReadPropertyFocusAsync(conversation, cancellationToken))?.PropertyId;
         draft = draft with { PropertyId = scoped, ExpiresAt = DateTime.UtcNow.AddMinutes(30) };
-        if (draft.Action == WrenActionTypes.PublishListing)
-            return await PrepareListingPublicationAsync(conversation, userMessageId, pageListingId, input, draft, cancellationToken);
+        if (publishing)
+        {
+            if (namedId == null && ListingPropertyTarget.IsMatch(input)) return ListingPublicationUnavailable();
+            var listingContext = namedId.HasValue && namedId != pagePropertyId ? null : pageListingId;
+            return await PrepareListingPublicationAsync(conversation, userMessageId, listingContext, input, draft, cancellationToken);
+        }
 
         var dateMatches = ExpenseDateInput.Matches(input);
         var amountMatches = ExpenseAmountInput.Matches(input);
@@ -119,19 +128,14 @@ public partial class AICopilotService
         var number = NumericListingChoice.Match(input);
         var listingId = number.Success && long.TryParse(number.Groups["id"].Value, out var parsed) ? parsed : pageListingId;
         var newest = RecentListingChoice.IsMatch(input);
+        if (!listingId.HasValue && !draft.PropertyId.HasValue && !newest) return ListingPublicationUnavailable();
         var candidates = await ReadWorkflowListings(conversation.OrganizationId, draft.PropertyId)
             .Where(listing => !listingId.HasValue || listing.Id == listingId)
             .OrderByDescending(listing => listing.CreatedAt).ThenByDescending(listing => listing.Id).Take(newest ? 1 : 5)
             .Select(listing => new WorkflowListing(listing.Id, listing.PropertyId, listing.Property.Name, listing.Unit!.Name,
                 listing.ListingNumber, listing.Status, listing.UpdatedAt, listing.SyndicateToFreeSites, listing.SyndicateToPremiumSites))
             .ToListAsync(cancellationToken);
-        if (candidates.Count == 0) return CommerceReply("I couldn’t find that listing in the current property scope. Which listing should I publish?", draft with { Awaiting = "listing" });
-        if (candidates.Count > 1)
-        {
-            var label = string.Join(", ", candidates.Select(item => SafeMaintenanceLabel(item.PropertyName, true) ?? "a workspace property").Distinct());
-            return CommerceReply($"I found more than one listing, including {label}. Tell me the property or say latest listing.", draft with { Awaiting = "listing" });
-        }
-        var selected = candidates[0];
+        if (candidates is not [var selected]) return ListingPublicationUnavailable();
         if (selected.Status == EListingStatus.Active) return CommerceReply("That listing is already published.");
         var property = SafeMaintenanceLabel(selected.PropertyName, true) ?? "the selected property";
         var unit = SafeMaintenanceLabel(selected.Unit);
@@ -154,6 +158,12 @@ public partial class AICopilotService
 
     private static WrenExpenseListingTurn CommerceReply(string text, WrenExpenseListingDraft? draft = null) =>
         new(new WrenChatResponseDto { Content = text }, draft);
+
+    private static WrenExpenseListingTurn ListingPublicationUnavailable() => new(new WrenChatResponseDto
+    {
+        Content = "I can’t publish a listing here without one verified listing. Open the listing in Property Peace to publish it.",
+        ConversationTitle = "Listing publication"
+    });
 
     private static WrenExpenseListingTurn CommerceConfirmation<T>(WrenConversation conversation, long userMessageId,
         string action, T payload, string label, string preview, string?[] displayValues) => new(

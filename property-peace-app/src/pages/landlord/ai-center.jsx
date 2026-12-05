@@ -481,7 +481,7 @@ function WrenChatBody({ compact = false }) {
   const {
     aiRuntimeReady, wrenReadiness, summaryLoading, summaryError, messages, input, thinking, voice, voiceActive,
     chatSendBlocked, chatArchived, conversationLoading, conversationError, availableProperties, activePropertyId,
-    selectedScopeLabel, showFollowUpReplies: hasFollowUpReplies, confirmationLoading, confirmationErrors, handleResolveConfirmation,
+    propertyLabel, selectedScopeLabel, hasResponseScope, showFollowUpReplies: hasFollowUpReplies, confirmationLoading, confirmationErrors, handleResolveConfirmation,
     handleSend, updateInput, startNewConversation, handleChecklistPhotoUpload,
     checklistCamera, requestChecklistCamera, closeChecklistCamera
   } = useWrenConversation();
@@ -498,6 +498,9 @@ function WrenChatBody({ compact = false }) {
     readField(property, 'streetAddress', 'StreetAddress'),
     readField(property, 'address', 'Address')
   ].some((value) => String(value || '').toLocaleLowerCase().includes(normalizedPropertySearch)));
+  const chatScopeLabel = propertyLabel || (availableProperties.length === 1
+    ? readField(availableProperties[0], 'name', 'Name') || readField(availableProperties[0], 'streetAddress', 'StreetAddress') || 'Selected property'
+    : 'All properties');
 
   const closePropertyMenu = () => {
     setPropertyMenuAnchor(null);
@@ -722,7 +725,7 @@ function WrenChatBody({ compact = false }) {
             >
               <Button
                 size="small"
-                aria-label={`Property scope: ${selectedScopeLabel}`}
+                aria-label={`Chat property scope: ${chatScopeLabel}`}
                 aria-haspopup="dialog"
                 aria-expanded={Boolean(propertyMenuAnchor)}
                 onClick={(event) => setPropertyMenuAnchor(event.currentTarget)}
@@ -742,9 +745,14 @@ function WrenChatBody({ compact = false }) {
                 }}
               >
                 <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {selectedScopeLabel}
+                  {chatScopeLabel}
                 </Box>
               </Button>
+              {hasResponseScope && selectedScopeLabel !== chatScopeLabel && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 1, pt: 0.5 }}>
+                  Latest answer used {selectedScopeLabel}
+                </Typography>
+              )}
             </Box>
           )}
           <Box

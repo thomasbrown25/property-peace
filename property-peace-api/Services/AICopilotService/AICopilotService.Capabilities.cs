@@ -48,8 +48,9 @@ public partial class AICopilotService
             content += $" I can open supported pages and look up the records you can access here, including {FormatCapabilityList(availableLookups)}.";
         if (WrenActionPolicy.Authorize(WrenActionTypes.ReadFinances, organization, membership).IsAvailable)
             content += " I can draft monthly financial reports using those records.";
-        if (WrenActionPolicy.Authorize(WrenActionTypes.DraftLeaseOutreach, organization, membership).IsAvailable)
-            content += " I can draft tenant emails for your review.";
+        if (WrenActionPolicy.Authorize(WrenActionTypes.DraftLeaseOutreach, organization, membership).IsAvailable &&
+            WrenActionPolicy.Authorize(WrenActionTypes.ReadRentPayments, organization, membership).IsAvailable)
+            content += " I can draft tenant emails about overdue rent at a named property for your review.";
         if (availableChanges.Count > 0)
             content += $"\n\nWith your confirmation, I can {FormatCapabilityList(availableChanges)}.";
 

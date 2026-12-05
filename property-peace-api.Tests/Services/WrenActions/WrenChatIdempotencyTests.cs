@@ -211,17 +211,97 @@ public sealed class WrenChatIdempotencyTests
             new WrenMessage { Conversation = conversation, Role = "assistant", Content = "A legacy finance snapshot.", ResponseJson = "{\"_serverReceiptKind\":\"finances-read-v1\"}" },
             new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Your portfolio has 13 units." },
             new WrenMessage { Conversation = conversation, Role = "assistant", Content = "I can’t determine which leases are overdue." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "The request list includes 11 of 22 matching requests. MR-2026-0020 and MR-2026-0018 are high priority." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "What date should I record the payment for?" },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "What date should I record the payment for?", ResponseJson = "{\"_wrenHistoryReplyVersion\":2,\"_paymentDraft\":{\"actionType\":\"create-rent-payment\",\"awaiting\":\"date\",\"expiresAtUtc\":\"2099-01-01T00:00:00Z\",\"startedByMessageId\":1}}" },
             new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Your portfolio has 12 units.", ResponseJson = "{\"_wrenHistoryReplyVersion\":2}" },
-            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Percy is the tenant on the overdue lease." });
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "Percy is the tenant on the overdue lease." },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "What date should I record the payment for?", ResponseJson = "{\"_paymentDraft\":{\"actionType\":\"create-rent-payment\",\"awaiting\":\"date\",\"expiresAtUtc\":\"2099-01-01T00:00:00Z\",\"startedByMessageId\":1}}" });
         await db.SaveChangesAsync();
 
         var result = await Service(db, Mock.Of<IOpenAIService>()).GetConversationAsync(OrganizationId, UserId, conversation.Id);
 
         result.Success.Should().BeTrue();
-        result.Data!.Messages.Take(8).Should().OnlyContain(message =>
+        result.Data!.Messages.Take(10).Should().OnlyContain(message =>
             message.Content == "This older Wren answer may be incomplete or out of date. Ask the question again for a current answer.");
-        result.Data.Messages[8].Content.Should().Be("Your portfolio has 12 units.");
-        result.Data.Messages[9].Content.Should().Be("Percy is the tenant on the overdue lease.");
+        result.Data.Messages[10].Content.Should().Be("This older Wren answer may be incomplete or out of date. Ask the question again for a current answer.");
+        result.Data.Messages[11].Content.Should().Be("Your portfolio has 12 units.");
+        result.Data.Messages[12].Content.Should().Be("Percy is the tenant on the overdue lease.");
+        result.Data.Messages[13].Content.Should().Be("What date should I record the payment for?");
+    }
+
+    [Fact]
+    public async Task ListConversations_HidesDuplicateDefaultSidebarEntriesWithoutDeletingHistory()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var first = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, Title = "Rent status",
+            UpdatedAt = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc)
+        };
+        var newest = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, Title = "  rent   status ",
+            UpdatedAt = new DateTime(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc)
+        };
+        var scoped = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, PropertyId = 903, Title = "Rent status",
+            UpdatedAt = new DateTime(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc)
+        };
+        db.WrenConversations.AddRange(first, newest, scoped);
+        await db.SaveChangesAsync();
+        db.WrenActionConfirmations.Add(new WrenActionConfirmation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, ConversationId = first.Id,
+            ActionType = "create-rent-payment", ActionPayloadJson = "{}", FriendlyLabel = "Record rent payment",
+            ExpiresAt = DateTime.UtcNow.AddMinutes(10)
+        });
+        await db.SaveChangesAsync();
+
+        var service = Service(db, Mock.Of<IOpenAIService>());
+        var sidebar = await service.ListConversationsAsync(OrganizationId, UserId);
+        var allHistory = await service.ListConversationsAsync(OrganizationId, UserId, includeArchived: true);
+
+        sidebar.Success.Should().BeTrue();
+        sidebar.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([first.Id, newest.Id, scoped.Id]);
+        allHistory.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([first.Id, newest.Id, scoped.Id]);
+        (await db.WrenConversations.CountAsync()).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ListConversations_DismissedDraftDoesNotKeepDuplicatePaymentTopic()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var abandoned = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, Title = "Rent payment",
+            UpdatedAt = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc)
+        };
+        var dismissed = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, Title = " rent  payment ",
+            UpdatedAt = new DateTime(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc)
+        };
+        db.WrenConversations.AddRange(abandoned, dismissed);
+        db.WrenMessages.AddRange(
+            new WrenMessage
+            {
+                Conversation = abandoned, Role = "assistant", Content = "What date should I record the payment for?",
+                ResponseJson = "{\"_paymentDraft\":{\"actionType\":\"create-rent-payment\",\"awaiting\":\"date\",\"expiresAtUtc\":\"2026-11-01T00:00:00Z\",\"startedByMessageId\":1}}"
+            },
+            new WrenMessage { Conversation = dismissed, Role = "assistant", Content = "Okay, I discarded that draft." });
+        await db.SaveChangesAsync();
+
+        var sidebar = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId);
+        var allHistory = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId, includeArchived: true);
+
+        sidebar.Success.Should().BeTrue();
+        sidebar.Data!.Select(chat => chat.Id).Should().Equal(dismissed.Id);
+        allHistory.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([abandoned.Id, dismissed.Id]);
+        (await db.WrenConversations.CountAsync()).Should().Be(2);
     }
 
     [Fact]

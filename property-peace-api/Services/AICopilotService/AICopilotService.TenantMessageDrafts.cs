@@ -38,7 +38,8 @@ public partial class AICopilotService
         IReadOnlyList<string?> DisplayValues);
 
     private async Task<TenantMessageDraftTurn?> TryBuildTenantMessageDraftAsync(long organizationId, long userId,
-        long? propertyId, long? leaseId, string message, TenantMessageDraft? previousDraft, CancellationToken cancellationToken)
+        long? propertyId, long? conversationPropertyId, long? leaseId, string message,
+        TenantMessageDraft? previousDraft, CancellationToken cancellationToken)
     {
         var direct = DirectTenantMessageDraft.Match(message);
         var rentFollowUp = RentTenantFollowUpDraft.Match(message);
@@ -62,14 +63,11 @@ public partial class AICopilotService
             var reference = rentFollowUp.Groups["property"].Value;
             if (!string.IsNullOrWhiteSpace(reference))
             {
-                var visible = await ReadablePropertyViews(organizationId, propertyId).ToListAsync(cancellationToken);
-                var matches = FindStatusProperties(reference, visible, organizationId);
-                if (matches.Count == 0)
-                    matches = visible.Where(property => string.Equals(property.Name?.Trim(), $"{reference.Trim()} Property",
-                        StringComparison.OrdinalIgnoreCase)).ToList();
-                if (matches.Count != 1)
+                var mention = await FindNamedPropertyMentionAsync(organizationId, conversationPropertyId, reference, cancellationToken);
+                if (mention?.Properties is not [var target])
                     return DraftMessage("Which property should I check for the rent follow-up? Use its name or street address.");
-                propertyId = matches[0].Id;
+                if (target.Id != propertyId) leaseId = null;
+                propertyId = target.Id;
             }
             if (propertyId is not { } targetProperty)
                 return DraftMessage("Which property should I check for the rent follow-up?");

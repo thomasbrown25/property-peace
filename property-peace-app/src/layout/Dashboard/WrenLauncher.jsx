@@ -95,10 +95,12 @@ export default function WrenLauncher({ visible, aboveComposer }) {
   const suppressClickRef = useRef(false);
   const {
     dockOpen, dockUnavailable, openDock, closeDock, voice, voiceActive,
-    activePropertyId, propertyLabel, pagePropertyLabel, startNewConversation
+    activePropertyId, propertyLabel, pagePropertyLabel, selectedScopeLabel, hasResponseScope, startNewConversation
   } = useWrenConversation();
   const panelOpen = dockOpen && !dockUnavailable;
-  const scopeDescription = activePropertyId != null
+  const scopeDescription = hasResponseScope
+    ? `Latest answer used ${selectedScopeLabel}`
+    : activePropertyId != null
     ? `Chat scoped to ${propertyLabel || 'the selected property'}`
     : pagePropertyLabel && `Viewing ${pagePropertyLabel}`;
   const badgeSize = viewport.width < 600 ? 76 : 112;

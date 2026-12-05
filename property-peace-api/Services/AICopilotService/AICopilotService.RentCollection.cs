@@ -88,6 +88,8 @@ public partial class AICopilotService
         var (answer, displayValues) = includeContacts
             ? BuildOverdueTenantResponse(overdue)
             : BuildOverdueRentResponse(overdue, includeTenantNames, propertyLabel);
+        if (includeContacts && scope.PropertyId == null)
+            answer.Content = $"I checked across all your properties. {answer.Content}";
         var focus = !conversation.PropertyId.HasValue && (scope.PropertyId.HasValue || question != null)
             ? new PropertyFocus(scope.PropertyId) : null;
         return await PersistAssistantResponseAsync(operation, conversation, userMessage, answer, isFirstTurn,

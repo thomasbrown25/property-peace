@@ -139,6 +139,7 @@ public partial class AICopilotService
             Sources = [BuildSource("portfolio", now)],
             VoiceDisplayValues = [label, address],
             VerifiedStreetAddress = address,
+            VerifiedResponsePropertyId = propertyId,
             Navigation = includeNavigation ? new()
             {
                 Route = FormattableString.Invariant($"/landlord/property/{property.Id}"),

@@ -212,6 +212,53 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetRentCollection_SeparatesCurrentRentCreditFromCashReceivedDuringTheMonth()
+    {
+        var lease = ActiveLease(101);
+        lease.RentAmount = 1_000m;
+        lease.RentDueDay = 1;
+        lease.StartDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-1);
+        lease.EndDate = DateTime.Today.AddYears(1);
+        _leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, true)).ReturnsAsync([lease]);
+        _payments.Setup(repository => repository.GetLifetimeRentPaymentsByOrganizationId(OrganizationId)).ReturnsAsync([
+            new LoadPaymentDto { LeaseId = lease.Id, Amount = 1_000m, Status = "Completed", PaymentDate = DateTime.Today }
+        ]);
+
+        var receiptDate = DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Utc);
+        var lastMonth = receiptDate.AddMonths(-1);
+        var property = new Property { Id = 1_001, OrganizationId = OrganizationId, Name = "Oak" };
+        var unit = new Unit { Id = 1_002, Property = property, PropertyId = property.Id, OrganizationId = OrganizationId, Name = "1A" };
+        var persistedLease = new Lease { Id = lease.Id, Unit = unit, UnitId = unit.Id, OrganizationId = null };
+        var deletedLease = new Lease { Id = 1_003, Unit = unit, UnitId = unit.Id, OrganizationId = OrganizationId, IsDeleted = true };
+        _context.AddRange(property, unit, persistedLease, deletedLease,
+            new Payment { Id = 1, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 1_000m, Status = "Completed", PaymentDate = receiptDate },
+            new Payment { Id = 2, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 1_100m, Status = "Paid", PaymentDate = receiptDate },
+            new Payment { Id = 3, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 66m, Status = "Succeeded", PaymentDate = receiptDate },
+            new Payment { Id = 4, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 800m, Status = "Refunded", PaymentDate = receiptDate },
+            new Payment { Id = 5, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 700m, Status = "Failed", PaymentDate = receiptDate },
+            new Payment { Id = 6, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 600m, Status = "Completed", PaymentDate = lastMonth },
+            new Payment { Id = 7, Lease = deletedLease, LeaseId = deletedLease.Id, PropertyId = property.Id, OrganizationId = OrganizationId,
+                Amount = 500m, Status = "Completed", PaymentDate = receiptDate },
+            new Payment { Id = 8, Lease = persistedLease, LeaseId = lease.Id, PropertyId = property.Id, OrganizationId = 99,
+                Amount = 400m, Status = "Completed", PaymentDate = receiptDate });
+        await _context.SaveChangesAsync();
+
+        var result = await _sut.GetRentCollection(OrganizationId);
+
+        result.Success.Should().BeTrue();
+        result.Data!.Summary.CollectedThisMonth.Should().Be(0m,
+            "current-period collection remains an oldest-unpaid credit allocation");
+        result.Data.Summary.CashReceivedThisMonth.Should().Be(2_166m,
+            "cash received uses Finances' raw posted payment-date basis, excluding refunded, dated-out, and deleted-lease rows");
+    }
+
+    [Fact]
     public async Task GetRentCollection_HistoricalMonth_IncludesEndedLeaseAndAllocatesFinalizedCredits()
     {
         var period = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-2);

@@ -33,6 +33,7 @@ namespace brownstone_hub_api.Services.RentCollectionService
         private readonly ILogger<RentCollectionService> _logger = logger;
         private static readonly HashSet<string> BalanceCreditingStatuses = new(StringComparer.OrdinalIgnoreCase) { "Completed", "Paid" };
         private static readonly HashSet<string> PaymentIssueStatuses = new(StringComparer.OrdinalIgnoreCase) { "Failed", "Canceled", "Cancelled", "Disputed" };
+        private static readonly string[] PostedReceiptStatuses = ["completed", "succeeded", "paid"];
 
         private long? GetOrganizationIdFromContext()
         {
@@ -201,6 +202,37 @@ namespace brownstone_hub_api.Services.RentCollectionService
                     startOfMonth,
                     endOfMonth));
 
+                // Cash received follows the Finances card's posted-payment-date basis. Keep this
+                // query bounded to the requested UTC month: unlike a rent-period allocation, it
+                // includes posted deposits and payments for other periods, but excludes refunded
+                // or deleted-record rows exactly as the Finances payment feed does.
+                var receiptStart = DateTime.SpecifyKind(startOfMonth, DateTimeKind.Utc);
+                var receiptEnd = DateTime.SpecifyKind(endOfMonth, DateTimeKind.Utc);
+                var cashReceivedQuery = _context.Payments
+                    .AsNoTracking()
+                    .Where(payment =>
+                        (payment.Lease.OrganizationId == null || payment.Lease.OrganizationId == organizationId) &&
+                        payment.Lease.Unit.Property.OrganizationId == organizationId &&
+                        (payment.OrganizationId == null || payment.OrganizationId == organizationId) &&
+                        !payment.Lease.IsDeleted &&
+                        !payment.Lease.Unit.Property.IsDeleted &&
+                        payment.PaymentDate >= receiptStart &&
+                        payment.PaymentDate < receiptEnd &&
+                        payment.Status != null &&
+                        PostedReceiptStatuses.Contains(payment.Status.ToLower()));
+
+                if (propertyId.HasValue)
+                {
+                    cashReceivedQuery = cashReceivedQuery.Where(payment => payment.Lease.Unit.PropertyId == propertyId.Value);
+                }
+
+                if (leaseId.HasValue)
+                {
+                    cashReceivedQuery = cashReceivedQuery.Where(payment => payment.LeaseId == leaseId.Value);
+                }
+
+                var cashReceivedThisMonth = await cashReceivedQuery.SumAsync(payment => (decimal?)payment.Amount) ?? 0m;
+
                 // Canonical current installments exclude amounts already moved to overdue.
                 var remainingThisMonth = rentBalancesByLease.Values.Sum(balance => balance.CurrentMonthRentDue);
 
@@ -295,6 +327,7 @@ namespace brownstone_hub_api.Services.RentCollectionService
                         TotalMonthlyRent = totalMonthlyRent,
                         CurrentRentRoll = currentRentRoll,
                         CollectedThisMonth = collectedThisMonth,
+                        CashReceivedThisMonth = cashReceivedThisMonth,
                         ExpectedThisMonth = expectedThisMonth,
                         RemainingThisMonth = historical ? Math.Max(0m, expectedThisMonth - collectedThisMonth) : remainingThisMonth,
                         Outstanding = outstanding,

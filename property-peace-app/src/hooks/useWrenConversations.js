@@ -24,7 +24,7 @@ export default function useWrenConversations({ enabled = true } = {}) {
     },
     { shouldRetryOnError: false }
   );
-  const mutate = (update) => mutateCache(key, update, { revalidate: false });
+  const mutate = (update, { revalidate = false } = {}) => mutateCache(key, update, { revalidate });
 
   const archive = async (id) => {
     await aiFollowUpAPI.archiveConversation(id, options);

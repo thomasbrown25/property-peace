@@ -59,7 +59,7 @@ public partial class AICopilotService
         string?[]? DisplayValues = null, WrenPaymentDraft? Draft = null,
         WrenRecordPaymentPreviewDto? RecordPaymentPreview = null);
     private sealed record WrenPaymentDraft(string ActionType, long? LeaseId, long? PaymentId, decimal? Amount,
-        DateTime? PaymentDate, string? Reference, string Awaiting, DateTime ExpiresAtUtc, long StartedByMessageId);
+        DateTime? PaymentDate, string? Reference, string Awaiting, DateTime ExpiresAtUtc, long StartedByMessageId, long? PropertyId = null);
     private sealed record PaymentMutationPayload(string Kind, long? LeaseId, long? PaymentId, decimal? Amount,
         DateTime? PaymentDate, string? Reference, decimal? ExpectedAmount, DateTime? ExpectedPaymentDate,
         string? ExpectedReference, string? ExpectedMethod, string? ExpectedStatus, long? ExpectedCreatedByUserId);
@@ -161,11 +161,11 @@ public partial class AICopilotService
         var requestedProperty = await FindNamedPropertyMentionAsync(organizationId, null, rawInput, cancellationToken);
         if (requestedProperty?.Properties.Count > 1)
             return Reply("I found more than one property with that name. Which property should I use for this payment?");
-        var conversationScopePropertyId = conversation.PropertyId ?? contextPropertyId ??
+        var namedPropertyId = requestedProperty?.Properties is [var namedProperty] ? namedProperty.Id : (long?)null;
+        if (namedPropertyId.HasValue && conversation.PropertyId.HasValue && namedPropertyId != conversation.PropertyId)
+            return Reply("This chat is scoped to a different property. Say ‘switch to’ followed by the property name, then ask me to prepare the payment.");
+        var conversationScopePropertyId = conversation.PropertyId ?? namedPropertyId ?? activeDraft?.PropertyId ?? contextPropertyId ??
             (await ReadPropertyFocusAsync(conversation, cancellationToken))?.PropertyId;
-        if (requestedProperty?.Properties is [var namedProperty] && conversationScopePropertyId is > 0 &&
-            namedProperty.Id != conversationScopePropertyId)
-            return Reply("This payment change is scoped to a different property. Open the property you named or tell me to switch properties before I prepare a payment change.");
 
         var paymentMatches = PaymentIdReference.Matches(rawInput);
         if (paymentMatches.Count > 1) return Reply("Please provide one payment number at a time.");
@@ -220,7 +220,7 @@ public partial class AICopilotService
         var reference = referenceMatch.Success ? referenceMatch.Groups["reference"].Value.Trim() : activeDraft?.Reference;
 
         WrenPaymentDraft Draft(string awaiting) => new(actionType, leaseId, paymentId, amount, paymentDate, reference,
-            awaiting, DateTime.UtcNow.AddMinutes(30), activeDraft?.StartedByMessageId ?? userMessageId);
+            awaiting, DateTime.UtcNow.AddMinutes(30), activeDraft?.StartedByMessageId ?? userMessageId, conversationScopePropertyId);
         WrenPaymentTurn DraftReply(string message, string awaiting) => new(new WrenChatResponseDto
         {
             Content = message, ConversationTitle = "Rent payment"
@@ -231,9 +231,9 @@ public partial class AICopilotService
 
         if (actionType == WrenActionTypes.CreateRentPayment)
         {
-            if (leaseId is null && contextLeaseId is > 0)
+            if (leaseId is null && contextLeaseId is > 0 && (conversationScopePropertyId == null || conversationScopePropertyId == contextPropertyId))
                 leaseId = contextLeaseId;
-            var scopedPropertyId = conversationScopePropertyId ?? (requestedProperty?.Properties is [var named] ? named.Id : null);
+            var scopedPropertyId = conversationScopePropertyId;
             if (leaseId is null && scopedPropertyId is > 0)
             {
                 var scopedLeases = await ReadPaymentLeaseTargetsAsync(organizationId, scopedPropertyId.Value, cancellationToken);
@@ -251,7 +251,7 @@ public partial class AICopilotService
             WrenPaymentTurn CreateDraftReply(string message, string awaiting) => new(new WrenChatResponseDto
             {
                 Content = message, ConversationTitle = "Rent payment"
-            }, Draft: Draft(awaiting), RecordPaymentPreview: new WrenRecordPaymentPreviewDto(lease.Id, lease.PropertyId,
+            }, Draft: Draft(awaiting) with { PropertyId = lease.PropertyId }, RecordPaymentPreview: new WrenRecordPaymentPreviewDto(lease.Id, lease.PropertyId,
                 amount, paymentDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), reference,
                 lease.PropertyName, lease.UnitName, false));
             if (amount is null)

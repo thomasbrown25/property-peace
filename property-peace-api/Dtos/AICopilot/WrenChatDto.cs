@@ -30,8 +30,16 @@ namespace brownstone_hub_api.Dtos.AICopilot
     {
         internal long? ResolvedPaymentId { get; set; }
         internal string? VerifiedStreetAddress { get; set; }
+        internal long? VerifiedResponsePropertyId { get; set; }
         public long ConversationId { get; set; }
         public long? ConversationPropertyId { get; set; }
+        /// <summary>
+        /// The property scope used to ground this individual response. This can be the whole
+        /// portfolio even while the conversation remains pinned to a property for later turns.
+        /// </summary>
+        public WrenResponseScopeDto? ResponseScope { get; set; }
+        /// <summary>True when this reply cleared one or more unfinished Wren drafts or confirmations.</summary>
+        public bool DraftsDiscarded { get; set; }
         public bool ConversationReused { get; set; }
         public string ConversationTitle { get; set; } = string.Empty;
         public long UserMessageId { get; set; }
@@ -60,6 +68,8 @@ namespace brownstone_hub_api.Dtos.AICopilot
 
     public sealed record WrenPropertyContextChoiceDto(long ChatPropertyId, string ChatPropertyName,
         long PagePropertyId, string PagePropertyName);
+
+    public sealed record WrenResponseScopeDto(long? PropertyId);
 
     public sealed record WrenRecordPaymentPreviewDto(long LeaseId, long PropertyId, decimal? Amount, string? PaymentDate,
         string? Reference, string? PropertyName, string? UnitName, bool IsReadyForConfirmation);
@@ -132,6 +142,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public WrenPendingConfirmationDto? PendingConfirmation { get; set; }
         public WrenChecklistPhotoDto? ChecklistPhoto { get; set; }
         public WrenTenantMessageDraftDto? TenantMessageDraft { get; set; }
+        public WrenResponseScopeDto? ResponseScope { get; set; }
     }
 
     public class WrenPendingConfirmationDto

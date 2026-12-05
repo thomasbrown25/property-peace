@@ -16,6 +16,11 @@ namespace brownstone_hub_api.Services.AICopilotService
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
         private static readonly Regex LegacyOverdueAvailability = new(@"\b(?:can['’]t|cannot|couldn['’]t) determine which leases are overdue\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        private static readonly Regex LegacyMaintenanceHedge = new(@"\b\d+\s+of\s+\d+\s+matching\s+(?:maintenance\s+)?requests?\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        private static readonly Regex LegacyPaymentSlotPrompt = new(@"\bwhat\s+date\s+should\s+i\s+record\s+(?:the\s+)?payment\s+for\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        private static readonly Regex ConversationTitleWhitespace = new(@"\s+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         public async Task<ServiceResponse<List<WrenConversationSummaryDto>>> ListConversationsAsync(
             long organizationId, long userId, bool includeArchived = false, CancellationToken cancellationToken = default)
@@ -48,6 +53,53 @@ namespace brownstone_hub_api.Services.AICopilotService
                                 ? "Financial reply" : m.Content).FirstOrDefault()
                 })
                 .ToListAsync(cancellationToken);
+
+            var activeActionConversationIds = new HashSet<long>();
+            var presentationPropertyScopes = new Dictionary<long, long?>();
+            if (!includeArchived && conversations.Count > 0)
+            {
+                var conversationIds = conversations.Select(conversation => conversation.Id).ToArray();
+                var now = DateTime.UtcNow;
+                activeActionConversationIds = await _dataContext.WrenActionConfirmations
+                    .AsNoTracking()
+                    .Where(confirmation => conversationIds.Contains(confirmation.ConversationId) &&
+                        confirmation.OrganizationId == organizationId && confirmation.UserId == userId &&
+                        confirmation.Status == "pending" && confirmation.ExpiresAt > now)
+                    .Select(confirmation => confirmation.ConversationId)
+                    .ToHashSetAsync(cancellationToken);
+
+                // A draft only remains actionable when it belongs to the latest assistant reply.
+                // Looking at older receipts would resurrect a flow the user has subsequently dismissed.
+                var latestAssistantReceipts = await ownedConversations
+                    .Where(conversation => conversationIds.Contains(conversation.Id))
+                    .Select(conversation => new
+                    {
+                        ConversationId = conversation.Id,
+                        ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
+                            .OrderByDescending(message => message.CreatedAt).ThenByDescending(message => message.Id)
+                            .Select(message => message.ResponseJson).FirstOrDefault()
+                    })
+                    .ToListAsync(cancellationToken);
+                foreach (var receipt in latestAssistantReceipts)
+                {
+                    if (HasLiveHistoryDraft(receipt.ResponseJson)) activeActionConversationIds.Add(receipt.ConversationId);
+                    presentationPropertyScopes[receipt.ConversationId] =
+                        ReadResponseMetadata(receipt.ResponseJson)?.ResponseScope?.PropertyId ??
+                        ReadPropertyFocusReceipt(receipt.ResponseJson)?.PropertyId;
+                }
+            }
+
+            // Keep every conversation available by its direct ID and through the archived
+            // history view, while showing only the newest entry for each title and scope in the
+            // default sidebar. This avoids a long list of indistinguishable old chat topics
+            // without using a title as authority to merge or resume an action flow.
+            if (!includeArchived)
+                conversations = conversations
+                    .GroupBy(conversation => activeActionConversationIds.Contains(conversation.Id)
+                        ? (SidebarPresentationScope(conversation, presentationPropertyScopes), NormalizeConversationTitle(conversation.Title), conversation.Id)
+                        : (SidebarPresentationScope(conversation, presentationPropertyScopes), NormalizeConversationTitle(conversation.Title), 0L))
+                    .Select(group => group.First())
+                    .ToList();
 
             foreach (var conversation in conversations)
             {
@@ -97,8 +149,16 @@ namespace brownstone_hub_api.Services.AICopilotService
                 .ToListAsync(cancellationToken);
             var verifiedDisplaysByMessage = new Dictionary<long, string[]>();
             var metadataByMessage = storedMetadata.ToDictionary(stored => stored.Id, stored => stored.ResponseJson);
+            var confirmations = await _dataContext.WrenActionConfirmations
+                .AsNoTracking()
+                .Where(x => x.ConversationId == conversationId &&
+                    x.OrganizationId == organizationId && x.UserId == userId)
+                .ToDictionaryAsync(x => x.Id, cancellationToken);
+            var latestAssistantMessageId = conversation.Messages.LastOrDefault(message => message.Role == "assistant")?.Id;
             foreach (var message in conversation.Messages.Where(message => message.Role == "assistant" &&
-                IsLegacyUnreliableWrenReply(message.Content, metadataByMessage.GetValueOrDefault(message.Id))))
+                IsLegacyUnreliableWrenReply(message.Content, metadataByMessage.GetValueOrDefault(message.Id),
+                    message.Id == latestAssistantMessageId && (HasLiveHistoryDraft(metadataByMessage.GetValueOrDefault(message.Id)) ||
+                        HasActivePendingConfirmation(metadataByMessage.GetValueOrDefault(message.Id), confirmations)))))
                 message.Content = LegacyWrenReplyMessage;
 
             var maintenanceEvidence = storedMetadata.ToDictionary(stored => stored.Id, stored => ReadMaintenanceAccess(stored.ResponseJson));
@@ -158,11 +218,6 @@ namespace brownstone_hub_api.Services.AICopilotService
                 verifiedDisplaysByMessage[stored.Id] = ReadStoredDisplayValues(stored.ResponseJson);
             }
 
-            var confirmations = await _dataContext.WrenActionConfirmations
-                .AsNoTracking()
-                .Where(x => x.ConversationId == conversationId &&
-                    x.OrganizationId == organizationId && x.UserId == userId)
-                .ToDictionaryAsync(x => x.Id, cancellationToken);
             var draftDisplays = await ReadMaintenanceDraftDisplaysAsync(organizationId, userId, conversation.PropertyId,
                 confirmations.Values, cancellationToken);
             var confirmationRoutes = await ReadMaintenanceConfirmationRoutesAsync(confirmations.Values, organizationId, userId,
@@ -205,10 +260,12 @@ namespace brownstone_hub_api.Services.AICopilotService
             return ServiceResponse<WrenConversationDto>.CreateSuccess(conversation);
         }
 
-        private static bool IsLegacyUnreliableWrenReply(string content, string? json) =>
+        private static bool IsLegacyUnreliableWrenReply(string content, string? json, bool hasLiveActionState = false) =>
             content.Contains("I couldn't generate a complete answer right now.", StringComparison.Ordinal) ||
             HasLegacyWrenIdentity(content) ||
             (!HasCurrentHistoryReceipt(json) && (HasLegacyUnavailableReply(content) || IsLegacySnapshotReply(content, json))) ||
+            LegacyMaintenanceHedge.IsMatch(content) ||
+            (!hasLiveActionState && LegacyPaymentSlotPrompt.IsMatch(content)) ||
             (json?.Contains(StoredDisplayValuesKey, StringComparison.Ordinal) != true &&
                 (HasUnrecoverableName(content) || HasUnrecoverableName(json))) ||
             (json?.Contains(OverdueRentReceiptKind, StringComparison.Ordinal) != true &&
@@ -216,6 +273,31 @@ namespace brownstone_hub_api.Services.AICopilotService
 
         private static bool HasCurrentHistoryReceipt(string? json) =>
             json?.Contains($"\"{WrenHistoryReplyVersionKey}\":{WrenHistoryReplyVersion}", StringComparison.Ordinal) == true;
+
+        private static bool HasLiveHistoryDraft(string? json) =>
+            ReadMaintenanceDraft(json) != null ||
+            ReadPaymentDraft(json) != null ||
+            ReadChecklistConditionDraft(json) != null ||
+            ReadExpenseListingDraft(json) != null ||
+            ReadLeasePropertyDraft(json) != null;
+
+        private static bool HasActivePendingConfirmation(string? json,
+            IReadOnlyDictionary<long, WrenActionConfirmation> confirmations)
+        {
+            var confirmationId = ReadResponseMetadata(json)?.PendingConfirmation?.Id;
+            return confirmationId.HasValue && confirmations.TryGetValue(confirmationId.Value, out var confirmation) &&
+                confirmation.Status == "pending" && confirmation.ExpiresAt > DateTime.UtcNow;
+        }
+
+        private static string NormalizeConversationTitle(string? title) =>
+            ConversationTitleWhitespace.Replace((title ?? string.Empty).Trim(), " ").ToUpperInvariant();
+
+        private static long? SidebarPresentationScope(WrenConversationSummaryDto conversation,
+            IReadOnlyDictionary<long, long?> presentationPropertyScopes) =>
+            conversation.PropertyId ??
+                (NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS"
+                    ? presentationPropertyScopes.GetValueOrDefault(conversation.Id)
+                    : null);
 
         private static bool IsLegacySnapshotReply(string content, string? json)
         {
@@ -580,6 +662,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             target.PendingConfirmation = response.PendingConfirmation;
             target.ChecklistPhoto = response.ChecklistPhoto;
             target.TenantMessageDraft = response.TenantMessageDraft;
+            target.ResponseScope = response.ResponseScope;
         }
 
         private static WrenChatResponseDto? ReadResponseMetadata(string? json)
