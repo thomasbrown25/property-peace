@@ -29,12 +29,13 @@ public sealed class EmailVerificationServiceTests : IDisposable
             Mock.Of<IEmailService>(),
             NullLogger<EmailVerificationService>.Instance,
             configuration);
-        var originalExpiry = DateTime.UtcNow.AddSeconds(5);
+        var createdAt = DateTime.UtcNow.AddMinutes(-8);
+        var originalExpiry = createdAt.AddMinutes(10);
         var verification = new brownstone_hub_api.Models.EmailVerification
         {
             Email = "user@example.com",
             Code = "123456",
-            CreatedAt = DateTime.UtcNow.AddMinutes(-9),
+            CreatedAt = createdAt,
             ExpiresAt = originalExpiry,
             IsVerified = false,
         };
@@ -47,7 +48,8 @@ public sealed class EmailVerificationServiceTests : IDisposable
         result.Data.Should().NotBeNullOrWhiteSpace();
         verification.IsVerified.Should().BeTrue();
         verification.VerifiedAt.Should().NotBeNull();
-        verification.ExpiresAt.Should().BeAfter(originalExpiry.AddMinutes(9));
+        verification.ExpiresAt.Should().BeAfter(originalExpiry)
+            .And.Be(verification.VerifiedAt.GetValueOrDefault().AddMinutes(10));
         EmailVerificationProof.TryValidate(
             result.Data,
             "user@example.com",
