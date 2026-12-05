@@ -142,6 +142,26 @@ public sealed class WrenPortfolioReadTests
     }
 
     [Fact]
+    public async Task Chat_RiskQuestionRanksActionableIssuesInPriorityOrder()
+    {
+        await using var db = await SeedPortfolioAsync();
+        var result = await CreateService(db).ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-risk-priority-order",
+            Message = "Is there anything I should worry about?"
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.ConversationTitle.Should().Be("Portfolio risks");
+        var lines = result.Data.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().SatisfyRespectively(
+            overdue => overdue.Should().StartWith("1. Overdue rent").And.Contain("$6,200"),
+            maintenance => maintenance.Should().StartWith("2. Urgent maintenance").And.ContainAll("Burst pipe", "MR-93", "MR-95"),
+            renewal => renewal.Should().StartWith("3. Upcoming renewal").And.Contain("Willow House"),
+            vacancy => vacancy.Should().StartWith("4. Vacancies").And.Contain("4 properties without an active lease"));
+    }
+
+    [Fact]
     public async Task Chat_RiskSummaryDisclosesUnavailableRentInsteadOfGivingAllClear()
     {
         await using var db = await SeedPortfolioAsync();

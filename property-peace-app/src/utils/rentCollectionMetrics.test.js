@@ -85,6 +85,45 @@ test('keeps the schedule and posted-cash reconciliation rows with their canonica
   assert.deepEqual(metrics.scheduledRentAllocations, [{ paymentId: 8, propertyName: 'QA House', paymentDate: '2026-12-04T00:00:00Z', amount: 1000 }]);
 });
 
+test('itemizes cash received that is not applied to this month\'s scheduled rent', () => {
+  const metrics = normalizeRentCollectionMetrics({
+    expectedThisMonth: 4529.03,
+    collectedThisMonth: 1000,
+    cashReceivedThisMonth: 2166,
+    cashReceiptBreakdown: [
+      { PaymentId: 11, PropertyName: 'TEST QA House', PaymentDate: '2026-12-04T00:00:00Z', Amount: 1005, AppliedToScheduledRent: 1000, Type: 'Rent' },
+      { PaymentId: 12, PropertyName: 'TEST QA House', PaymentDate: '2026-12-04T00:00:00Z', Amount: 351, AppliedToScheduledRent: 0, Type: 'Rent' },
+      { PaymentId: 13, PropertyName: 'TEST QA House', PaymentDate: '2026-12-10T00:00:00Z', Amount: 700, AppliedToScheduledRent: 0, Type: 'Rent' },
+      { PaymentId: 14, PropertyName: 'TEST QA House', PaymentDate: '2026-12-04T00:00:00Z', Amount: 100, AppliedToScheduledRent: 0, Type: 'Deposit' },
+      { PaymentId: 15, PropertyName: 'TEST QA House', PaymentDate: '2026-12-20T00:00:00Z', Amount: 10, AppliedToScheduledRent: 0, Type: 'Deposit' }
+    ]
+  });
+
+  assert.equal(metrics.cashAppliedToScheduledRent, 1000);
+  assert.equal(metrics.cashNotAppliedToScheduledRent, 1166);
+  assert.deepEqual(metrics.cashNotAppliedBreakdown, [
+    { type: 'Deposit', amount: 110 },
+    { type: 'Rent', amount: 1056 }
+  ]);
+});
+
+test('keeps a posted-cash bridge separate from prior receipts and signed adjustments', () => {
+  const metrics = normalizeRentCollectionMetrics({
+    expectedThisMonth: 1500,
+    collectedThisMonth: 900,
+    cashReceivedThisMonth: 470,
+    cashReceiptBreakdown: [
+      { PaymentId: 21, PropertyName: 'Maple House', Amount: 500, AppliedToScheduledRent: 200, Type: 'Rent' },
+      { PaymentId: 22, PropertyName: 'Maple House', Amount: -30, AppliedToScheduledRent: -30, Type: 'Rent' }
+    ]
+  });
+
+  assert.equal(metrics.cashAppliedToScheduledRent, 170);
+  assert.equal(metrics.cashNotAppliedToScheduledRent, 300);
+  assert.equal(metrics.priorCashAppliedToScheduledRent, 730);
+  assert.deepEqual(metrics.cashNotAppliedBreakdown, [{ type: 'Rent', amount: 300 }]);
+});
+
 test('uses finalized current-month rent payments when the rent summary has not refreshed yet', () => {
   const now = new Date(2026, 7, 27, 12);
   const payments = [

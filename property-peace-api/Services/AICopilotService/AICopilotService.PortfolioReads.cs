@@ -121,7 +121,6 @@ public partial class AICopilotService
         }
 
         var open = OpenPortfolioMaintenance(organizationId, userId, propertyId);
-        var openCount = await open.CountAsync(cancellationToken);
         var urgent = open.Where(request => request.Urgency == MaintenanceUrgency.Emergency ||
             request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High);
         var urgentCount = await urgent.CountAsync(cancellationToken);
@@ -129,53 +128,70 @@ public partial class AICopilotService
         var expiring = UpcomingPortfolioLeases(leases, today, 90);
         var occupied = leases.Select(lease => lease.PropertyId).ToHashSet();
         var vacantProperties = properties.Where(property => property.HasLongTermUnits && !occupied.Contains(property.Id)).ToList();
-        var tenantCount = await _dataContext.Tenants.AsNoTracking().CountAsync(tenant => tenant.OrganizationId == organizationId &&
-            !tenant.IsDeleted && (!propertyId.HasValue || tenant.Unit != null && tenant.Unit.PropertyId == propertyId ||
-                tenant.TenantLeases.Any(link => !link.Lease.IsDeleted && link.Lease.Unit.PropertyId == propertyId &&
-                    link.Lease.OrganizationId == organizationId)), cancellationToken);
         var propertyNames = properties.ToDictionary(property => property.Id, property => property.Label);
         var display = properties.Select(property => (string?)property.Label).ToList();
         display.AddRange(urgentRows.Select(row => row.PropertyLabel));
 
-        var overdueText = overdue == null ? "I couldn’t check overdue rent right now."
-            : overdue.Count == 0 ? "There is no overdue rent."
+        var overdueText = overdue is not { Count: > 0 } ? null
             : $"{FormatMoney(overdue.Sum(record => record.OverdueAmount))} in overdue rent across {CountLabel(overdue.Count, "lease")}: " +
                 DescribeSubset(overdue.OrderByDescending(record => record.OverdueAmount).ToList(), 6,
                     record => $"{DisplayPropertyName(record.PropertyName)} ({FormatMoney(record.OverdueAmount)})") + ".";
         if (overdue != null) display.AddRange(overdue.Select(row => DisplayPropertyName(row.PropertyName)));
-        var urgentText = urgentCount == 0 ? "" : $" {CountLabel(urgentCount, "urgent maintenance request")}: " +
+        var urgentText = urgentCount == 0 ? null : $"{CountLabel(urgentCount, "urgent maintenance request")}: " +
             DescribeSubset(urgentRows, 4, row => $"{row.RequestLabel} at {row.PropertyLabel}{RequestNumber(row)}", urgentCount) + ".";
-        var renewalText = expiring.Count == 0 ? " No current leases expire in the next 90 days."
-            : $" {CountLabel(expiring.Count, "lease")} expiring in the next 90 days: " + DescribeSubset(expiring, 4,
+        var renewalText = expiring.Count == 0 ? null
+            : $"{CountLabel(expiring.Count, "lease")} expiring in the next 90 days: " + DescribeSubset(expiring, 4,
                 lease => $"{propertyNames[lease.PropertyId]} ({lease.EndDate:MMM d, yyyy})") + ".";
-        var vacancyText = vacantProperties.Count == 0 ? " No properties without an active lease."
-            : $" {CountLabel(vacantProperties.Count, "property", "properties")} without an active lease: " +
+        var vacancyText = vacantProperties.Count == 0 ? null
+            : $"{CountLabel(vacantProperties.Count, "property", "properties")} without an active lease: " +
                 DescribeSubset(vacantProperties, 6, property => property.Label) + ".";
-        var leaseCount = CountLabel(leases.Count, "active lease");
-        var intro = kind == PortfolioRead.Overview
-            ? $"You have {CountLabel(properties.Count, "property", "properties")}, {CountLabel(properties.Sum(property => property.UnitCount), "unit")}, {leaseCount}, and {CountLabel(tenantCount, "tenant")}. Monthly rent roll is {monthlyRentLabel}{(completeRent ? "." : " from recorded rents only.")} "
-            : string.Empty;
-        response.ConversationTitle = kind == PortfolioRead.Overview ? "Portfolio summary" : "Portfolio risks";
-        response.Content = intro + overdueText + $" {CountLabel(openCount, "open maintenance request")}." + urgentText + renewalText + vacancyText;
         response.Sources = [BuildSource("portfolio", now), BuildSource("maintenance", now),
             BuildSource(overdue == null ? "leases-applications" : RentCollectionSourceKind, now)];
-        if (kind == PortfolioRead.Overview)
+        var maintenanceAccess = new MaintenanceAccess(urgentRows.Select(row => row.Id).ToArray(), []);
+        const string rentUnavailable = "I couldn’t check overdue rent right now.";
+        if (kind == PortfolioRead.Risks)
         {
-            properties = properties.OrderByDescending(property => occupied.Contains(property.Id))
-                .ThenBy(property => property.Name, StringComparer.OrdinalIgnoreCase).ThenBy(property => property.Id).ToList();
-            var leasesByProperty = leases.ToLookup(lease => lease.PropertyId);
-            response.Items = properties.Take(WrenDataBoundary.MaxItems).Select(property =>
-            {
-                var propertyLeases = leasesByProperty[property.Id].ToList();
-                var propertyUnits = propertyLeases.DistinctBy(lease => lease.UnitId).ToList();
-                var rent = propertyUnits.Count == 0 ? null : propertyUnits.All(lease => lease.Rent.HasValue)
-                    ? FormatMoney(propertyUnits.Sum(lease => RentCalculator.MonthlyEquivalent(lease.Rent, lease.Frequency))) : "Rent incomplete";
-                return new WrenResultItemDto { Title = property.Label,
-                    Detail = $"{CountLabel(property.UnitCount, "unit")} · {CountLabel(propertyLeases.Count, "active lease")}", Value = rent };
-            }).ToList();
+            response.ConversationTitle = "Portfolio risks";
+            (string Label, string? Detail)[] risks =
+            [
+                ("Overdue rent", overdueText),
+                ("Urgent maintenance", urgentText),
+                ("Upcoming renewals", renewalText),
+                ("Vacancies", vacancyText)
+            ];
+            var ranked = string.Join('\n', risks.Where(risk => risk.Detail != null)
+                .Select((risk, index) => $"{index + 1}. {risk.Label}. {risk.Detail}"));
+            response.Content = overdue == null
+                ? ranked.Length == 0 ? rentUnavailable : $"{ranked}\n\n{rentUnavailable}"
+                : ranked.Length == 0 ? "I found no overdue rent, urgent maintenance, upcoming lease expirations, or vacancies in this scope." : ranked;
+            return new(response, display, maintenanceAccess);
         }
-        return new(response, display, new MaintenanceAccess(urgentRows.Select(row => row.Id).ToArray(), []),
-            kind == PortfolioRead.Overview ? properties.Take(WrenDataBoundary.MaxItems).Select(property => property.Id).ToArray() : null);
+
+        var openCount = await open.CountAsync(cancellationToken);
+        var tenantCount = await _dataContext.Tenants.AsNoTracking().CountAsync(tenant => tenant.OrganizationId == organizationId &&
+            !tenant.IsDeleted && (!propertyId.HasValue || tenant.Unit != null && tenant.Unit.PropertyId == propertyId ||
+                tenant.TenantLeases.Any(link => !link.Lease.IsDeleted && link.Lease.Unit.PropertyId == propertyId &&
+                    link.Lease.OrganizationId == organizationId)), cancellationToken);
+        var leaseCount = CountLabel(leases.Count, "active lease");
+        var intro = $"You have {CountLabel(properties.Count, "property", "properties")}, {CountLabel(properties.Sum(property => property.UnitCount), "unit")}, {leaseCount}, and {CountLabel(tenantCount, "tenant")}. Monthly rent roll is {monthlyRentLabel}{(completeRent ? "." : " from recorded rents only.")} ";
+        response.ConversationTitle = "Portfolio summary";
+        response.Content = intro + (overdueText ?? (overdue == null ? rentUnavailable : "There is no overdue rent.")) +
+            $" {CountLabel(openCount, "open maintenance request")}." + (urgentText == null ? "" : $" {urgentText}") +
+            $" {renewalText ?? "No current leases expire in the next 90 days."}" +
+            $" {vacancyText ?? "No properties without an active lease."}";
+        properties = properties.OrderByDescending(property => occupied.Contains(property.Id))
+            .ThenBy(property => property.Name, StringComparer.OrdinalIgnoreCase).ThenBy(property => property.Id).ToList();
+        var leasesByProperty = leases.ToLookup(lease => lease.PropertyId);
+        response.Items = properties.Take(WrenDataBoundary.MaxItems).Select(property =>
+        {
+            var propertyLeases = leasesByProperty[property.Id].ToList();
+            var propertyUnits = propertyLeases.DistinctBy(lease => lease.UnitId).ToList();
+            var rent = propertyUnits.Count == 0 ? null : propertyUnits.All(lease => lease.Rent.HasValue)
+                ? FormatMoney(propertyUnits.Sum(lease => RentCalculator.MonthlyEquivalent(lease.Rent, lease.Frequency))) : "Rent incomplete";
+            return new WrenResultItemDto { Title = property.Label,
+                Detail = $"{CountLabel(property.UnitCount, "unit")} · {CountLabel(propertyLeases.Count, "active lease")}", Value = rent };
+        }).ToList();
+        return new(response, display, maintenanceAccess, properties.Take(WrenDataBoundary.MaxItems).Select(property => property.Id).ToArray());
     }
 
     private async Task<List<PortfolioLease>> ReadCurrentPortfolioLeasesAsync(long organizationId, long? propertyId, DateTime today,

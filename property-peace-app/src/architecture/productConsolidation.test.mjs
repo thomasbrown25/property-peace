@@ -208,9 +208,11 @@ test('Wren refreshes the sidebar after new chats and resolved drafts', async () 
     source('hooks/useWrenConversations.js')
   ]);
 
-  assert.match(session, /revalidate: conversationId == null \|\| draftsDiscarded/);
+  assert.match(session, /The server owns both presentation de-duplication and timestamps/);
+  assert.match(session, /void mutateConversations\(\);/);
   assert.match(session, /status\.toLowerCase\(\) !== 'pending'\) void mutateConversations\(\(current\) => current, \{ revalidate: true \}\)/);
-  assert.match(conversations, /mutateCache\(key, update, \{ revalidate \}\)/);
+  assert.match(conversations, /if \(update === undefined\) return mutateCache\(key\);/);
+  assert.match(conversations, /normalizeWrenConversationList/);
 });
 
 test('Wren property scope is attached to the composer and opens a searchable menu above it', async () => {

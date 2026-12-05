@@ -2,6 +2,10 @@ const finiteNonNegative = (value) => {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : 0;
 };
+const finiteMoney = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+};
 
 export const getOverdueRent = (summary) => {
   const overdue = summary?.overdue ?? summary?.Overdue;
@@ -64,7 +68,7 @@ export const normalizeRentCollectionMetrics = (summary = {}) => {
   const income = finiteNonNegative(summary?.collectedThisMonth ?? summary?.CollectedThisMonth);
   const cashReceivedValue = summary?.cashReceivedThisMonth ?? summary?.CashReceivedThisMonth;
   const hasCashReceivedThisMonth = cashReceivedValue != null && Number.isFinite(Number(cashReceivedValue)) && Number(cashReceivedValue) >= 0;
-  const cashReceivedThisMonth = finiteNonNegative(cashReceivedValue);
+  const cashReceivedThisMonth = finiteMoney(cashReceivedValue);
   const collectedAgainstExpected = Math.min(expectedRent, income);
   const remainingRent = Math.max(0, expectedRent - collectedAgainstExpected);
   const collectionPct = expectedRent > 0 ? Math.min(100, (collectedAgainstExpected / expectedRent) * 100) : 0;
@@ -84,8 +88,8 @@ export const normalizeRentCollectionMetrics = (summary = {}) => {
     paymentId: readText(row, 'paymentId', 'PaymentId'),
     propertyName: readText(row, 'propertyName', 'PropertyName') || 'Lease',
     paymentDate: readText(row, 'paymentDate', 'PaymentDate'),
-    amount: finiteNonNegative(readText(row, 'amount', 'Amount')),
-    appliedToScheduledRent: finiteNonNegative(readText(row, 'appliedToScheduledRent', 'AppliedToScheduledRent')),
+    amount: finiteMoney(readText(row, 'amount', 'Amount')),
+    appliedToScheduledRent: finiteMoney(readText(row, 'appliedToScheduledRent', 'AppliedToScheduledRent')),
     type: readText(row, 'type', 'Type') || 'Rent'
   }));
   const scheduledRentAllocations = readList(summary?.scheduledRentAllocations ?? summary?.ScheduledRentAllocations).map((row) => ({
@@ -94,11 +98,41 @@ export const normalizeRentCollectionMetrics = (summary = {}) => {
     paymentDate: readText(row, 'paymentDate', 'PaymentDate'),
     amount: finiteNonNegative(readText(row, 'amount', 'Amount'))
   }));
+  const receiptAppliedToScheduledRent = cashReceiptBreakdown
+    .reduce((total, receipt) => total + receipt.appliedToScheduledRent, 0);
+  const cashAppliedToScheduledRent = cashReceiptBreakdown.length > 0
+    ? receiptAppliedToScheduledRent
+    : Math.min(cashReceivedThisMonth, income);
+  const cashNotAppliedToScheduledRent = cashReceivedThisMonth - cashAppliedToScheduledRent;
+  const priorCashAppliedToScheduledRent = income - cashAppliedToScheduledRent;
+  const unappliedCashByType = new Map();
+  for (const receipt of cashReceiptBreakdown) {
+    const amount = receipt.amount - receipt.appliedToScheduledRent;
+    if (amount !== 0) unappliedCashByType.set(receipt.type, (unappliedCashByType.get(receipt.type) ?? 0) + amount);
+  }
+  const itemizedCashNotApplied = [...unappliedCashByType.values()].reduce((total, amount) => total + amount, 0);
+  // An older API response may have the headline cash totals without every
+  // receipt row. Retain an honest row so the visible breakdown still ties out.
+  const unitemizedCashDifference = cashNotAppliedToScheduledRent - itemizedCashNotApplied;
+  if (unitemizedCashDifference !== 0) {
+    unappliedCashByType.set('Other posted cash', unitemizedCashDifference);
+  }
+  const cashNotAppliedBreakdown = [...unappliedCashByType.entries()]
+    .map(([type, amount]) => ({ type, amount }))
+    .sort((left, right) => left.type.localeCompare(right.type));
   const metrics = {
     expectedRent, income, remainingRent, collectionPct, currentRentRoll, hasCurrentRentRoll, scheduledRentDelta,
     scheduledRentBreakdown, cashReceiptBreakdown, scheduledRentAllocations,
     ...(hasCashReceivedThisMonth
-      ? { cashReceivedThisMonth, hasCashReceivedThisMonth: true, cashReceiptDelta: cashReceivedThisMonth - income }
+      ? {
+          cashReceivedThisMonth,
+          hasCashReceivedThisMonth: true,
+          cashReceiptDelta: cashReceivedThisMonth - income,
+          cashAppliedToScheduledRent,
+          cashNotAppliedToScheduledRent,
+          cashNotAppliedBreakdown,
+          priorCashAppliedToScheduledRent
+        }
       : {})
   };
   return metrics;

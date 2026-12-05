@@ -5,6 +5,7 @@ import { mapWrenSource, safeWrenWorkflowRoute } from './wrenSources.js';
 test('safe Wren workflow routes canonicalize trusted payment sources and reject unsafe input', () => {
   const canonicalPaymentsRoute = '/landlord/finances?tab=payments';
   const allowed = [
+    '/landlord/dashboard',
     '/landlord/properties',
     canonicalPaymentsRoute,
     '/landlord/maintenances',

@@ -37,6 +37,10 @@ test('dashboard explicitly reconciles the current rent roll with a prorated sche
   assert.match(view, /includes proration and leases starting later this month\./);
   assert.match(view, /applied to scheduled rent of/);
   assert.match(view, /Cash received this month:[\s\S]*formatCurrency\(rent\.cashReceivedThisMonth\)/);
+  assert.match(view, /Cash received → Applied to this month's scheduled rent → Not applied/);
+  assert.match(view, /rent\.cashNotAppliedToScheduledRent/);
+  assert.match(view, /rent\.cashNotAppliedBreakdown\.map/);
+  assert.match(view, /rent\.priorCashAppliedToScheduledRent !== 0/);
   assert.match(view, /Scheduled-rent progress uses[\s\S]*applied to this month's charges/);
   assert.match(view, /cashReceiptBreakdown/);
   assert.match(view, /scheduledRentAllocations/);

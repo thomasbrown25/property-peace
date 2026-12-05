@@ -53,14 +53,18 @@ public partial class AICopilotService
 
         var availableLookups = lookups.Where(item => WrenActionPolicy.Authorize(item.Action, organization, membership).IsAvailable)
             .Select(item => item.Description).ToList();
+        var canReadFinances = WrenActionPolicy.Authorize(WrenActionTypes.ReadFinances, organization, membership).IsAvailable;
+        var canReadRentPayments = WrenActionPolicy.Authorize(WrenActionTypes.ReadRentPayments, organization, membership).IsAvailable;
+        if (canReadFinances && canReadRentPayments)
+            availableLookups.Add("scheduled rent and cash reconciliation from the dashboard");
         var availableChanges = changes.Where(item => CanConfirm(item.Action)).Select(item => item.Description).ToList();
         var content = "I can answer general property-management questions.";
         if (availableLookups.Count > 0)
             content += $" I can open supported pages and look up the records you can access here, including {FormatCapabilityList(availableLookups)}.";
-        if (WrenActionPolicy.Authorize(WrenActionTypes.ReadFinances, organization, membership).IsAvailable)
+        if (canReadFinances)
             content += " I can draft monthly financial reports using those records.";
         if (WrenActionPolicy.Authorize(WrenActionTypes.DraftLeaseOutreach, organization, membership).IsAvailable &&
-            WrenActionPolicy.Authorize(WrenActionTypes.ReadRentPayments, organization, membership).IsAvailable)
+            canReadRentPayments)
             content += " I can draft tenant emails about overdue rent at a named property for your review.";
         if (availableChanges.Count > 0)
             content += $"\n\nWith your confirmation, I can {FormatCapabilityList(availableChanges)}.";
