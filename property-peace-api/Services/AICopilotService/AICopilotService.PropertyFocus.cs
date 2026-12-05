@@ -30,7 +30,9 @@ public partial class AICopilotService
     private static readonly Regex RelativeReportLocation = new(@"\b(?:here|(?:at|in|for|from)\s+(?:there|it|this\s+one|that\s+one))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex ExplicitPropertyScopeSwitch = new(
-        @"^\s*(?:switch|change)\s+(?:(?:the\s+)?(?:chat|property|properties|scope)\s+)?to\s+(?<target>.+?)\s*[.!?]*\s*$|^\s*(?:use|select)\s+(?:the\s+)?(?:property|scope)\s+(?<target>.+?)\s*[.!?]*\s*$",
+        @"^\s*(?:switch|change)\s+(?:(?:(?:my|our|this|the)\s+)?(?:chat\s+scope|property\s+scope|chat|property|properties|scope)\s+)?to\s+(?<target>.+?)\s*[.!?]*\s*$|^\s*(?:use|select)\s+(?:the\s+)?(?:property|scope)\s+(?<target>.+?)\s*[.!?]*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex PropertyScopeId = new(@"^property\s+#?(?<id>[1-9][0-9]*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static bool AsksAboutPortfolio(string input) => PortfolioWideRead.IsMatch(input) || IsPropertyListRequest(input);
@@ -47,23 +49,29 @@ public partial class AICopilotService
         if (!command.Success) return (null, null);
 
         var target = command.Groups["target"].Value.Trim();
+        if (target.EndsWith(" only", StringComparison.OrdinalIgnoreCase)) target = target[..^5].TrimEnd();
         if (NormalizeForMatch(target) is "allproperties" or "allmyproperties" or "allourproperties" or "alltheproperties" or
             "portfolio" or "theportfolio" or "myportfolio" or "ourportfolio" or "wholeportfolio" or "entireportfolio")
             return (new PropertyScopeSwitch(null, "All properties"), null);
 
-        var mention = await FindNamedPropertyMentionAsync(conversation.OrganizationId, null, target, cancellationToken);
-        if (mention is { Properties.Count: > 1 })
-            return (null, "I found more than one matching property. Which property should I switch to? You can use its street address.");
-        if (mention?.Properties is not [var property])
-            return (null, "I couldn't find that property in this workspace. Tell me the property name or street address to switch the chat.");
+        var explicitId = PropertyScopeId.Match(target);
+        if (!long.TryParse(explicitId.Groups["id"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var propertyId))
+        {
+            var mention = await FindNamedPropertyMentionAsync(conversation.OrganizationId, null, target, cancellationToken);
+            if (mention is { Properties.Count: > 1 })
+                return (null, "I found more than one matching property. Which property should I switch to? You can use its street address.");
+            if (mention?.Properties is not [var property])
+                return (null, "I couldn't find that property in this workspace. Tell me the property name or street address to switch the chat.");
+            propertyId = property.Id;
+        }
 
-        var readable = await ReadablePropertyViews(conversation.OrganizationId, property.Id)
+        var readable = await ReadablePropertyViews(conversation.OrganizationId, propertyId)
             .SingleOrDefaultAsync(cancellationToken);
         if (readable == null)
             return (null, "That property is no longer available in this workspace. Which property should I switch to?");
 
         var label = OverdueRentPropertyLabel(readable) ?? "the selected property";
-        return (new PropertyScopeSwitch(property.Id, label), null);
+        return (new PropertyScopeSwitch(propertyId, label), null);
     }
 
     // A name or an explicit reference may scope a report for this turn. Only the selector's

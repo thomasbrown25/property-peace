@@ -225,7 +225,7 @@ public partial class AICopilotService
                 request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High);
         var total = await visible.CountAsync(cancellationToken);
         if (total == 0)
-            return new(new { TotalMatchingRequests = 0, IncludedRequestCount = 0, Requests = Array.Empty<object>() }, [], new([], []));
+            return new(new { Requests = Array.Empty<object>() }, [], new([], []));
         var requests = await visible
             .OrderBy(request => request.Status == EMaintenanceStatus.Resolved || request.Status == EMaintenanceStatus.Cancelled)
             .ThenByDescending(request => request.Urgency).ThenByDescending(request => request.Priority)
@@ -311,7 +311,11 @@ public partial class AICopilotService
             foreach (var (token, label) in rowLabels) labels.Add(token, label);
         }
 
-        return new(new { TotalMatchingRequests = total, IncludedRequestCount = included.Count, Requests = included }, labels,
+        // This generic context is bounded for the model. Do not expose both the
+        // sample size and a larger matching total: that invites the model to
+        // hedge precise portfolio answers. Count questions use the canonical
+        // portfolio reads, which query the complete visible set.
+        return new(new { Requests = included }, labels,
             new(includedIds.ToArray(), includedHistoryIds.ToArray()));
     }
 

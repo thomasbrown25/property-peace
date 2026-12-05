@@ -138,15 +138,20 @@ namespace brownstone_hub_api.Services.RentCollectionService
                     .Where(lease => lease.Unit.Property.OrganizationId == organizationId && !lease.Unit.Property.IsDeleted &&
                         (lease.OrganizationId == organizationId || lease.OrganizationId == null) &&
                         lease.Unit.RentalMode == ERentalMode.LongTerm &&
+                        (!leaseId.HasValue || lease.Id == leaseId) &&
                         (!propertyId.HasValue || lease.Unit.PropertyId == propertyId))
                     .OrderBy(lease => lease.UnitId)
                     .ThenBy(lease => lease.EndDate.HasValue && lease.EndDate.Value.Date == localToday.Date ? 0 : 1)
                     .ThenByDescending(lease => lease.StartDate).ThenByDescending(lease => lease.Id)
-                    .Select(lease => new { lease.UnitId, lease.RentAmount, lease.RentFrequency })
+                    .Select(lease => new { lease.Id, lease.UnitId, lease.RentAmount, lease.RentFrequency,
+                        PropertyName = lease.Unit.Property.Name, UnitName = lease.Unit.Name })
                     .ToListAsync();
-                var currentRentRoll = liveRentRollLeases
+                var liveRentRollByLease = liveRentRollLeases
                     .GroupBy(lease => lease.UnitId)
-                    .Sum(unit => RentCalculator.MonthlyEquivalent(unit.First().RentAmount, unit.First().RentFrequency));
+                    .Select(unit => unit.First()).ToDictionary(lease => lease.Id);
+                var currentRentRollByLease = liveRentRollByLease.Values.ToDictionary(
+                    lease => lease.Id, lease => RentCalculator.MonthlyEquivalent(lease.RentAmount, lease.RentFrequency));
+                var currentRentRoll = currentRentRollByLease.Values.Sum();
 
                 // 🔹 Expected this month (all leases active this month)
                 var expectedThisMonth = RentCalculator.TotalExpected(leases, startOfMonth, endOfMonth);
@@ -196,11 +201,14 @@ namespace brownstone_hub_api.Services.RentCollectionService
                 // 🔹 Collected this month — allocate finalized rent credits oldest-first.
                 // A payment received now for an older delinquent installment belongs to that
                 // older rent period and must not inflate this month's collection performance.
-                var collectedThisMonth = leases.Sum(lease => RentCalculator.CollectedForPeriod(
-                    lease,
-                    paymentsByLease.TryGetValue(lease.Id, out var periodPayments) ? periodPayments : [],
-                    startOfMonth,
-                    endOfMonth));
+                var scheduledRentAllocations = leases
+                    .SelectMany(lease => RentCalculator.AllocatedPaymentsForPeriod(
+                        lease,
+                        paymentsByLease.TryGetValue(lease.Id, out var leasePayments) ? leasePayments : [],
+                        startOfMonth,
+                        endOfMonth))
+                    .ToDictionary(allocation => allocation.Key, allocation => allocation.Value);
+                var collectedThisMonth = scheduledRentAllocations.Values.Sum();
 
                 // Cash received follows the Finances card's posted-payment-date basis. Keep this
                 // query bounded to the requested UTC month: unlike a rent-period allocation, it
@@ -231,7 +239,66 @@ namespace brownstone_hub_api.Services.RentCollectionService
                     cashReceivedQuery = cashReceivedQuery.Where(payment => payment.LeaseId == leaseId.Value);
                 }
 
-                var cashReceivedThisMonth = await cashReceivedQuery.SumAsync(payment => (decimal?)payment.Amount) ?? 0m;
+                var cashReceipts = await cashReceivedQuery
+                    .Select(payment => new
+                    {
+                        payment.Id, payment.LeaseId, payment.Amount, payment.PaymentDate, payment.FeeId, payment.DepositId,
+                        PropertyName = payment.Lease.Unit.Property.Name
+                    })
+                    .OrderBy(payment => payment.PaymentDate).ThenBy(payment => payment.Id)
+                    .ToListAsync();
+                var cashReceivedThisMonth = cashReceipts.Sum(payment => payment.Amount);
+                var leasesById = leases.ToDictionary(lease => lease.Id);
+                var scheduledRentBreakdown = activeLeaseIds.Union(liveRentRollByLease.Keys)
+                    .Select(id =>
+                    {
+                        var lease = leasesById.GetValueOrDefault(id);
+                        var rollLease = liveRentRollByLease.GetValueOrDefault(id);
+                        return new ScheduledRentBreakdownDto
+                        {
+                            LeaseId = id,
+                            PropertyName = lease?.PropertyName ?? rollLease?.PropertyName ?? string.Empty,
+                            UnitName = lease?.UnitName ?? rollLease?.UnitName,
+                            CurrentRentRoll = currentRentRollByLease.GetValueOrDefault(id),
+                            ScheduledRent = lease == null ? 0m : RentCalculator.ExpectedForLease(lease, startOfMonth, endOfMonth)
+                        };
+                    })
+                    .Where(row => row.CurrentRentRoll != 0m || row.ScheduledRent != 0m)
+                    .OrderBy(row => row.PropertyName).ThenBy(row => row.LeaseId)
+                    .ToList();
+                // Display the same cents as the totals even when proration yields fractions of a cent.
+                decimal cumulativeRoll = 0m, cumulativeScheduled = 0m;
+                foreach (var row in scheduledRentBreakdown)
+                {
+                    var previousRoll = Math.Round(cumulativeRoll, 2);
+                    var previousScheduled = Math.Round(cumulativeScheduled, 2);
+                    cumulativeRoll += row.CurrentRentRoll;
+                    cumulativeScheduled += row.ScheduledRent;
+                    row.CurrentRentRoll = Math.Round(cumulativeRoll, 2) - previousRoll;
+                    row.ScheduledRent = Math.Round(cumulativeScheduled, 2) - previousScheduled;
+                }
+                var cashReceiptBreakdown = cashReceipts.Select(payment => new CashReceiptBreakdownDto
+                {
+                    PaymentId = payment.Id,
+                    LeaseId = payment.LeaseId,
+                    PropertyName = payment.PropertyName ?? string.Empty,
+                    PaymentDate = payment.PaymentDate,
+                    Amount = payment.Amount,
+                    AppliedToScheduledRent = scheduledRentAllocations.GetValueOrDefault(payment.Id),
+                    Type = payment.DepositId.HasValue ? "Deposit" : payment.FeeId.HasValue ? "Lease fee" : "Rent"
+                }).ToList();
+                var scheduledRentAllocationBreakdown = payments
+                    .Where(payment => scheduledRentAllocations.ContainsKey(payment.Id))
+                    .Select(payment => new ScheduledRentAllocationDto
+                    {
+                        PaymentId = payment.Id,
+                        LeaseId = payment.LeaseId,
+                        PropertyName = leasesById[payment.LeaseId].PropertyName ?? string.Empty,
+                        PaymentDate = payment.PaymentDate,
+                        Amount = scheduledRentAllocations[payment.Id]
+                    })
+                    .OrderBy(payment => payment.PaymentDate).ThenBy(payment => payment.PaymentId)
+                    .ToList();
 
                 // Canonical current installments exclude amounts already moved to overdue.
                 var remainingThisMonth = rentBalancesByLease.Values.Sum(balance => balance.CurrentMonthRentDue);
@@ -328,6 +395,9 @@ namespace brownstone_hub_api.Services.RentCollectionService
                         CurrentRentRoll = currentRentRoll,
                         CollectedThisMonth = collectedThisMonth,
                         CashReceivedThisMonth = cashReceivedThisMonth,
+                        ScheduledRentBreakdown = scheduledRentBreakdown,
+                        CashReceiptBreakdown = cashReceiptBreakdown,
+                        ScheduledRentAllocations = scheduledRentAllocationBreakdown,
                         ExpectedThisMonth = expectedThisMonth,
                         RemainingThisMonth = historical ? Math.Max(0m, expectedThisMonth - collectedThisMonth) : remainingThisMonth,
                         Outstanding = outstanding,

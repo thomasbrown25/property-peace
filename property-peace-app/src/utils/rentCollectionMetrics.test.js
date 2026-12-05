@@ -20,7 +20,10 @@ test('allocates collection progress from rent credited to the current period, no
       collectionPct: 0,
       currentRentRoll: 0,
       hasCurrentRentRoll: false,
-      scheduledRentDelta: 1200
+      scheduledRentDelta: 1200,
+      scheduledRentBreakdown: [],
+      cashReceiptBreakdown: [],
+      scheduledRentAllocations: []
     }
   );
 });
@@ -35,7 +38,10 @@ test('falls back to collected-this-month arithmetic for older summaries without 
       collectionPct: 25,
       currentRentRoll: 0,
       hasCurrentRentRoll: false,
-      scheduledRentDelta: 1200
+      scheduledRentDelta: 1200,
+      scheduledRentBreakdown: [],
+      cashReceiptBreakdown: [],
+      scheduledRentAllocations: []
     }
   );
 });
@@ -50,9 +56,33 @@ test('clamps invalid and overpaid summary values to safe progress bounds', () =>
       collectionPct: 100,
       currentRentRoll: 0,
       hasCurrentRentRoll: false,
-      scheduledRentDelta: 1200
+      scheduledRentDelta: 1200,
+      scheduledRentBreakdown: [],
+      cashReceiptBreakdown: [],
+      scheduledRentAllocations: []
     }
   );
+});
+
+test('keeps the schedule and posted-cash reconciliation rows with their canonical amounts', () => {
+  const metrics = normalizeRentCollectionMetrics({
+    expectedThisMonth: 4529.03,
+    collectedThisMonth: 1000,
+    cashReceivedThisMonth: 2166,
+    scheduledRentBreakdown: [
+      { LeaseId: 244, PropertyName: 'QA House', CurrentRentRoll: 1000, ScheduledRent: 1329.03 }
+    ],
+    cashReceiptBreakdown: [
+      { PaymentId: 8, PropertyName: 'QA House', PaymentDate: '2026-12-04T00:00:00Z', Amount: 2166, AppliedToScheduledRent: 1000, Type: 'Rent' }
+    ],
+    scheduledRentAllocations: [
+      { PaymentId: 8, PropertyName: 'QA House', PaymentDate: '2026-12-04T00:00:00Z', Amount: 1000 }
+    ]
+  });
+
+  assert.deepEqual(metrics.scheduledRentBreakdown, [{ leaseId: 244, propertyName: 'QA House', unitName: '', currentRentRoll: 1000, scheduledRent: 1329.03 }]);
+  assert.deepEqual(metrics.cashReceiptBreakdown, [{ paymentId: 8, propertyName: 'QA House', paymentDate: '2026-12-04T00:00:00Z', amount: 2166, appliedToScheduledRent: 1000, type: 'Rent' }]);
+  assert.deepEqual(metrics.scheduledRentAllocations, [{ paymentId: 8, propertyName: 'QA House', paymentDate: '2026-12-04T00:00:00Z', amount: 1000 }]);
 });
 
 test('uses finalized current-month rent payments when the rent summary has not refreshed yet', () => {

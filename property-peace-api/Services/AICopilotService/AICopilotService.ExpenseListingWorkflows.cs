@@ -157,7 +157,11 @@ public partial class AICopilotService
     };
 
     private static WrenExpenseListingTurn CommerceReply(string text, WrenExpenseListingDraft? draft = null) =>
-        new(new WrenChatResponseDto { Content = text }, draft);
+        new(new WrenChatResponseDto
+        {
+            Content = text,
+            ConversationTitle = draft?.Action == WrenActionTypes.RecordExpense ? "Record expense" : string.Empty
+        }, draft);
 
     private static WrenExpenseListingTurn ListingPublicationUnavailable() => new(new WrenChatResponseDto
     {

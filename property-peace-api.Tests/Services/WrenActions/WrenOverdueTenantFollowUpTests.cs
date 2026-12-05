@@ -33,6 +33,50 @@ public sealed class WrenOverdueTenantFollowUpTests
     private const string RecentLateRentQuestion = "Want me to check which tenants on active leases paid rent late in the past few months?";
 
     [Fact]
+    public async Task Chat_OverdueFollowUpByStreetAddress_ReusesRentCollectionWithoutChangingTheChatScope()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        const long shannon = 403;
+        const long arbors = 404;
+        db.Properties.AddRange(
+            new Property { Id = shannon, OrganizationId = OrganizationId, Name = "Shannon House Property" },
+            new Property { Id = arbors, OrganizationId = OrganizationId, Name = "Arbors House", StreetAddress = "2325 W Arbors Dr" });
+        await db.SaveChangesAsync();
+        var rent = new Mock<IRentCollectionService>(MockBehavior.Strict);
+        var shannonRent = new RentRecordDto { PropertyId = shannon, PropertyName = "Shannon House Property", RentDueIsOverdue = true, OverdueAmount = 1200m };
+        var arborsRent = new RentRecordDto { PropertyId = arbors, PropertyName = "Arbors House", RentDueIsOverdue = true, OverdueAmount = 4500m };
+        rent.Setup(source => source.GetRentCollection(OrganizationId, shannon, null, true, null))
+            .ReturnsAsync(ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new() { RentRecords = [shannonRent] }));
+        rent.Setup(source => source.GetRentCollection(OrganizationId, arbors, null, true, null))
+            .ReturnsAsync(ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new() { RentRecords = [arborsRent] }));
+        var model = new Mock<IOpenAIService>(MockBehavior.Strict);
+        var properties = new Mock<IPropertyRepository>();
+        properties.Setup(repository => repository.GetPropertiesByOrganizationId(OrganizationId)).ReturnsAsync(
+            [new() { Id = shannon, OrganizationId = OrganizationId, Name = "Shannon House Property" }]);
+        var service = Service(db, Mock.Of<ILeaseRepository>(), Mock.Of<IPaymentRepository>(), model.Object, rent.Object,
+            propertyRepository: properties.Object);
+
+        var initial = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "overdue-address-first", Message = "How much rent is overdue at Shannon House Property?"
+        });
+        initial.Success.Should().BeTrue(initial.Message);
+        initial.Data!.Content.Should().Contain("$1,200");
+
+        var followUp = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "overdue-address-follow-up", ConversationId = initial.Data.ConversationId,
+            Message = "And at 2325 W Arbors Dr?"
+        });
+        followUp.Success.Should().BeTrue(followUp.Message);
+        followUp.Data!.Content.Should().Contain("$4,500");
+        followUp.Data.ResponseScope!.PropertyId.Should().Be(arbors);
+        followUp.Data.ConversationPropertyId.Should().BeNull();
+        model.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task Chat_WhichTenantsAreBehindOnRent_AnswersDirectlyWhenNoneAreOverdue()
     {
         await using var db = Db();
@@ -394,10 +438,11 @@ public sealed class WrenOverdueTenantFollowUpTests
         IPaymentRepository payments,
         IOpenAIService model,
         IRentCollectionService? rentCollection = null,
-        IWrenTenantMessageSender? tenantMessageSender = null)
+        IWrenTenantMessageSender? tenantMessageSender = null,
+        IPropertyRepository? propertyRepository = null)
     {
         return new AICopilotService(
-            Mock.Of<IPropertyRepository>(),
+            propertyRepository ?? Mock.Of<IPropertyRepository>(),
             Mock.Of<ITenantRepository>(),
             leases,
             payments,

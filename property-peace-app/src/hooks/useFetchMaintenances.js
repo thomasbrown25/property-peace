@@ -21,6 +21,11 @@ export default function useFetchMaintenances(propertyId) {
       dispatch({ type: MAINTENANCE_ACTION_TYPES.GET_CURRENT_MAINTENANCES_SUCCESS, payload: scoped.filter((item) => !['resolved', 'cancelled'].includes(normalizeWorkflowToken(item.status))) });
       dispatch({ type: MAINTENANCE_ACTION_TYPES.GET_MAINTENANCES_HISTORY_SUCCESS, payload: scoped.filter((item) => ['resolved', 'cancelled'].includes(normalizeWorkflowToken(item.status))) });
     } catch (error) {
+      // The maintenance reducer starts in a loading state. Clear it on a failed
+      // list request as well, so the page can show its retryable error instead
+      // of remaining in the loading state indefinitely.
+      dispatch({ type: MAINTENANCE_ACTION_TYPES.GET_CURRENT_MAINTENANCES_FAILED, payload: [] });
+      dispatch({ type: MAINTENANCE_ACTION_TYPES.GET_MAINTENANCES_HISTORY_FAILED, payload: [] });
       setLoadError(error?.response?.data?.detail || error?.message || 'Maintenance requests could not be loaded.');
     }
   }, [dispatch, propertyId]);

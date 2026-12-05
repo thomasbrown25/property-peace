@@ -38,10 +38,15 @@ test('dashboard explicitly reconciles the current rent roll with a prorated sche
   assert.match(view, /applied to scheduled rent of/);
   assert.match(view, /Cash received this month:[\s\S]*formatCurrency\(rent\.cashReceivedThisMonth\)/);
   assert.match(view, /Scheduled-rent progress uses[\s\S]*applied to this month's charges/);
-  assert.match(view, /formatCurrency\(Math\.abs\(rent\.cashReceiptDelta\)\)[\s\S]*difference between the two measures/);
-  assert.match(view, /Cash receipts can include deposits, lease fees, and payments for other rent periods; scheduled-rent allocation can include receipts posted before this month/);
+  assert.match(view, /cashReceiptBreakdown/);
+  assert.match(view, /scheduledRentAllocations/);
   assert.match(view, /rent\?\.hasCashReceivedThisMonth/);
   assert.match(view, /rent\.currentRentRoll !== rent\.expectedRent/);
+  assert.match(view, /Scheduled rent by lease/);
+  assert.match(view, /Scheduled rent reconciliation/);
+  assert.match(view, /Posted cash receipts/);
+  assert.match(view, /Cash and scheduled rent reconciliation/);
+  assert.match(view, /Payments and adjustments applied to this month's scheduled rent/);
 
   const zeroRoll = ownerHome.getOwnerRentOverview({ currentRentRoll: 0, expectedThisMonth: 329.03, collectedThisMonth: 0 });
   assert.equal(zeroRoll.hasCurrentRentRoll, true);
@@ -123,6 +128,9 @@ test('an empty month can still have overdue rent, and older responses can omit t
     currentRentRoll: 0,
     hasCurrentRentRoll: false,
     scheduledRentDelta: 0,
+    scheduledRentBreakdown: [],
+    cashReceiptBreakdown: [],
+    scheduledRentAllocations: [],
     period: null,
     overdue: 300
   });

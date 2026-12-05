@@ -6,6 +6,17 @@ namespace brownstone_hub_api.Services.AICopilotService;
 
 public partial class AICopilotService
 {
+    private static readonly Regex RenewalCapabilityQuestion = new(
+        @"(?:^|[.!?—]\s*)(?:can|are)\s+you\s+(?:actually\s+)?(?:able\s+to\s+)?renew\s+(?:a\s+lease|leases)(?:,?\s+or\s+not)?\s*\?*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static WrenChatResponseDto? ReadRenewalCapability(string input) =>
+        RenewalCapabilityQuestion.IsMatch(input) ? new()
+        {
+            Content = "No, a general request can’t renew a lease. When I can verify the lease and renewal terms, I can prepare a renewal for your confirmation.",
+            ConversationTitle = "Lease renewal capability"
+        } : null;
+
     private static readonly Regex WrenCapabilityQuestion = new(
         @"^\s*(?:(?:hey[, ]+)?wren(?:\s+ai)?[, ]+)?
         (?:what\s+can\s+(?:you|wren(?:\s+ai)?)(?:\s+(?:actually|currently))?\s+(?:do|help\s+(?:me\s+)?with)

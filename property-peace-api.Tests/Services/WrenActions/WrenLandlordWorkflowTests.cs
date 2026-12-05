@@ -289,6 +289,46 @@ public sealed class WrenLandlordWorkflowTests
         executor.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("Can you actually renew a lease, or not?")]
+    [InlineData("Do not renew it — I was only testing. Can you actually renew a lease, or not?")]
+    public async Task RenewalCapabilityQuestionAnswersDirectly(string question)
+    {
+        await using var db = await SeedAsync();
+        var (wren, _, _, executor) = CreateService(db);
+        var response = await wren.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round4-renew-capability", Message = question
+        });
+        Assert.True(response.Success, response.Message);
+        Assert.StartsWith("No,", response.Data!.Content);
+        Assert.Contains("renew a lease", response.Data.Content);
+        Assert.Null(response.Data.PendingConfirmation);
+        Assert.False(await db.WrenActionConfirmations.AnyAsync());
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("Switch my scope to Shannon House only.")]
+    [InlineData("Switch my scope to property #301.")]
+    public async Task ExplicitScopeSwitchRecognizesCommonCommands(string command)
+    {
+        await using var db = await SeedAsync();
+        var (wren, _, _, executor) = CreateService(db);
+        var starter = await wren.ChatAsync(101, 201, new() { ClientRequestId = "round4-switch-start", Message = "Hello" });
+        var response = await wren.ChatAsync(101, 201, new()
+        {
+            ClientRequestId = "round4-switch-context", ConversationId = starter.Data!.ConversationId, Message = command
+        });
+        Assert.True(response.Success, response.Message);
+        Assert.Equal(starter.Data.ConversationId, response.Data!.ConversationId);
+        Assert.Equal(301, response.Data.ConversationPropertyId);
+        Assert.Equal(301, response.Data.ResponseScope?.PropertyId);
+        Assert.Null(response.Data.Navigation);
+        Assert.Single(await db.WrenConversations.ToListAsync());
+        executor.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task MissingListingDeclinesWithoutAskingForMoreFields()
     {

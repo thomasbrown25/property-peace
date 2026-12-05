@@ -32,9 +32,12 @@ public sealed class WrenTenantMessagePreviewTests
     {
         await using var fixture = new Fixture();
         fixture.OverdueAmount = 1200m;
+        fixture.RentTenantFirstName = " Casey ";
+        fixture.RentTenantLastName = " Example  ";
         var draft = await fixture.Chat("Draft an email to the tenant at Edgemont about overdue rent.",
             pinProperty: false, contextPropertyId: 302, contextLeaseId: 502);
         Assert.Equal("Casey Example", draft.TenantMessageDraft?.RecipientName);
+        Assert.StartsWith("Hello Casey,", draft.TenantMessageDraft?.Message);
         Assert.Contains("$1,200 in overdue rent shown on your lease", draft.TenantMessageDraft?.Message);
         Assert.Contains("Draft only. Nothing was sent.", draft.Content);
         Assert.Null(draft.PendingConfirmation);
@@ -242,6 +245,8 @@ public sealed class WrenTenantMessagePreviewTests
         public Mock<IWrenTenantMessageSender> Sender { get; }
         public DataContext Db => _db;
         public decimal OverdueAmount { get; set; } = 125m;
+        public string RentTenantFirstName { get; set; } = "Casey";
+        public string RentTenantLastName { get; set; } = "Example";
 
         public Fixture(DataContext? context = null, Mock<IWrenTenantMessageSender>? sender = null)
         {
@@ -263,7 +268,8 @@ public sealed class WrenTenantMessagePreviewTests
                 .ReturnsAsync(() => ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new()
                 {
                     RentRecords = [new() { LeaseId = 501, PropertyId = 301, PropertyName = "Edgemont", RentDueIsOverdue = true,
-                        OverdueAmount = OverdueAmount, Tenants = [new() { Id = 601, Firstname = "Casey", Lastname = "Example", IsActive = true }] }]
+                        OverdueAmount = OverdueAmount, Tenants = [new() { Id = 601, Firstname = RentTenantFirstName,
+                            Lastname = RentTenantLastName, IsActive = true }] }]
                 }));
             _service = new AICopilotService(Mock.Of<IPropertyRepository>(), Mock.Of<ITenantRepository>(), leases.Object,
                 Mock.Of<IPaymentRepository>(), Mock.Of<IMaintenanceRequestRepository>(), Mock.Of<IApplicationRepository>(),

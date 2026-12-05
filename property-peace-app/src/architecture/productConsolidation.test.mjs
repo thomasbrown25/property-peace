@@ -224,6 +224,8 @@ test('Wren property scope is attached to the composer and opens a searchable men
   assert.match(aiCenter, /Latest answer used \{selectedScopeLabel\}/);
   assert.match(aiCenter, /placeholder="Search properties"/);
   assert.match(aiCenter, /availableProperties\.length >= 2[\s\S]*?>\s*All properties\s*<\/Button>/);
+  assert.match(aiCenter, /const handleSelectPropertyScope = \(propertyId = null\) => \{\s*closePropertyMenu\(\);\s*void switchConversationScope\(propertyId\);/);
+  assert.doesNotMatch(aiCenter, /const handleSelectPropertyScope = \(propertyId = null\) => \{\s*closePropertyMenu\(\);\s*startNewConversation\(propertyId\);/);
   assert.match(aiCenter, /anchorOrigin=\{\{ vertical: 'top', horizontal: 'left' \}\}/);
   assert.match(aiCenter, /transformOrigin=\{\{ vertical: 'bottom', horizontal: 'left' \}\}/);
   assert.match(sidebar, /const newChatPath = '\/landlord\/ai-center\?new=1'/);
@@ -232,6 +234,8 @@ test('Wren property scope is attached to the composer and opens a searchable men
   assert.match(session, /const contextPropertyId = pagePropertyId/);
   assert.match(session, /propertyId: conversationId == null \? selectedPropertyId : null,\s+contextPropertyId,\s+confirmedContextPropertyId,/);
   assert.match(session, /const responseScope = readWrenResponseScope\(response\)/);
+  assert.match(session, /const switchConversationScope = async \(propertyId = null\) => \{[\s\S]*?getWrenScopeSwitch[\s\S]*?handleSend\(switchRequest\.prompt\)/);
+  assert.match(session, /const switchingScope = isWrenScopeSwitchCommand\(incomingPrompt\)[\s\S]*?if \(!cancelPaymentDraft && !switchingScope && propertyChoice/);
   assert.match(session, /setResponseScopePropertyId\(responseScope\.propertyId\)/);
   assert.match(session, /const draftsDiscarded = Boolean\(readField\(response, 'draftsDiscarded', 'DraftsDiscarded'\)\)/);
   assert.match(session, /draftsDiscarded && message\.pendingConfirmation\?\.status\?\.toLowerCase\(\) === 'pending'/);

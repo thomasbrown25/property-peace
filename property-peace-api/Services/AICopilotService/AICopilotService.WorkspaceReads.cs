@@ -69,9 +69,9 @@ public partial class AICopilotService
         if (matches.Count > 1)
             return new() { Content = "I found more than one property with that name. Which street address should I open?" };
 
-        var opensProperty = namedRead.Groups["overview"].Success;
-        return await ReadPropertyDetailAsync(organizationId, userId, matches[0].Id, includeNavigation: intent.Success || opensProperty,
-            explicitNavigation: intent.Groups["explicit"].Success || opensProperty, cancellationToken, includeDetails: namedRead.Success);
+        return await ReadPropertyDetailAsync(organizationId, userId, matches[0].Id,
+            includeNavigation: intent.Success || namedRead.Groups["overview"].Success,
+            explicitNavigation: intent.Groups["explicit"].Success, cancellationToken, includeDetails: namedRead.Success);
     }
 
     private async Task<NamedPropertyMention?> FindNamedPropertyMentionAsync(long organizationId, long? propertyId,

@@ -286,12 +286,46 @@ namespace brownstone_hub_api.Utils
             var finalizedRentCredits = RentBalanceCreditingPayments(payments)
                 .Where(payment => payment.LeaseId == lease.Id)
                 .Sum(payment => payment.Amount);
-            var creditsAvailableForPeriod = Math.Max(finalizedRentCredits - expectedBeforePeriod, 0m);
+            return RentCreditForPeriod(finalizedRentCredits, expectedBeforePeriod, expectedForPeriod);
+        }
 
-            return Math.Round(
-                Math.Min(expectedForPeriod, creditsAvailableForPeriod),
-                2,
-                MidpointRounding.ToEven);
+        private static decimal RentCreditForPeriod(decimal totalCredits, decimal expectedBeforePeriod, decimal expectedForPeriod) =>
+            Math.Round(Math.Clamp(totalCredits - expectedBeforePeriod, 0m, expectedForPeriod), 2, MidpointRounding.ToEven);
+
+        /// <summary>
+        /// Allocates each finalized rent payment to a reporting period using the same
+        /// oldest-unpaid-first basis as <see cref="CollectedForPeriod"/>.
+        /// </summary>
+        public static IReadOnlyDictionary<long, decimal> AllocatedPaymentsForPeriod(
+            LoadLeaseDto lease,
+            IEnumerable<LoadPaymentDto>? payments,
+            DateTime from,
+            DateTime to)
+        {
+            var allocations = new Dictionary<long, decimal>();
+            if (!lease.StartDate.HasValue || to.Date <= from.Date)
+                return allocations;
+
+            var expectedForPeriod = ExpectedForLease(lease, from, to);
+            if (expectedForPeriod <= 0m)
+                return allocations;
+
+            var expectedBeforePeriod = ExpectedForLease(lease, lease.StartDate.Value.Date, from.Date);
+            var totalCredits = 0m;
+            var previousPeriodCredit = 0m;
+            foreach (var payment in RentBalanceCreditingPayments(payments)
+                .Where(payment => payment.LeaseId == lease.Id)
+                .OrderBy(payment => payment.PaymentDate).ThenBy(payment => payment.Id))
+            {
+                totalCredits += payment.Amount;
+                // A refund or loss can reverse an earlier allocation to this period.
+                var periodCredit = RentCreditForPeriod(totalCredits, expectedBeforePeriod, expectedForPeriod);
+                if (periodCredit != previousPeriodCredit)
+                    allocations[payment.Id] = periodCredit - previousPeriodCredit;
+                previousPeriodCredit = periodCredit;
+            }
+
+            return allocations;
         }
 
         /// <summary>Whether a fully settled reporting period was still short at its grace deadline.

@@ -216,7 +216,7 @@ public partial class AICopilotService
     private async Task AddLeaseDepositDetailsAsync(WrenChatResponseDto response, LoadLeaseDto lease, long organizationId, string input,
         CancellationToken cancellationToken)
     {
-        var deposits = await ReadDepositChargeSummaryAsync(organizationId, lease.PropertyId, lease.Id, cancellationToken);
+        var deposits = await ReadDepositChargeSummaryAsync(organizationId, lease.PropertyId, lease.Id, null, cancellationToken);
         if (deposits.Stated > 0)
         {
             response.Items.Add(new WrenResultItemDto { Title = "Stated deposit charges", Detail = "Security, pet, and other lease deposits",

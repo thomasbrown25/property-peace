@@ -9,6 +9,25 @@ namespace brownstone_hub_api.Tests.Services.RentCollection;
 public sealed class RentPaymentSummaryTests
 {
     [Fact]
+    public void PeriodAllocations_ReverseTheAppliedCreditWhenAPaymentIsAdjusted()
+    {
+        var period = new DateTime(2026, 12, 1);
+        var lease = ActiveMonthlyLease(period.AddMonths(-1), period.AddMonths(2), 1_000m);
+        var payments = new List<LoadPaymentDto>
+        {
+            new() { Id = 1, LeaseId = lease.Id, Amount = 2_050m, Status = "Completed", PaymentDate = period.AddDays(-1) },
+            new() { Id = 2, LeaseId = lease.Id, Amount = -200m, Status = "Completed", PaymentDate = period.AddDays(2) }
+        };
+
+        var allocations = RentCalculator.AllocatedPaymentsForPeriod(lease, payments, period, period.AddMonths(1));
+
+        allocations[1].Should().Be(1_000m);
+        allocations[2].Should().Be(-150m);
+        allocations.Values.Sum().Should().Be(RentCalculator.CollectedForPeriod(lease, payments, period, period.AddMonths(1)));
+        allocations.Values.Sum().Should().Be(850m);
+    }
+
+    [Fact]
     public void NextMonthRent_UsesTheLeaseDueDayAndCountsOnlyFinalizedRentCredits()
     {
         var today = new DateTime(2027, 1, 15);

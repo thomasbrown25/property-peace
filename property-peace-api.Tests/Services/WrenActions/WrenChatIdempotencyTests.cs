@@ -65,7 +65,7 @@ public sealed class WrenChatIdempotencyTests
             new() { ClientRequestId = request.ClientRequestId, Message = $"  {request.Message}  " });
 
         first.Success.Should().BeTrue();
-        first.Data!.ConversationTitle.Should().Be("Portfolio overview");
+        first.Data!.ConversationTitle.Should().Be("Portfolio summary");
         first.Data.FollowUpQuestion.Should().Be(nextQuestion);
         second.Data.Should().BeEquivalentTo(first.Data);
         (await db.WrenMessages.CountAsync()).Should().Be(2);
@@ -91,17 +91,17 @@ public sealed class WrenChatIdempotencyTests
             Message = "Yes, please."
         });
 
-        followUp.Data!.ConversationTitle.Should().Be("Portfolio overview");
+        followUp.Data!.ConversationTitle.Should().Be("Portfolio summary");
         model.Verify(x => x.GenerateJsonAsync<AICopilotService.WrenReadPlan>(
             It.Is<string>(prompt => prompt.Contains("Want a breakdown by property")), 300), Times.Once);
         model.Verify(x => x.GenerateJsonAsync<WrenChatResponseDto>(
             It.Is<string>(prompt => prompt.Contains("Want a breakdown by property")), 1800), Times.Once);
         var persisted = (await service.GetConversationAsync(OrganizationId, UserId, first.Data.ConversationId)).Data!;
-        persisted.Title.Should().Be("Portfolio overview");
+        persisted.Title.Should().Be("Portfolio summary");
         persisted.Messages.Single(message => message.Id == first.Data.AssistantMessageId).FollowUpQuestion.Should().Be(nextQuestion);
         followUp.Data.FollowUpQuestion.Should().BeNull();
         (await service.ListConversationsAsync(OrganizationId, UserId)).Data!.Should().ContainSingle()
-            .Which.Title.Should().Be("Portfolio overview");
+            .Which.Title.Should().Be("Portfolio summary");
     }
 
     [Fact]
@@ -268,6 +268,31 @@ public sealed class WrenChatIdempotencyTests
         sidebar.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([first.Id, newest.Id, scoped.Id]);
         allHistory.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([first.Id, newest.Id, scoped.Id]);
         (await db.WrenConversations.CountAsync()).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ListConversations_NormalizesOldTitlesAndKeepsDistinctPropertyDetails()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        db.Properties.AddRange(
+            new Property { Id = 903, OrganizationId = OrganizationId, Name = "Maple House" },
+            new Property { Id = 904, OrganizationId = OrganizationId, Name = "Willow House" });
+        var overview = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Property portfolio overview", UpdatedAt = DateTime.UtcNow.AddDays(-1) };
+        var summary = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Portfolio summary", UpdatedAt = DateTime.UtcNow };
+        var expense = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Record an expense of $50 for [PERSON]" };
+        var maple = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, PropertyId = 903, Title = "Property details" };
+        var willow = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, PropertyId = 904, Title = "Property details" };
+        db.WrenConversations.AddRange(overview, summary, expense, maple, willow);
+        await db.SaveChangesAsync();
+        var service = Service(db, Mock.Of<IOpenAIService>());
+
+        var sidebar = await service.ListConversationsAsync(OrganizationId, UserId);
+        sidebar.Data!.Select(chat => chat.Title).Should().BeEquivalentTo(
+            ["Portfolio summary", "Record expense", "Property details · Maple House", "Property details · Willow House"]);
+        var history = await service.GetConversationAsync(OrganizationId, UserId, expense.Id);
+        history.Data!.Title.Should().Be("Record expense");
+        (await db.WrenConversations.CountAsync()).Should().Be(5);
     }
 
     [Fact]

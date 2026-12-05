@@ -482,7 +482,7 @@ function WrenChatBody({ compact = false }) {
     aiRuntimeReady, wrenReadiness, summaryLoading, summaryError, messages, input, thinking, voice, voiceActive,
     chatSendBlocked, chatArchived, conversationLoading, conversationError, availableProperties, activePropertyId,
     propertyLabel, selectedScopeLabel, hasResponseScope, showFollowUpReplies: hasFollowUpReplies, confirmationLoading, confirmationErrors, handleResolveConfirmation,
-    handleSend, updateInput, startNewConversation, handleChecklistPhotoUpload,
+    handleSend, switchConversationScope, updateInput, handleChecklistPhotoUpload,
     checklistCamera, requestChecklistCamera, closeChecklistCamera
   } = useWrenConversation();
   const showFollowUpReplies = !compact && hasFollowUpReplies;
@@ -498,9 +498,7 @@ function WrenChatBody({ compact = false }) {
     readField(property, 'streetAddress', 'StreetAddress'),
     readField(property, 'address', 'Address')
   ].some((value) => String(value || '').toLocaleLowerCase().includes(normalizedPropertySearch)));
-  const chatScopeLabel = propertyLabel || (availableProperties.length === 1
-    ? readField(availableProperties[0], 'name', 'Name') || readField(availableProperties[0], 'streetAddress', 'StreetAddress') || 'Selected property'
-    : 'All properties');
+  const chatScopeLabel = activePropertyId == null ? 'All properties' : propertyLabel || 'Selected property';
 
   const closePropertyMenu = () => {
     setPropertyMenuAnchor(null);
@@ -509,7 +507,7 @@ function WrenChatBody({ compact = false }) {
 
   const handleSelectPropertyScope = (propertyId = null) => {
     closePropertyMenu();
-    startNewConversation(propertyId);
+    void switchConversationScope(propertyId);
   };
 
   const fillFollowUpReply = (reply) => {
@@ -911,7 +909,7 @@ function WrenChatBody({ compact = false }) {
                 </Box>
 
                 <Stack sx={{ maxHeight: 330, overflowY: 'auto' }}>
-                  {availableProperties.length >= 2 && (
+                  {(availableProperties.length >= 2 || activePropertyId != null) && (
                     <Button
                       size="small"
                       fullWidth
@@ -926,9 +924,7 @@ function WrenChatBody({ compact = false }) {
                   {filteredProperties.map((property) => {
                     const id = readField(property, 'id', 'Id');
                     const label = readField(property, 'name', 'Name') || `Property ${id}`;
-                    const isSelected = activePropertyId != null
-                      ? String(activePropertyId) === String(id)
-                      : availableProperties.length === 1;
+                    const isSelected = activePropertyId != null && String(activePropertyId) === String(id);
                     return (
                       <Button
                         key={id}

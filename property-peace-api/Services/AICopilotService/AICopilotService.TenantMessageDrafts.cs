@@ -125,7 +125,7 @@ public partial class AICopilotService
         var sentence = char.ToUpperInvariant(facts[0]) + facts[1..];
         if (sentence[^1] is not ('.' or '?' or '!')) sentence += ".";
         return BuildDraftTurn(new(candidate.Tenant.Id, candidate.Lease.Id, candidate.Lease.PropertyId, recipientName,
-            $"Hello {candidate.Tenant.Firstname},\n\n{sentence}\n\nThank you.", false, null));
+            $"{TenantMessageGreeting(candidate.Tenant.Firstname)}\n\n{sentence}\n\nThank you.", false, null));
     }
 
     private async Task<TenantMessageDraftTurn> BuildRentFollowUpDraftAsync(long organizationId, long userId,
@@ -156,7 +156,7 @@ public partial class AICopilotService
         var candidate = candidates[0];
         var opening = usuallyOnTime ? "I know you’re usually on time, so I wanted to check in" : "I wanted to check in";
         var draft = new TenantMessageDraft(candidate.Tenant.Id, candidate.Record.LeaseId, propertyId, TenantName(candidate.Tenant),
-            $"Hello {candidate.Tenant.Firstname},\n\n{opening} about the {FormatMoney(candidate.Record.OverdueAmount)} in overdue rent shown on your lease. Please feel free to reach out if you have questions or would like to talk it through.\n\nThank you.",
+            $"{TenantMessageGreeting(candidate.Tenant.Firstname)}\n\n{opening} about the {FormatMoney(candidate.Record.OverdueAmount)} in overdue rent shown on your lease. Please feel free to reach out if you have questions or would like to talk it through.\n\nThank you.",
             true, candidate.Record.OverdueAmount, UsuallyPaysOnTime: usuallyOnTime);
         return BuildDraftTurn(draft, "Here’s a draft based on Rent Collection. Draft only. Nothing was sent.");
     }
@@ -189,7 +189,12 @@ public partial class AICopilotService
         return wanted == NormalizeForMatch(TenantName(tenant)) || wanted == NormalizeForMatch(tenant.Firstname);
     }
 
-    private static string TenantName(LoadTenantDto tenant) => $"{tenant.Firstname} {tenant.Lastname}".Trim();
+    private static string TenantName(LoadTenantDto tenant) => JoinTenantMessageName(tenant.Firstname, tenant.Lastname);
+
+    private static string JoinTenantMessageName(string? first, string? last) => $"{first?.Trim()} {last?.Trim()}".Trim();
+
+    private static string TenantMessageGreeting(string? firstName) => string.IsNullOrWhiteSpace(firstName)
+        ? "Hello," : $"Hello {firstName.Trim()},";
 
     private static string StripDraftStylingRequest(string value) => Regex.Replace(value,
         @"\s*(?:[.?!]\s*)?(?:make\s+it|keep\s+it)\s+(?:sound\s+)?(?:professional|friendly|polite|brief)[.?!]*\s*$",

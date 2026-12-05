@@ -18,7 +18,7 @@ public partial class AICopilotService
 
     private sealed record TenantMessageTarget(string FirstName, string LastName, string? Email, string? Phone)
     {
-        public string Name => $"{FirstName} {LastName}".Trim();
+        public string Name => JoinTenantMessageName(FirstName, LastName);
         public string? Destination(string channel) => (channel == "sms" ? Phone : Email)?.Trim();
     }
 
