@@ -271,6 +271,64 @@ public sealed class WrenChatIdempotencyTests
     }
 
     [Fact]
+    public async Task ListConversations_DistinguishesSeparateLiveDraftsAndKeepsStableMostRecentOrder()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var first = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, Title = "Record expense",
+            UpdatedAt = new DateTime(2026, 12, 5, 14, 0, 0, DateTimeKind.Utc)
+        };
+        var second = new WrenConversation
+        {
+            OrganizationId = OrganizationId, UserId = UserId, Title = "Record expense",
+            UpdatedAt = new DateTime(2026, 12, 5, 14, 0, 0, DateTimeKind.Utc)
+        };
+        db.WrenConversations.AddRange(first, second);
+        await db.SaveChangesAsync();
+        db.WrenActionConfirmations.AddRange(
+            new WrenActionConfirmation
+            {
+                OrganizationId = OrganizationId, UserId = UserId, ConversationId = first.Id,
+                ActionType = "record-expense", ActionPayloadJson = "{}", FriendlyLabel = "Record expense",
+                ExpiresAt = DateTime.UtcNow.AddMinutes(10)
+            },
+            new WrenActionConfirmation
+            {
+                OrganizationId = OrganizationId, UserId = UserId, ConversationId = second.Id,
+                ActionType = "record-expense", ActionPayloadJson = "{}", FriendlyLabel = "Record expense",
+                ExpiresAt = DateTime.UtcNow.AddMinutes(10)
+            });
+        await db.SaveChangesAsync();
+
+        var sidebar = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId);
+
+        sidebar.Data!.Select(chat => chat.Id).Should().Equal(second.Id, first.Id);
+        sidebar.Data.Select(chat => chat.Title).Should().OnlyHaveUniqueItems();
+        sidebar.Data.Select(chat => chat.Title).Should().OnlyContain(title => title.StartsWith("Record expense · draft "));
+    }
+
+    [Fact]
+    public async Task ListConversations_DistinguishesCompletedChatsWithTheSameTitleInDifferentScopes()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        db.Properties.AddRange(
+            new Property { Id = 903, OrganizationId = OrganizationId, Name = "Maple House" },
+            new Property { Id = 904, OrganizationId = OrganizationId, Name = "Willow House" });
+        var first = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, PropertyId = 903, Title = "Record expense" };
+        var second = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, PropertyId = 904, Title = "Record expense" };
+        db.WrenConversations.AddRange(first, second);
+        await db.SaveChangesAsync();
+
+        var sidebar = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId);
+
+        sidebar.Data!.Select(chat => chat.Title).Should().BeEquivalentTo(
+            [$"Record expense · chat {first.Id}", $"Record expense · chat {second.Id}"]);
+    }
+
+    [Fact]
     public async Task ListConversations_NormalizesOldTitlesAndKeepsDistinctPropertyDetails()
     {
         await using var db = Db();
@@ -283,16 +341,20 @@ public sealed class WrenChatIdempotencyTests
         var expense = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Record an expense of $50 for [PERSON]" };
         var maple = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, PropertyId = 903, Title = "Property details" };
         var willow = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, PropertyId = 904, Title = "Property details" };
-        db.WrenConversations.AddRange(overview, summary, expense, maple, willow);
+        var legacyDetails = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Property details" };
+        var renewal = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Lease renewal" };
+        var expirations = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Upcoming lease renewals" };
+        db.WrenConversations.AddRange(overview, summary, expense, maple, willow, legacyDetails, renewal, expirations);
         await db.SaveChangesAsync();
         var service = Service(db, Mock.Of<IOpenAIService>());
 
         var sidebar = await service.ListConversationsAsync(OrganizationId, UserId);
         sidebar.Data!.Select(chat => chat.Title).Should().BeEquivalentTo(
-            ["Portfolio summary", "Record expense", "Property details · Maple House", "Property details · Willow House"]);
+            ["Portfolio summary", "Record expense", "Property details · Maple House", "Property details · Willow House",
+                "Property details · previous context", "Lease renewal request", "Upcoming lease expirations"]);
         var history = await service.GetConversationAsync(OrganizationId, UserId, expense.Id);
         history.Data!.Title.Should().Be("Record expense");
-        (await db.WrenConversations.CountAsync()).Should().Be(5);
+        (await db.WrenConversations.CountAsync()).Should().Be(8);
     }
 
     [Fact]

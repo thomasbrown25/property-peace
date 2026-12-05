@@ -22,7 +22,10 @@ import {
 } from 'utils/aiCenterScope';
 import { FEATURE_KEYS } from 'utils/featureReadiness';
 import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
-import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
+import {
+  getWrenNewChatGreeting,
+  sortWrenConversationsMostRecentFirst
+} from 'utils/wrenConversations';
 import { presentPersistedWrenAssistantMessage, presentPersistedWrenUserMessage } from 'utils/wrenHistoryPresentation';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
@@ -735,21 +738,10 @@ export function WrenConversationProvider({ children }) {
       }
       const route = resolveWrenAutoNavigation(readField(response, 'navigation', 'Navigation'), isFullPageRef.current);
       if (route) navigate(route);
-      void mutateConversations((current = []) => {
-        const existing = current.find((item) => readField(item, 'id', 'Id') === serverConversationId) || {};
-        const next = {
-          ...existing,
-          id: serverConversationId,
-          propertyId: hasConversationPropertyId ? serverConversationPropertyId : selectedPropertyId,
-          title,
-          updatedAt: new Date().toISOString(),
-          lastMessagePreview: readField(response, 'content', 'Content') || prompt
-        };
-        return sortWrenConversationsMostRecentFirst([
-          next,
-          ...current.filter((item) => readField(item, 'id', 'Id') !== serverConversationId)
-        ]);
-      }, { revalidate: conversationId == null || draftsDiscarded });
+      // The server owns both presentation de-duplication and timestamps. Updating this
+      // shared list from the stream briefly showed the raw new title beside an existing
+      // normalized title, then reordered it with the client clock.
+      void mutateConversations();
       return voiceReply || (voiceMode ? 'My response is in the chat.' : undefined);
     } catch (error) {
       if (controller.signal.aborted) return;

@@ -38,7 +38,28 @@ public sealed class WrenTenantMessagePreviewTests
             pinProperty: false, contextPropertyId: 302, contextLeaseId: 502);
         Assert.Equal("Casey Example", draft.TenantMessageDraft?.RecipientName);
         Assert.StartsWith("Hello Casey,", draft.TenantMessageDraft?.Message);
-        Assert.Contains("$1,200 in overdue rent shown on your lease", draft.TenantMessageDraft?.Message);
+        Assert.Contains("$1,200 in overdue rent shown on your lease at Edgemont", draft.TenantMessageDraft?.Message);
+        Assert.Contains("Draft only. Nothing was sent.", draft.Content);
+        Assert.Null(draft.PendingConfirmation);
+        fixture.Sender.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("Draft an email to Casey Example about the overdue rent at Edgemont.")]
+    [InlineData("Write an email to Casey Example asking him to pay the $1,200 overdue rent for Edgemont.")]
+    [InlineData("Write an email to Casey Example asking him to pay the $50 overdue rent for Edgemont.")]
+    public async Task NamedTenantOverdueEmailUsesVerifiedRentFactsAndStaysADraft(string request)
+    {
+        await using var fixture = new Fixture();
+        fixture.OverdueAmount = 1200m;
+
+        var draft = await fixture.Chat(request,
+            pinProperty: false, contextPropertyId: 302, contextLeaseId: 502);
+
+        Assert.Equal("Casey Example", draft.TenantMessageDraft?.RecipientName);
+        Assert.StartsWith("Hello Casey,", draft.TenantMessageDraft?.Message);
+        Assert.Contains("$1,200 in overdue rent shown on your lease at Edgemont", draft.TenantMessageDraft?.Message);
+        Assert.DoesNotContain("$50", draft.TenantMessageDraft?.Message);
         Assert.Contains("Draft only. Nothing was sent.", draft.Content);
         Assert.Null(draft.PendingConfirmation);
         fixture.Sender.VerifyNoOtherCalls();

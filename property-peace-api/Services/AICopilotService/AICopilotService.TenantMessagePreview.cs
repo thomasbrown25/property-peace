@@ -56,7 +56,7 @@ public partial class AICopilotService
         var subject = channel == "email" ? $"\nSubject: {WrenTenantMessageSender.EmailSubject}" : "";
         var preview = $"To {draft.RecipientName} by {channelLabel}.{subject}\n\n{draft.Message}";
         var response = new WrenChatResponseDto { Content = preview, ConversationTitle = "Tenant message preview" };
-        var result = WrenDataBoundary.SanitizeResponse(response, sensitiveValues, [draft.RecipientName]);
+        var result = WrenDataBoundary.SanitizeResponse(response, sensitiveValues, [draft.RecipientName, draft.PropertyLabel]);
         if (string.IsNullOrWhiteSpace(draft.Message) || draft.Message.Length > (channel == "sms" ? SmsMessageLimit : EmailMessageLimit) ||
             result.WasTruncated || !string.Equals(response.Content, preview, StringComparison.Ordinal))
             return new(new() { Content = "I couldn’t show the complete draft for that channel. Edit the draft before preparing it again. Nothing was sent." });

@@ -22,6 +22,11 @@ const numericConversationId = (conversation) => {
   return Number.isFinite(id) ? id : 0;
 };
 
+const normalizedConversationId = (conversation) => {
+  const id = readConversationField(conversation, 'id', 'Id');
+  return id == null ? null : String(id);
+};
+
 export function sortWrenConversationsMostRecentFirst(conversations = []) {
   return [...conversations].sort((left, right) => {
     const activityDifference = latestActivityTimestamp(right) - latestActivityTimestamp(left);
@@ -29,4 +34,20 @@ export function sortWrenConversationsMostRecentFirst(conversations = []) {
 
     return numericConversationId(right) - numericConversationId(left);
   });
+}
+
+// Streamed responses update the same SWR cache as fetched summaries. Keep a
+// string-stable identity here because API casing and JSON decoding can make
+// the same database id appear as a number in one update and a string in the
+// next.
+export function normalizeWrenConversationList(conversations = []) {
+  const seen = new Set();
+  const unique = [];
+  for (const conversation of conversations) {
+    const id = normalizedConversationId(conversation);
+    if (id != null && seen.has(id)) continue;
+    if (id != null) seen.add(id);
+    unique.push(conversation);
+  }
+  return sortWrenConversationsMostRecentFirst(unique);
 }

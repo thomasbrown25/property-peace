@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from './wrenConversations.js';
+import {
+  getWrenNewChatGreeting,
+  normalizeWrenConversationList,
+  sortWrenConversationsMostRecentFirst
+} from './wrenConversations.js';
 
 test('greets the user by their first name across supported profile formats', () => {
   for (const user of [{ firstname: ' Thomas ' }, { firstName: 'Thomas' }, { FirstName: 'Thomas' }]) {
@@ -44,4 +48,14 @@ test('uses the newest id as a deterministic tie-breaker and does not mutate the 
 
   assert.deepEqual(sortWrenConversationsMostRecentFirst(conversations).map(({ id }) => id), [22, 21, 20]);
   assert.deepEqual(conversations.map(({ id }) => id), originalOrder);
+});
+
+test('keeps one conversation when optimistic and fetched values use different id casing or types', () => {
+  const conversations = [
+    { id: 42, title: 'Rent status', updatedAt: '2026-12-05T14:10:00Z' },
+    { Id: '42', Title: 'Rent status', UpdatedAt: '2026-12-05T14:09:00Z' },
+    { id: 41, title: 'Portfolio summary', updatedAt: '2026-12-05T14:08:00Z' }
+  ];
+
+  assert.deepEqual(normalizeWrenConversationList(conversations).map((item) => item.id ?? item.Id), [42, 41]);
 });

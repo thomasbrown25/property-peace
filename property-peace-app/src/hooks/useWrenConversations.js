@@ -4,6 +4,7 @@ import { useOrganization } from 'contexts/OrganizationContext';
 import useAuth from 'hooks/useAuth';
 import { getCurrentOrganizationId, isAICenterScopeEligible } from 'utils/aiCenterScope';
 import { getConversationId } from 'utils/propertySidebarConversations';
+import { normalizeWrenConversationList } from 'utils/wrenConversations';
 
 const emptyConversations = [];
 
@@ -20,11 +21,15 @@ export default function useWrenConversations({ enabled = true } = {}) {
     key,
     async () => {
       const response = await aiFollowUpAPI.getConversations(false, options);
-      return response.data ?? response.Data ?? response;
+      return normalizeWrenConversationList(response.data ?? response.Data ?? response);
     },
     { shouldRetryOnError: false }
   );
-  const mutate = (update, { revalidate = false } = {}) => mutateCache(key, update, { revalidate });
+  const mutate = (update, { revalidate = update === undefined } = {}) => {
+    if (update === undefined) return mutateCache(key);
+    return mutateCache(key, (items = []) =>
+      normalizeWrenConversationList(typeof update === 'function' ? update(items) : update), { revalidate });
+  };
 
   const archive = async (id) => {
     await aiFollowUpAPI.archiveConversation(id, options);

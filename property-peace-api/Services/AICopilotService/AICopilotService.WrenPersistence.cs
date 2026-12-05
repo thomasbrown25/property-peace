@@ -49,6 +49,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                             ? "Maintenance reply"
                             : m.ResponseJson != null && (m.ResponseJson.Contains("\"" + OverdueRentReceiptKind + "\"") ||
                                 m.ResponseJson.Contains("\"" + LegacyOverdueRentReceiptKind + "\"")) ? "Rent status reply"
+                            : m.ResponseJson != null && m.ResponseJson.Contains("\"" + DashboardReadReceiptKind + "\"")
+                                ? "Dashboard reply"
                             : m.ResponseJson != null && m.ResponseJson.Contains("\"" + FinancialReadReceiptKind + "\"")
                                 ? "Financial reply" : m.Content).FirstOrDefault()
                 })
@@ -111,6 +113,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                         ? (SidebarPresentationScope(conversation, presentationPropertyScopes), NormalizeConversationTitle(conversation.Title), conversation.Id)
                         : (SidebarPresentationScope(conversation, presentationPropertyScopes), NormalizeConversationTitle(conversation.Title), 0L))
                     .Select(group => group.First())
+                    .OrderByDescending(conversation => conversation.UpdatedAt).ThenByDescending(conversation => conversation.Id)
                     .ToList();
 
             var detailPropertyIds = conversations.Where(conversation => NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
@@ -128,9 +131,17 @@ namespace brownstone_hub_api.Services.AICopilotService
                 var propertyLabel = SidebarPresentationScope(conversation, presentationPropertyScopes) is { } detailPropertyId
                     ? OverdueRentPropertyLabel(detailProperties?.GetValueOrDefault(detailPropertyId))
                     : null;
-                conversation.Title = PresentConversationTitle(title, propertyLabel);
+                conversation.Title = PresentSidebarConversationTitle(title, propertyLabel,
+                    activeActionConversationIds.Contains(conversation.Id), conversation.Id);
                 conversation.LastMessagePreview = WrenDataBoundary.Redact(conversation.LastMessagePreview,
                     WrenRedactionProfile.GeneratedOutput, sensitiveValues, 180).Text;
+            }
+            if (!includeArchived)
+            {
+                var duplicateTitles = conversations.GroupBy(conversation => NormalizeConversationTitle(conversation.Title))
+                    .Where(group => group.Count() > 1).SelectMany(group => group);
+                foreach (var conversation in duplicateTitles)
+                    conversation.Title = AppendSidebarTitleSuffix(conversation.Title, $" · chat {conversation.Id}");
             }
 
             return ServiceResponse<List<WrenConversationSummaryDto>>.CreateSuccess(conversations);
@@ -197,6 +208,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                 storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
             var canReadFinancialHistory = await CanReadFinancialHistoryAsync(organizationId, userId,
                 storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
+            var canReadDashboardHistory = await CanReadDashboardHistoryAsync(organizationId, userId,
+                storedMetadata.Select(stored => stored.ResponseJson), cancellationToken);
             var hasTenantDrafts = storedMetadata.Any(stored => ReadTenantMessageDraft(stored.ResponseJson) != null);
             var canReadTenantDrafts = !hasTenantDrafts || (await AuthorizeWrenActionAsync(
                 WrenActionTypes.DraftLeaseOutreach, organizationId, userId, cancellationToken)).IsAvailable;
@@ -230,6 +243,11 @@ namespace brownstone_hub_api.Services.AICopilotService
                 if (!canReadFinancialHistory && IsFinancialReadReceipt(stored.ResponseJson))
                 {
                     message.Content = "Financial details are no longer available to you.";
+                    continue;
+                }
+                if (!canReadDashboardHistory && IsDashboardReadReceipt(stored.ResponseJson))
+                {
+                    message.Content = "Dashboard details are no longer available to you.";
                     continue;
                 }
                 if (!HasMaintenanceAccess(maintenanceEvidence[stored.Id], visibleMaintenance))
@@ -341,11 +359,27 @@ namespace brownstone_hub_api.Services.AICopilotService
             return text.TrimEnd('.', '?', '!').ToUpperInvariant() switch
             {
                 "PORTFOLIO SUMMARY" or "PROPERTY PORTFOLIO OVERVIEW" or "PORTFOLIO OVERVIEW" => "Portfolio summary",
-                "LEASE RENEWALS" or "UPCOMING LEASE RENEWALS" or "UPCOMING LEASE EXPIRATIONS" => "Upcoming lease renewals",
+                "LEASE RENEWALS" or "UPCOMING LEASE RENEWALS" or "UPCOMING LEASE EXPIRATIONS" => "Upcoming lease expirations",
                 "LEASE RENEWAL" or "RENEW LEASE" or "LEASE RENEWAL REQUEST" => "Lease renewal request",
                 "PROPERTY DETAILS" when propertyLabel != null => BuildConversationTitle($"Property details · {propertyLabel}"),
                 _ => text
             };
+        }
+
+        private static string PresentSidebarConversationTitle(string? title, string? propertyLabel,
+            bool hasLiveAction, long conversationId)
+        {
+            var presentation = PresentConversationTitle(title, propertyLabel);
+            if (propertyLabel == null && string.Equals(presentation, "Property details", StringComparison.OrdinalIgnoreCase))
+                presentation = "Property details · previous context";
+            return hasLiveAction ? AppendSidebarTitleSuffix(presentation, $" · draft {conversationId}") : presentation;
+        }
+
+        private static string AppendSidebarTitleSuffix(string title, string suffix)
+        {
+            var prefixLimit = 80 - suffix.Length;
+            var prefix = title.Length <= prefixLimit ? title : title[..(prefixLimit - 1)] + "…";
+            return prefix + suffix;
         }
 
         private static long? SidebarPresentationScope(WrenConversationSummaryDto conversation,
@@ -358,6 +392,7 @@ namespace brownstone_hub_api.Services.AICopilotService
         {
             if (json != null && (json.Contains(LegacyOverdueRentReceiptKind, StringComparison.Ordinal) ||
                 json.Contains(OverdueRentReceiptKind, StringComparison.Ordinal) ||
+                json.Contains(DashboardReadReceiptKind, StringComparison.Ordinal) ||
                 json.Contains(FinancialReadReceiptKind, StringComparison.Ordinal) ||
                 json.Contains("\"Kind\":\"portfolio\"", StringComparison.Ordinal) ||
                 json.Contains("\"kind\":\"portfolio\"", StringComparison.Ordinal))) return true;

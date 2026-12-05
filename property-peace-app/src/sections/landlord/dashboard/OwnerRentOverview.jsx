@@ -91,6 +91,28 @@ export default function OwnerRentOverview({ summary, loading, error, emptyPortfo
             <Typography variant="caption" color="text.secondary">
               Cash received this month: {formatCurrency(rent.cashReceivedThisMonth)}. Scheduled-rent progress uses {formatCurrency(rent.income)} applied to this month's charges.
             </Typography>
+            <Box component="section" aria-label="Cash received and scheduled-rent bridge" sx={{ pt: 0.5 }}>
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>
+                Cash received → Applied to this month's scheduled rent → Not applied
+              </Typography>
+              <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.25 }}>
+                <Typography variant="caption" color="text.secondary">{periodLabel} cash bridge</Typography>
+                <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {formatCurrency(rent.cashReceivedThisMonth)} → {formatCurrency(rent.cashAppliedToScheduledRent)} → {formatCurrency(rent.cashNotAppliedToScheduledRent)}
+                </Typography>
+              </Stack>
+              {rent.cashNotAppliedBreakdown.map((row) => (
+                <Stack key={row.type} direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.25 }}>
+                  <Typography variant="caption" color="text.secondary">{row.type} not applied to this month's scheduled rent</Typography>
+                  <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(row.amount)}</Typography>
+                </Stack>
+              ))}
+              {rent.priorCashAppliedToScheduledRent !== 0 && (
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ pt: 0.5 }}>
+                  {formatCurrency(rent.priorCashAppliedToScheduledRent)} from receipts outside this month also applied to this month's scheduled rent.
+                </Typography>
+              )}
+            </Box>
             {(rent.cashReceiptBreakdown.length > 0 || rent.scheduledRentAllocations.length > 0) && (
               <Box component="section" aria-label="Cash and scheduled rent reconciliation" sx={{ pt: 0.5 }}>
                 <Stack direction="row" justifyContent="space-between" flexWrap="wrap" columnGap={1} sx={{ mb: 0.5 }}>
