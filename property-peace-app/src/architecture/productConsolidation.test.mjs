@@ -281,3 +281,10 @@ test('Wren keeps an editable tenant draft on the draft-only chat path', async ()
   assert.match(workspace, /onReviseDraft=\{message\.id === messages\.at\(-1\)\?\.id/);
   assert.match(workspace, /handleSend\(`Replace the draft with:\\n\$\{text\}`\)/);
 });
+
+test('Wren reloads persisted history after a repeated new-chat prompt reuses a conversation', async () => {
+  const session = await source('contexts/WrenConversationContext.jsx');
+  assert.match(session, /const hydrateReusedConversation = async \(id, version, scopeRequest\)/);
+  assert.match(session, /setMessages\(asArray\(readField\(response, 'messages', 'Messages'\)\)\.map\(mapMessage\)\)/);
+  assert.match(session, /conversationId == null[\s\S]*?conversationReused[\s\S]*?await hydrateReusedConversation\(serverConversationId, version, scopeRequest\)/);
+});

@@ -201,7 +201,7 @@ export default function LeasePage() {
   // Real-time updates: DocuSign Connect webhook + SignalR LeaseSignatureUpdated (no polling)
 
   // Resolve the requested contract, not only the unit's current lease projection.
-  const lease = leaseById(properties, leaseId);
+  const lease = leaseById(properties, leaseId) ?? scopedLeaseDetails;
   const applicationSigner = scopedLeaseDetails?.applicationSigner;
   const scopedAgreement = scopedLeaseDetails?.leaseAgreement;
 

@@ -549,6 +549,8 @@ export default function LeasesPage({ onEditLease }) {
   const { currentOrganization } = useOrganization();
   const organizationId = currentOrganization?.id ?? currentOrganization?.Id ?? null;
   const requestedPropertyId = leaseWorkspacePropertyIdFromSearch(searchParams);
+  const daysParam = searchParams.get('days');
+  const renewalDays = searchParams.get('view') === 'renewals' && /^(?:0|[1-9]\d{0,2})$/.test(daysParam ?? '') ? Number(daysParam) : 90;
   const workspaceProperties = useMemo(() => {
     if (!requestedPropertyId) return properties;
     if (organizationId == null || String(loadedPropertiesOrganizationId) !== String(organizationId)) return [];
@@ -844,8 +846,8 @@ export default function LeasesPage({ onEditLease }) {
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const ninetyDaysFromNow = new Date(today);
-    ninetyDaysFromNow.setDate(ninetyDaysFromNow.getDate() + 90);
+    const renewalWindowEnd = new Date(today);
+    renewalWindowEnd.setDate(renewalWindowEnd.getDate() + renewalDays);
 
     // Filter leases based on selected statuses
     return sourceLeases.filter((l) => {
@@ -860,11 +862,10 @@ export default function LeasesPage({ onEditLease }) {
         }
         
         if (statusFilter === 'renewals') {
-          // Renewals view: show started, non-draft active leases expiring within 90 days
-          if (!isStartedActiveLease(l) || !l.endDate) return false;
-          const endDate = new Date(l.endDate);
-          endDate.setHours(0, 0, 0, 0);
-          return endDate >= today && endDate <= ninetyDaysFromNow;
+          const storedEndDate = l.endDate ?? l.EndDate;
+          if (!isStartedActiveLease(l) || !storedEndDate) return false;
+          const endDate = new Date(`${String(storedEndDate).slice(0, 10)}T00:00:00`);
+          return endDate >= today && endDate <= renewalWindowEnd;
         }
         
         if (statusFilter === 'overdue') {
@@ -892,7 +893,7 @@ export default function LeasesPage({ onEditLease }) {
       
       return matchesStatus;
     });
-  }, [filters.status, filteredByProperty, leaseHistory, rentRecords, requestedPropertyId, selectedProperty]);
+  }, [filters.status, filteredByProperty, leaseHistory, rentRecords, requestedPropertyId, selectedProperty, renewalDays]);
 
   // Handle metric card filter
   const handleMetricFilter = (key) => {
@@ -1800,7 +1801,7 @@ export default function LeasesPage({ onEditLease }) {
                           : view === 'current'
                             ? 'Create your first lease or add one from a vacant unit to start tracking rent, balances, and renewal dates.'
                             : view === 'renewals'
-                              ? 'Leases expiring in the next 90 days will appear here so you can start renewal outreach.'
+                              ? `Leases expiring in the next ${renewalDays} days will appear here so you can start renewal outreach.`
                               : 'Ended leases will appear here after you close them out.'}
                       </Typography>
                       {view === 'current' && !leaseSearch.trim() && (

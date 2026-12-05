@@ -116,7 +116,8 @@ public sealed class WrenActionPolicyTests
         {
             var authorization = WrenActionPolicy.Authorize(actionType, ActiveOrganization(), Member("Viewer"));
             authorization.IsAuthorized.Should().Be(
-                WrenActionPolicy.Evaluate(actionType).Category == WrenActionCategory.ReadOnly && actionType != WrenActionTypes.ReadVendors,
+                WrenActionPolicy.Evaluate(actionType).Category == WrenActionCategory.ReadOnly &&
+                actionType is not (WrenActionTypes.ReadVendors or WrenActionTypes.ReadFinances),
                 actionType);
         }
     }

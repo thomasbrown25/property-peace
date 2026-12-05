@@ -5,6 +5,8 @@ import { isHighPriorityMaintenanceRequest } from './maintenanceStatus.js';
 import { getOverdueRent, normalizeRentCollectionMetrics } from './rentCollectionMetrics.js';
 import { isDetachedSingleUnitType } from './propertyType.js';
 
+export { getPropertyRentDueDate } from './rentCollectionMetrics.js';
+
 const formatDollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const LEASE_EXPIRATION_WINDOW_DAYS = 90;
 
@@ -47,20 +49,6 @@ export function getOwnerProperties(properties = [], now = new Date()) {
         : null
     };
   }).sort((a, b) => Number(b.activeLeaseCount > 0) - Number(a.activeLeaseCount > 0) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
-}
-
-export function getPropertyRentDueDate(propertyId, records = [], unavailable = false) {
-  if (unavailable || !Array.isArray(records)) return null;
-  const dates = records
-    .filter((record) => String(read(record, 'propertyId', 'PropertyId')) === String(propertyId))
-    .map((record) => {
-      const value = read(record, 'dueDate', 'DueDate');
-      const date = typeof value === 'string' ? value.slice(0, 10) : null;
-      return /^\d{4}-\d{2}-\d{2}$/.test(date || '') && !Number.isNaN(Date.parse(`${date}T12:00:00Z`)) ? date : null;
-    })
-    .filter(Boolean)
-    .sort();
-  return dates[0] ?? null;
 }
 
 export function getPropertyMonthRent(propertyId, records = [], unavailable = false) {
@@ -118,7 +106,6 @@ export function getOwnerAttentionItems({ properties = [], rentSummary, maintenan
 
   const firstDayOutsideWindow = new Date(now);
   firstDayOutsideWindow.setUTCDate(now.getUTCDate() + LEASE_EXPIRATION_WINDOW_DAYS + 1);
-  const today = now.toISOString().slice(0, 10);
   const expiringLeases = [];
   const unleasedProperties = [];
 
@@ -136,16 +123,7 @@ export function getOwnerAttentionItems({ properties = [], rentSummary, maintenan
       if (!isActiveOccupancyLease(lease, firstDayOutsideWindow)) expiringLeases.push({ lease, property });
     }
 
-    if (longTermUnits.length && !activeLeases.length) {
-      const hasScheduledLease = longTermUnits.some((unit) => {
-        const leases = read(unit, 'leases', 'Leases') || [];
-        return [...leases, read(unit, 'lease', 'Lease')].some((lease) => {
-          const start = read(lease, 'startDate', 'StartDate');
-          return typeof start === 'string' && start.slice(0, 10) > today && isActiveOccupancyLease(lease, start);
-        });
-      });
-      if (!hasScheduledLease) unleasedProperties.push(property);
-    }
+    if (longTermUnits.length && !activeLeases.length) unleasedProperties.push(property);
   }
 
   if (expiringLeases.length) {

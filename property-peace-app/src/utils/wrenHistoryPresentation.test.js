@@ -3,15 +3,15 @@ import test from 'node:test';
 
 import { presentPersistedWrenUserMessage } from './wrenHistoryPresentation.js';
 
-test('replaces a user-only redaction marker question with natural privacy wording', () => {
-  assert.equal(presentPersistedWrenUserMessage('user', '[PERSON]?'), 'Name hidden for privacy.');
-  assert.equal(presentPersistedWrenUserMessage('user', '[ADDRESS]?'), 'Address hidden for privacy.');
+test('marks an unrecoverably redacted user question for a current retry', () => {
+  assert.equal(presentPersistedWrenUserMessage('user', '[PERSON]?'), 'This earlier question hid a property or tenant name. Ask it again for a current answer.');
+  assert.equal(presentPersistedWrenUserMessage('user', '[ADDRESS]?'), 'This earlier question hid a property or tenant name. Ask it again for a current answer.');
 });
 
-test('keeps readable user-question context around an embedded redaction marker', () => {
+test('does not present an embedded redaction marker as a readable question', () => {
   assert.equal(
     presentPersistedWrenUserMessage('user', 'How much rent is overdue for [PERSON]?'),
-    'How much rent is overdue for (name hidden for privacy)?'
+    'This earlier question hid a property or tenant name. Ask it again for a current answer.'
   );
 });
 

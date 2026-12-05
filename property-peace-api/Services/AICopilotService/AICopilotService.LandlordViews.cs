@@ -33,6 +33,9 @@ public partial class AICopilotService
     private static readonly Regex UnsupportedMutationIntent = new(
         @"\b(?:delete|remove|create|add|change|edit|update|cancel|terminate|end|renew)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex LeaseEndDateQuestion = new(
+        @"^\s*(?:when\s+(?:does|will|did)\s+lease\s*(?:#|number\s*)?\d+\s+(?:end|expire|finish)|(?:what['’]s|what\s+is)\s+the\s+(?:end|expiration)\s+date\s+(?:for|of)\s+lease\s*(?:#|number\s*)?\d+)\s*[?.!]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>
     /// Resolves the ordinary landlord pages Wren may open. Routes are built from verified record
@@ -46,8 +49,9 @@ public partial class AICopilotService
         var conversationPropertyId = conversation.PropertyId;
         var viewIntent = ViewNavigationIntent.Match(input);
         var explicitNavigation = viewIntent.Groups["explicit"].Success;
-        var readsRecord = viewIntent.Success || SpecificReadIntent.IsMatch(input);
-        var mutationIntent = UnsupportedMutationIntent.IsMatch(input);
+        var asksEndDate = LeaseEndDateQuestion.IsMatch(input);
+        var readsRecord = viewIntent.Success || SpecificReadIntent.IsMatch(input) || asksEndDate;
+        var mutationIntent = !asksEndDate && UnsupportedMutationIntent.IsMatch(input);
         var leaseMatch = LeaseReference.Match(input);
         var paymentMatch = LandlordViewPaymentReference.Match(input);
         if (!mutationIntent && !paymentMatch.Success && leaseMatch.Success && readsRecord && long.TryParse(leaseMatch.Groups["id"].Value, out var leaseId))
@@ -65,6 +69,15 @@ public partial class AICopilotService
                 (leaseCharges ? "/charges" : paymentHistory ? "/payment-history" : leaseHistory ? "/activity" : "");
             var response = BuildLeaseViewResponse(lease, route, paymentHistory, leaseHistory, viewIntent.Success,
                 explicitNavigation);
+            if (asksEndDate)
+            {
+                response.Content = lease.EndDate is { } endDate
+                    ? $"Lease #{lease.Id} ends on {endDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)}."
+                    : $"Lease #{lease.Id} has no recorded end date.";
+                return response;
+            }
+            if (!paymentHistory && !leaseCharges && !leaseHistory)
+                await AddLeaseDepositDetailsAsync(response, lease, organizationId, input, cancellationToken);
             if (paymentHistory || leaseCharges || leaseHistory) response.Items.Clear();
             if (paymentHistory)
                 await AddLeasePaymentHistoryAsync(response, lease, cancellationToken);
@@ -181,11 +194,56 @@ public partial class AICopilotService
         response.Items.Add(new WrenResultItemDto { Title = "Property", Detail = lease.PropertyName });
         response.Items.Add(new WrenResultItemDto { Title = "Unit", Detail = lease.UnitName });
         response.Items.Add(new WrenResultItemDto { Title = "Status", Detail = lease.IsActive ? "Active" : "Inactive" });
-        if (lease.RentAmount.HasValue) response.Items.Add(new WrenResultItemDto { Title = "Rent", Detail = "Monthly rent", Value = lease.RentAmount.Value.ToString("C") });
+        var tenants = lease.Tenants.Select(tenant => $"{tenant.Firstname} {tenant.Lastname}".Trim())
+            .Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
+        response.VoiceDisplayValues = response.VoiceDisplayValues.Concat(tenants).ToArray();
+        response.Items.Add(new WrenResultItemDto
+        {
+            Title = "Tenants",
+            Detail = tenants.Length == 0 ? "No tenant on file" : string.Join(", ", tenants)
+        });
+        if (lease.RentAmount.HasValue)
+            response.Items.Add(new WrenResultItemDto { Title = "Rent", Detail = $"Rent {RentCadence(lease.RentFrequency)}",
+                Value = lease.RentAmount.Value.ToString("C", CultureInfo.GetCultureInfo("en-US")) });
         if (lease.StartDate.HasValue || lease.EndDate.HasValue)
             response.Items.Add(new WrenResultItemDto { Title = "Term", Detail = $"{lease.StartDate:d} to {lease.EndDate:d}" });
         return response;
     }
+
+    private async Task AddLeaseDepositDetailsAsync(WrenChatResponseDto response, LoadLeaseDto lease, long organizationId, string input,
+        CancellationToken cancellationToken)
+    {
+        if (lease.DepositAmount is > 0)
+            response.Items.Add(new WrenResultItemDto
+            {
+                Title = "Security deposit",
+                Detail = "Lease amount",
+                Value = lease.DepositAmount.Value.ToString("C", CultureInfo.GetCultureInfo("en-US"))
+            });
+
+        var deposits = await _dataContext.Deposits.AsNoTracking()
+            .Where(deposit => deposit.LeaseId == lease.Id && (deposit.OrganizationId == organizationId || deposit.OrganizationId == null) &&
+                deposit.Lease.Unit.Property.OrganizationId == organizationId && !deposit.Lease.IsDeleted && !deposit.Lease.Unit.Property.IsDeleted)
+            .Select(deposit => new { deposit.Amount, deposit.RefundAmount, deposit.RefundedDate })
+            .ToListAsync(cancellationToken);
+        var held = deposits.Sum(deposit => deposit.RefundedDate == null ? deposit.Amount :
+            Math.Max(0m, deposit.Amount - (deposit.RefundAmount ?? deposit.Amount)));
+        if (held > 0)
+            response.Items.Add(new WrenResultItemDto
+            {
+                Title = "Deposit held",
+                Detail = "Recorded deposit payments still held",
+                Value = held.ToString("C", CultureInfo.GetCultureInfo("en-US"))
+            });
+        if (Regex.IsMatch(input, @"\bdeposits?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            if (lease.RentAmount is { } rent) response.Content += $" Rent is {FormatMoney(rent)} {RentCadence(lease.RentFrequency)}.";
+            if (lease.DepositAmount is > 0) response.Content += $" The lease calls for a {FormatMoney(lease.DepositAmount.Value)} security deposit.";
+            if (held > 0) response.Content += $" Recorded deposit payments still held total {FormatMoney(held)}.";
+            if (lease.DepositAmount is not > 0 && held <= 0) response.Content += " I don’t see a recorded security deposit balance for this lease.";
+        }
+    }
+
 
     private async Task AddLeasePaymentHistoryAsync(WrenChatResponseDto response, LoadLeaseDto lease, CancellationToken cancellationToken)
     {

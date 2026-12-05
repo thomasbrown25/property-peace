@@ -421,6 +421,24 @@ export function WrenConversationProvider({ children }) {
     }
   };
 
+  const hydrateReusedConversation = async (id, version, scopeRequest) => {
+    try {
+      const response = unwrapData(await aiFollowUpAPI.getConversation(id, {
+        headers: { 'X-Organization-Id': String(organizationId) }
+      }));
+      if (
+        selectionVersionRef.current !== version ||
+        !scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current) ||
+        String(conversationIdRef.current) !== String(id)
+      ) return;
+      setSelectedConversationTitle(readField(response, 'title', 'Title') ?? null);
+      setActivePropertyId(readField(response, 'propertyId', 'PropertyId') ?? null);
+      setMessages(asArray(readField(response, 'messages', 'Messages')).map(mapMessage));
+    } catch {
+      // The completed response remains visible if the history reload is temporarily unavailable.
+    }
+  };
+
   useEffect(() => {
     const scopeRequest = scopeGuardRef.current.beginScope(aiScope, aiScopeEligible);
     currentScopeRef.current = scopeRequest;
@@ -657,6 +675,12 @@ export function WrenConversationProvider({ children }) {
           return message;
         })
       );
+      const reusedNewConversation = conversationId == null &&
+        Boolean(readField(response, 'conversationReused', 'ConversationReused'));
+      if (reusedNewConversation) {
+        await hydrateReusedConversation(serverConversationId, version, scopeRequest);
+        if (selectionVersionRef.current !== version || !scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) return;
+      }
       const route = resolveWrenAutoNavigation(readField(response, 'navigation', 'Navigation'), isFullPageRef.current);
       if (route) navigate(route);
       void mutateConversations((current = []) => {

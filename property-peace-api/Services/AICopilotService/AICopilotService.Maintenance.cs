@@ -198,7 +198,7 @@ public partial class AICopilotService
     {
         var visible = VisibleMaintenance(organizationId, userId, propertyId);
         if (requestId.HasValue) visible = visible.Where(request => request.Id == requestId.Value);
-        var urgentOnly = NormalizeForMatch(question) == "summarizeurgentmaintenance";
+        var urgentOnly = !requestId.HasValue && UrgentMaintenanceRead.IsMatch(question);
         if (openOnly || urgentOnly)
             visible = visible.Where(request => request.Status != EMaintenanceStatus.Resolved && request.Status != EMaintenanceStatus.Cancelled);
         if (unassignedOnly)

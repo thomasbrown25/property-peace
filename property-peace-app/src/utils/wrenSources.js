@@ -4,10 +4,13 @@ const WREN_WORKFLOW_ROUTE_TRANSLATIONS = new Map([
 
 const ALLOWED_WREN_WORKFLOW_ROUTES = new Set([
   '/landlord/properties',
+  '/landlord/checklists',
+  '/landlord/finances',
   '/landlord/finances?tab=payments',
   '/landlord/maintenances',
   '/landlord/leases',
   '/landlord/leases?view=overdue',
+  '/landlord/leases?tab=tenants',
   '/landlord/listings?tab=applications',
   '/landlord/urgent-messages'
 ]);

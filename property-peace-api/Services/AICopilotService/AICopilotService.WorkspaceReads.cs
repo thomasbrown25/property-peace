@@ -3,8 +3,10 @@ using System.Text;
 using System.Text.RegularExpressions;
 using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Dtos.Property;
+using brownstone_hub_api.Dtos.RentCollection;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Services.WrenActions;
+using brownstone_hub_api.Utils;
 using Microsoft.EntityFrameworkCore;
 
 namespace brownstone_hub_api.Services.AICopilotService;
@@ -21,6 +23,9 @@ public partial class AICopilotService
     private static readonly Regex PropertyViewDescriptor = new(
         @"^(?:the\s+)?(?:(?:property\s+)?page\s+(?:for|of)\s+(?:(?:the\s+)?property\s+(?:(?:called|named)\s+)?)?|property\s+(?:(?:called|named)\s+)?)|\s+property(?:\s+page)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex NamedPropertyReadRequest = new(
+        @"^\s*(?:(?<overview>(?:what\s+can\s+you\s+)?tell\s+me\s+about)|who\s+(?:is(?:\s+(?:the\s+)?tenant)?|lives)\s+(?:at|in)|what(?:['’]s|\s+is)\s+(?:the\s+)?(?:rent|lease|status)\s+(?:at|for))\s+(?<property>.+?)\s*[?!\.]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private const string PropertyReferenceToken = "[WREN_PROPERTY_REF]";
     private const string NamedPropertyDestination = "named-property";
     private sealed record NamedPropertyMention(string ModelInput, IReadOnlyList<LoadPropertyDto> Properties);
@@ -32,13 +37,17 @@ public partial class AICopilotService
             Id = row.Id, OrganizationId = row.OrganizationId, Name = row.Name, StreetAddress = row.StreetAddress
         });
 
-    private async Task<WrenChatResponseDto?> TryReadNamedPropertyAsync(long organizationId, long? propertyId,
+    private async Task<WrenChatResponseDto?> TryReadNamedPropertyAsync(long organizationId, long userId, long? propertyId,
         long? contextPropertyId, string input, CancellationToken cancellationToken)
     {
+        if (LeaseReference.IsMatch(input) || LandlordViewPaymentReference.IsMatch(input)) return null;
         var intent = ViewNavigationIntent.Match(input);
-        if (!intent.Success) return null;
+        var namedRead = NamedPropertyReadRequest.Match(input);
+        if (!intent.Success && !namedRead.Success) return null;
 
-        var reference = input[intent.Length..].Trim().TrimEnd('.', '!', '?', ' ');
+        var reference = namedRead.Success ? namedRead.Groups["property"].Value.Trim() :
+            input[intent.Length..].Trim();
+        reference = reference.TrimEnd('.', '!', '?', ' ');
         if (reference.Length == 0) return null;
         var currentProperty = NormalizeForMatch(reference) is "thisproperty" or "thatproperty" or "currentproperty" or
             "thecurrentproperty" or "selectedproperty" or "theselectedproperty";
@@ -53,8 +62,16 @@ public partial class AICopilotService
         if (!currentProperty && matches.Count == 0)
             matches = FindStatusProperties(PropertyViewDescriptor.Replace(reference, ""), candidates, organizationId);
         if (matches.Count == 0)
-            return currentProperty ? new() { Content = "That property isn’t available in this chat’s scope." } : null;
-        return BuildNamedPropertyView(matches, intent.Groups["explicit"].Success);
+            return currentProperty ? new() { Content = "That property isn’t available in this chat’s scope." } :
+                namedRead.Success && (!namedRead.Groups["overview"].Success || PropertyViewDescriptor.IsMatch(reference) ||
+                    Regex.IsMatch(reference, @"^\d+\s+|\b(?:house|apartments?|building)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    ? new() { Content = "I couldn’t match that property in this chat. Which property should I check?" } : null;
+        if (matches.Count > 1)
+            return new() { Content = "I found more than one property with that name. Which street address should I open?" };
+
+        var opensProperty = namedRead.Groups["overview"].Success;
+        return await ReadPropertyDetailAsync(organizationId, userId, matches[0].Id, includeNavigation: intent.Success || opensProperty,
+            explicitNavigation: intent.Groups["explicit"].Success || opensProperty, cancellationToken, includeDetails: namedRead.Success);
     }
 
     private async Task<NamedPropertyMention?> FindNamedPropertyMentionAsync(long organizationId, long? propertyId,
@@ -98,26 +115,98 @@ public partial class AICopilotService
         return new NamedPropertyMention(maskedInput.ToString(), matches.Values.ToArray());
     }
 
-    private static WrenChatResponseDto BuildNamedPropertyView(IReadOnlyList<LoadPropertyDto> matches, bool explicitNavigation)
+    /// <summary>Builds a verified property answer for direct and ordinal portfolio reads.</summary>
+    private async Task<WrenChatResponseDto?> ReadPropertyDetailAsync(long organizationId, long userId, long propertyId,
+        bool includeNavigation, bool explicitNavigation, CancellationToken cancellationToken, bool includeDetails = true)
     {
-        if (matches.Count > 1)
-            return new() { Content = "I found more than one property with that name. Which street address should I open?" };
+        if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadPortfolio, organizationId, userId, cancellationToken)).IsAvailable)
+            return new() { Content = "You need owner or manager access to view property details in this workspace." };
 
-        var property = matches[0];
+        var property = await _dataContext.Properties.AsNoTracking()
+            .Where(row => row.Id == propertyId && row.OrganizationId == organizationId && !row.IsDeleted)
+            .Select(row => new { row.Id, row.Name, row.StreetAddress, UnitCount = row.Units.Count })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (property == null) return new() { Content = "That property isn’t available in this workspace." };
+
+        var now = DateTime.UtcNow;
+        var today = now.Date;
         var label = SafeMaintenanceLabel(property.Name, true) ?? SafeMaintenanceLabel(property.StreetAddress, true) ?? "this property";
-        return new()
+        var response = new WrenChatResponseDto
         {
-            Content = $"Here’s {label}.",
+            Content = $"{label} has {CountLabel(property.UnitCount, "unit") }.",
             ConversationTitle = "Property details",
-            Sources = [BuildSource("portfolio", DateTime.UtcNow)],
-            VoiceDisplayValues = [label],
-            Navigation = new()
+            Sources = [BuildSource("portfolio", now)],
+            VoiceDisplayValues = [label, SafeMaintenanceLabel(property.StreetAddress, allowAddress: true)],
+            Navigation = includeNavigation ? new()
             {
                 Route = FormattableString.Invariant($"/landlord/property/{property.Id}"),
                 Explicit = explicitNavigation
-            }
+            } : null
         };
+        if (!string.IsNullOrWhiteSpace(property.StreetAddress))
+            response.Items.Add(new() { Title = "Address", Detail = property.StreetAddress });
+        response.Items.Add(new() { Title = "Units", Detail = CountLabel(property.UnitCount, "unit") });
+        if (!includeDetails) return response;
+
+        if ((await AuthorizeWrenActionAsync(WrenActionTypes.ReadLeasesApplications, organizationId, userId, cancellationToken)).IsAvailable)
+        {
+            var leases = await _dataContext.Leases.AsNoTracking()
+                .Where(LeaseOccupancy.ActiveOn(today))
+                .Where(lease => (lease.OrganizationId == organizationId || lease.OrganizationId == null) &&
+                    lease.Unit.PropertyId == propertyId && !lease.Unit.Property.IsDeleted && lease.Unit.Property.OrganizationId == organizationId)
+                .OrderBy(lease => lease.Unit.Name).ThenBy(lease => lease.Id)
+                .Select(lease => new
+                {
+                    lease.Id,
+                    Unit = lease.Unit.Name,
+                    lease.RentAmount,
+                    lease.RentFrequency,
+                    lease.StartDate,
+                    lease.EndDate,
+                    Tenants = lease.TenantLeases.Where(link => link.Tenant.OrganizationId == organizationId && !link.Tenant.IsDeleted)
+                        .OrderBy(link => link.Tenant.Lastname).ThenBy(link => link.Tenant.Firstname)
+                        .Select(link => (link.Tenant.Firstname + " " + link.Tenant.Lastname).Trim()).ToList()
+                }).ToListAsync(cancellationToken);
+            response.Sources.Add(BuildSource("leases-applications", now));
+            Dictionary<long, RentRecordDto>? balances = null;
+            if (leases.Count > 0 && (await AuthorizeWrenActionAsync(WrenActionTypes.ReadRentPayments, organizationId, userId, cancellationToken)).IsAvailable)
+            {
+                var collection = await _rentCollectionService.GetRentCollection(organizationId, propertyId, includeLifetime: true);
+                if (collection is { Success: true, Data.RentRecords: { } records })
+                {
+                    balances = records.Where(row => row.PropertyId == propertyId).DistinctBy(row => row.LeaseId).ToDictionary(row => row.LeaseId);
+                    response.Sources.Add(BuildSource(RentCollectionSourceKind, now));
+                }
+            }
+            var summaries = new List<string>();
+            foreach (var lease in leases.Take(WrenDataBoundary.MaxItems))
+            {
+                var rent = lease.RentAmount.HasValue
+                    ? $"{FormatMoney(lease.RentAmount.Value)} {RentCadence(lease.RentFrequency)}"
+                    : "Rent not recorded";
+                var tenants = lease.Tenants.Count == 0 ? "No tenant on file" : string.Join(", ", lease.Tenants);
+                var term = lease.StartDate.HasValue || lease.EndDate.HasValue
+                    ? $" · {lease.StartDate:MMM d, yyyy} to {lease.EndDate:MMM d, yyyy}" : string.Empty;
+                var balance = balances?.GetValueOrDefault(lease.Id);
+                var due = balance != null ? $" · {FormatMoney(balance.RentDue)} rent due" : " · Rent balance unavailable";
+                response.Items.Add(new()
+                {
+                    Title = $"Lease #{lease.Id} · {lease.Unit}",
+                    Detail = $"{tenants}{term}{due}",
+                    Value = rent
+                });
+                summaries.Add($"{lease.Unit}: {tenants}, {rent}{term}{due}");
+                response.VoiceDisplayValues = response.VoiceDisplayValues.Concat(lease.Tenants).ToArray();
+            }
+            response.Content += leases.Count == 0 ? " It has no active lease." :
+                $" It has {CountLabel(leases.Count, "active lease")}. {DescribeSubset(summaries, 3, summary => summary, leases.Count)}.";
+        }
+
+        return response;
     }
+
+    private static string RentCadence(string? frequency) => string.IsNullOrWhiteSpace(frequency) ||
+        string.Equals(frequency.Trim(), "monthly", StringComparison.OrdinalIgnoreCase) ? "/mo" : $"/{frequency.Trim().ToLowerInvariant()}";
 
     // Use bounded projections of the fields shown in landlord workflows. No file URLs, private
     // notes, financial identifiers, or organization data are passed to a model for these reads.

@@ -1,6 +1,7 @@
 using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Services.WrenActions;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace brownstone_hub_api.Services.AICopilotService
@@ -32,8 +33,13 @@ namespace brownstone_hub_api.Services.AICopilotService
         {
             All,
             Email,
-            Phone
+            Phone,
+            NamesOnly
         }
+
+        private static readonly Regex TenantDirectoryQuestion = new(
+            @"^\s*(?:please\s+)?(?:(?:list|show(?:\s+me)?|name)\s+(?:(?:all|my|our|the|current)\s+)*(?:tenants|residents)|who\s+are\s+(?:(?:all|my|our|the|current)\s+)*(?:tenants|residents)|(?:(?:my|our|the)\s+)?tenant\s+directory)\s*[?.!]*$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         private static bool TryParseTenantContactRequest(
             string message, out string? tenantName, out TenantContactField requestedField)
@@ -88,8 +94,11 @@ namespace brownstone_hub_api.Services.AICopilotService
             var query = _dataContext.Tenants.AsNoTracking()
                 .Where(tenant => tenant.OrganizationId == organizationId && !tenant.IsDeleted);
             if (propertyId.HasValue)
-                query = query.Where(tenant => tenant.Unit != null && tenant.Unit.OrganizationId == organizationId
-                    && tenant.Unit.PropertyId == propertyId);
+                query = query.Where(tenant => tenant.Unit != null && tenant.Unit.Property.OrganizationId == organizationId &&
+                    !tenant.Unit.Property.IsDeleted && tenant.Unit.PropertyId == propertyId ||
+                    tenant.TenantLeases.Any(link => !link.Lease.IsDeleted && link.Lease.OrganizationId == organizationId &&
+                        link.Lease.Unit.Property.OrganizationId == organizationId && !link.Lease.Unit.Property.IsDeleted &&
+                        link.Lease.Unit.PropertyId == propertyId));
 
             if (!string.IsNullOrWhiteSpace(requestedName))
             {
@@ -109,8 +118,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                     tenant.Id,
                     tenant.Firstname,
                     tenant.Lastname,
-                    requestedField == TenantContactField.Phone ? null : tenant.Email,
-                    requestedField == TenantContactField.Email ? null : tenant.PhoneNumber,
+                    requestedField == TenantContactField.Phone || requestedField == TenantContactField.NamesOnly ? null : tenant.Email,
+                    requestedField == TenantContactField.Email || requestedField == TenantContactField.NamesOnly ? null : tenant.PhoneNumber,
                     tenant.Unit != null && tenant.Unit.OrganizationId == organizationId &&
                         tenant.Unit.Property.OrganizationId == organizationId
                         ? tenant.Unit.Property.Name
@@ -128,7 +137,7 @@ namespace brownstone_hub_api.Services.AICopilotService
 
             var visibleRows = rows.Take(WrenDataBoundary.MaxItems).ToList();
             var response = string.IsNullOrWhiteSpace(requestedName)
-                ? BuildTenantDirectoryResponse(visibleRows, rows.Count > WrenDataBoundary.MaxItems)
+                ? BuildTenantDirectoryResponse(visibleRows, rows.Count > WrenDataBoundary.MaxItems, requestedField == TenantContactField.NamesOnly)
                 : BuildNamedTenantContactResponse(requestedName.Trim(), visibleRows, rows.Count > WrenDataBoundary.MaxItems);
             var sourceRows = visibleRows.Count == 1 ? visibleRows : [];
             var sources = sourceRows.Count == 1
@@ -146,19 +155,25 @@ namespace brownstone_hub_api.Services.AICopilotService
         }
 
         private static WrenChatResponseDto BuildTenantDirectoryResponse(
-            IReadOnlyList<TenantContactRow> rows, bool hasMore)
+            IReadOnlyList<TenantContactRow> rows, bool hasMore, bool namesOnly)
         {
             var content = rows.Count == 0
                 ? "I couldn't find any current tenants in this organization."
                 : hasMore
                     ? $"Here are the first {rows.Count} tenant contacts in this organization."
                     : $"Here {(rows.Count == 1 ? "is" : "are")} {rows.Count} tenant {(rows.Count == 1 ? "contact" : "contacts")} in this organization.";
+            if (namesOnly && rows.Count > 0)
+                content = $"{(hasMore ? "Here are the first" : "I found")} {CountLabel(rows.Count, "tenant")}: " +
+                    string.Join(", ", rows.Select(row => row.Name)) + ".";
             return new WrenChatResponseDto
             {
                 Content = content,
-                ActivityLabel = "Tenant contacts",
-                ActivityStatus = hasMore ? $"First {rows.Count} contacts" : $"{rows.Count} contacts",
-                Items = rows.Select(TenantContactItem).ToList()
+                ConversationTitle = namesOnly ? "Tenant directory" : null,
+                ActivityLabel = namesOnly ? "Tenant directory" : "Tenant contacts",
+                ActivityStatus = namesOnly ? null : hasMore ? $"First {rows.Count} contacts" : $"{rows.Count} contacts",
+                Items = rows.Select(row => namesOnly
+                    ? new WrenResultItemDto { Title = row.Name, Detail = TenantLocationAndStatus(row) }
+                    : TenantContactItem(row)).ToList()
             };
         }
 
@@ -219,7 +234,8 @@ namespace brownstone_hub_api.Services.AICopilotService
             Kind = TenantContactScope,
             Label = "Tenant contacts",
             WorkflowRoute = TenantContactRoute,
-            RecordReference = includeRecordReference ? $"tenant_{Guid.NewGuid():N}" : null,
+            // Alphabetic hex preserves the opaque reference format without looking like an account number.
+            RecordReference = includeRecordReference ? $"tenant_{RandomNumberGenerator.GetString("abcdef", 32)}" : null,
             RetrievedAtUtc = DateTime.UtcNow
         };
     }

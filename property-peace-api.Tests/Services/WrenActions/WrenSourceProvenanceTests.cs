@@ -297,13 +297,6 @@ public sealed class WrenSourceProvenanceTests
         SeedAuthority(db);
         var properties = new Mock<IPropertyRepository>(MockBehavior.Strict);
         var model = new Mock<IOpenAIService>(MockBehavior.Strict);
-        model.Setup(x => x.GenerateJsonAsync<WrenChatResponseDto>(
-                It.Is<string>(prompt => prompt.Contains("Match the user's conversational energy") &&
-                    prompt.Contains("Trusted data (bounded and role-authorized): {}")), 1800))
-            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new()
-            {
-                Content = "Hey, what's up? How can I help you today?"
-            }));
         var service = Service(db, properties.Object, model.Object);
 
         var result = await service.ChatAsync(OrganizationId, UserId,
@@ -315,7 +308,7 @@ public sealed class WrenSourceProvenanceTests
         result.Data.Metrics.Should().BeEmpty();
         result.Data.Items.Should().BeEmpty();
         properties.VerifyNoOtherCalls();
-        model.VerifyAll();
+        model.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -504,7 +497,7 @@ public sealed class WrenSourceProvenanceTests
         var before = DateTime.UtcNow;
 
         var result = await service.ChatAsync(OrganizationId, UserId,
-            new WrenChatRequestDto { ClientRequestId = "source-provenance-001", Message = "Give me a portfolio summary" });
+            new WrenChatRequestDto { ClientRequestId = "source-provenance-001", Message = "Describe my rental unit layouts" });
 
         result.Success.Should().BeTrue();
         result.Data!.Sources.Should().ContainSingle();
@@ -661,9 +654,10 @@ public sealed class WrenSourceProvenanceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Chat_UrgentMaintenance_ProvidesAuthorizedDetailsAndRechecksAccessOnRead(bool propertyScoped)
+    [InlineData(true, "Summarize urgent maintenance.")]
+    [InlineData(false, "Summarize urgent maintenance.")]
+    [InlineData(false, "Show high-priority maintenance.")]
+    public async Task Chat_UrgentMaintenance_ProvidesAuthorizedDetailsAndRechecksAccessOnRead(bool propertyScoped, string question)
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -722,7 +716,7 @@ public sealed class WrenSourceProvenanceTests
                 Items = [new() { Title = "WREN_MAINT_LABEL_1", Detail = "Kitchen sink leaking" }]
             }));
         var service = Service(db, Mock.Of<IPropertyRepository>(), model.Object);
-        var chat = new WrenChatRequestDto { ClientRequestId = "urgent-maintenance-details", Message = "Summarize urgent maintenance.",
+        var chat = new WrenChatRequestDto { ClientRequestId = "urgent-maintenance-details", Message = question,
             PropertyId = propertyScoped ? property.Id : null };
 
         var result = await service.ChatAsync(OrganizationId, UserId, chat);
@@ -1233,6 +1227,68 @@ public sealed class WrenSourceProvenanceTests
         result.Data.Content.Should().Contain("more than one");
     }
 
+    [Fact]
+    public async Task Chat_NamedPropertyView_ReturnsGroundedLeaseTenantAndRentDetails()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var property = new Property
+        {
+            Id = 411, OrganizationId = OrganizationId, LandlordId = UserId,
+            Name = "Shannon House Property", StreetAddress = "10 Main Street"
+        };
+        var unit = new Unit { Id = 412, PropertyId = property.Id, OrganizationId = OrganizationId, Name = "Unit 1" };
+        var lease = new Lease
+        {
+            Id = 413, OrganizationId = OrganizationId, UnitId = unit.Id, IsActive = true,
+            RentAmount = 1200m, RentFrequency = "monthly", StartDate = DateTime.UtcNow.Date.AddMonths(-2),
+            EndDate = DateTime.UtcNow.Date.AddMonths(10)
+        };
+        var tenant = new Tenant { Id = 414, OrganizationId = OrganizationId, UnitId = unit.Id, Firstname = "Jason", Lastname = "Bourne" };
+        db.AddRange(property, unit, lease, tenant, new TenantLease { LeaseId = lease.Id, TenantId = tenant.Id });
+        await db.SaveChangesAsync();
+        var collection = new Mock<IRentCollectionService>(MockBehavior.Strict);
+        collection.Setup(source => source.GetRentCollection(OrganizationId, property.Id, null, true, null))
+            .ReturnsAsync(ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new()
+            {
+                RentRecords = [new() { LeaseId = lease.Id, PropertyId = property.Id, RentDue = 2400m, OverdueAmount = 1200m }]
+            }));
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), Mock.Of<IOpenAIService>(MockBehavior.Strict),
+            rentCollection: collection.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "named-property-grounded-details", Message = "Tell me about Shannon House."
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Content.Should().ContainAll("Shannon House Property", "1 active lease", "$2,400 rent due", "Jason Bourne");
+        result.Data.Navigation!.Route.Should().Be($"/landlord/property/{property.Id}");
+        result.Data.Items.Should().Contain(item => item.Title == "Address" && item.Detail == "10 Main Street");
+        result.Data.Items.Should().Contain(item => item.Title == $"Lease #{lease.Id} · Unit 1" &&
+            item.Detail.Contains("Jason Bourne") && item.Value == "$1,200 /mo");
+        var history = await service.GetConversationAsync(OrganizationId, UserId, result.Data.ConversationId);
+        history.Data!.Messages.Single(item => item.Role == "assistant").Items.Should().Contain(item =>
+            item.Title == "Address" && item.Detail == "10 Main Street");
+    }
+
+    [Fact]
+    public async Task Chat_NamedPropertyRead_ClarifiesWhenThePropertyDoesNotExist()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), Mock.Of<IOpenAIService>(MockBehavior.Strict));
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "named-property-not-found", Message = "Tell me about 999 Nowhere Lane."
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Content.Should().Contain("couldn’t match that property");
+        result.Data.Navigation.Should().BeNull();
+    }
+
     [Theory]
     [InlineData("Show me lease #42", "/landlord/leases/42", false)]
     [InlineData("Open the page for lease #42", "/landlord/leases/42", true)]
@@ -1257,6 +1313,46 @@ public sealed class WrenSourceProvenanceTests
         result.Data!.Items.Should().Contain(item => item.Title == "Property" && item.Detail == "Shannon House");
         result.Data.Navigation?.Route.Should().Be(route);
         if (route != null) result.Data.Navigation!.Explicit.Should().Be(explicitNavigation);
+        leases.VerifyAll();
+    }
+
+    [Fact]
+    public async Task Chat_FocusedLease_IncludesRecordedDepositAndTenantDetails()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var property = new Property { Id = 421, OrganizationId = OrganizationId, LandlordId = UserId, Name = "Shannon House" };
+        var unit = new Unit { Id = 422, PropertyId = property.Id, OrganizationId = OrganizationId, Name = "Unit 1" };
+        var persistedLease = new Lease { Id = 423, OrganizationId = OrganizationId, UnitId = unit.Id, IsActive = true };
+        db.AddRange(property, unit, persistedLease,
+            new Deposit { LeaseId = persistedLease.Id, OrganizationId = OrganizationId, Amount = 110m, ReceivedDate = DateTime.UtcNow.Date });
+        await db.SaveChangesAsync();
+        var leases = new Mock<ILeaseRepository>(MockBehavior.Strict);
+        leases.Setup(repository => repository.GetLeaseById(423, OrganizationId, It.IsAny<CancellationToken>())).ReturnsAsync(new LoadLeaseDto
+        {
+            Id = 423, IsActive = true, PropertyName = "Shannon House", UnitName = "Unit 1", RentAmount = 1000m,
+            EndDate = new DateTime(2027, 11, 30),
+            Tenants = [new() { Firstname = "Jason", Lastname = "Bourne" }]
+        });
+        var service = Service(db, Mock.Of<IPropertyRepository>(MockBehavior.Strict), Mock.Of<IOpenAIService>(MockBehavior.Strict),
+            leases.Object);
+
+        var result = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "lease-deposit-details", Message = "What is the rent and deposit for lease 423?"
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Content.Should().ContainAll("lease #423", "$1,000", "$110");
+        result.Data!.Items.Should().Contain(item => item.Title == "Tenants" && item.Detail == "Jason Bourne");
+        result.Data.Items.Should().Contain(item => item.Title == "Deposit held" && item.Value == "$110.00");
+        var term = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "lease-direct-end-date", Message = "When does lease 423 end?",
+            ConversationId = result.Data.ConversationId
+        });
+        term.Data!.Content.Should().Be("Lease #423 ends on November 30, 2027.");
+        term.Data.Navigation.Should().BeNull();
         leases.VerifyAll();
     }
 

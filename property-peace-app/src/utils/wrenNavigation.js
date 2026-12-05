@@ -61,6 +61,7 @@ const parameterizedRoutePatterns = [
   /^\/landlord\/checklists\/property\/[1-9]\d*(?:\/unit\/[1-9]\d*)?\/checklist\/[1-9]\d*$/,
   /^\/landlord\/listings\?tab=applications&applicationId=[1-9]\d*$/,
   /^\/landlord\/leases\?(?:(?:view=(?:overdue|renewals|history|notStarted|active)|tab=agreements)&)?propertyId=[1-9]\d*$/,
+  /^\/landlord\/leases\?view=renewals&days=(?:0|[1-9]\d{0,2})(?:&propertyId=[1-9]\d*)?$/,
   /^\/landlord\/finances\?(?:tab=(?:payments|expenses)&)?propertyId=[1-9]\d*$/,
   /^\/landlord\/finances\?tab=expenses&expenseId=[1-9]\d*$/,
   /^\/landlord\/maintenances\?propertyId=[1-9]\d*$/

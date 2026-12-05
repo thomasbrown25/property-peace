@@ -221,13 +221,13 @@ public partial class AICopilotService
 
     private static OverdueRentReceipt? ReadOverdueRentReceipt(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json) || !json.Contains(OverdueRentReceiptKind, StringComparison.Ordinal)) return null;
+        if (string.IsNullOrWhiteSpace(json) || !json.Contains("overdue-rent-status-v", StringComparison.Ordinal)) return null;
         try
         {
             using var document = JsonDocument.Parse(json);
             var receipt = document.RootElement;
             if (receipt.ValueKind != JsonValueKind.Object || !receipt.TryGetProperty("_serverReceiptKind", out var kind) ||
-                kind.ValueKind != JsonValueKind.String || kind.GetString() != OverdueRentReceiptKind)
+                kind.ValueKind != JsonValueKind.String || kind.GetString() is not (OverdueRentReceiptKind or LegacyOverdueRentReceiptKind))
                 return null;
             var response = receipt.Deserialize<WrenChatResponseDto>();
             if (response == null || response.ActivityLabel != "Rent status" ||

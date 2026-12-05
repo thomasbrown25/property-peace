@@ -58,7 +58,7 @@ public sealed class WrenChatIdempotencyTests
                 Content = "Portfolio answer", ConversationTitle = "Portfolio overview", FollowUpQuestion = nextQuestion
             }));
         var service = Service(db, model.Object);
-        var request = new WrenChatRequestDto { ClientRequestId = "stable-chat-key-001", Message = "Could you give me a quick portfolio overview?" };
+        var request = new WrenChatRequestDto { ClientRequestId = "stable-chat-key-001", Message = "Describe my rental unit layouts" };
 
         var first = await service.ChatAsync(OrganizationId, UserId, request);
         var second = await service.ChatAsync(OrganizationId, UserId,
@@ -111,10 +111,10 @@ public sealed class WrenChatIdempotencyTests
         SeedAuthority(db);
         var service = Service(db, Model().Object);
         await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "stable-chat-key-002", Message = "portfolio overview" });
+            new() { ClientRequestId = "stable-chat-key-002", Message = "Describe my rental unit layouts" });
 
         var conflict = await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "stable-chat-key-002", Message = "maintenance overview" });
+            new() { ClientRequestId = "stable-chat-key-002", Message = "Describe my lease renewal options" });
 
         conflict.Success.Should().BeFalse();
         conflict.StatusCode.Should().Be(409);
@@ -125,6 +125,47 @@ public sealed class WrenChatIdempotencyTests
     }
 
     [Fact]
+    public async Task Chat_RepeatedNewChatQuestion_ReusesTheCurrentConversation()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var service = Service(db, Model().Object);
+
+        var first = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "repeat-chat-question-001", Message = "Describe my rental unit layouts" });
+        first.Success.Should().BeTrue();
+        first.Data!.ConversationReused.Should().BeFalse();
+        var originalConversationId = first.Data.ConversationId;
+        var repeated = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "repeat-chat-question-002", Message = "Describe my rental unit layouts" });
+
+        repeated.Success.Should().BeTrue();
+        repeated.Data!.ConversationReused.Should().BeTrue();
+        repeated.Data!.ConversationId.Should().Be(originalConversationId);
+        (await db.WrenConversations.CountAsync()).Should().Be(1);
+        (await db.WrenMessages.CountAsync()).Should().Be(4);
+    }
+
+    [Fact]
+    public async Task GetConversation_LegacyRedactedOrFailedAssistantReplies_AreMarkedForARetry()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var conversation = new WrenConversation { OrganizationId = OrganizationId, UserId = UserId, Title = "Rent status" };
+        db.WrenConversations.Add(conversation);
+        db.WrenMessages.AddRange(
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "[ADDRESS] $4,500" },
+            new WrenMessage { Conversation = conversation, Role = "assistant", Content = "I couldn't generate a complete answer right now. Your message was saved, and no property records were changed." });
+        await db.SaveChangesAsync();
+
+        var result = await Service(db, Mock.Of<IOpenAIService>()).GetConversationAsync(OrganizationId, UserId, conversation.Id);
+
+        result.Success.Should().BeTrue();
+        result.Data!.Messages.Should().OnlyContain(message =>
+            message.Content == "This older Wren answer may be incomplete or out of date. Ask the question again for a current answer.");
+    }
+
+    [Fact]
     public async Task Chat_PersistsAssistantResponseAndCompletedReceiptTogether()
     {
         await using var db = Db();
@@ -132,7 +173,7 @@ public sealed class WrenChatIdempotencyTests
         var service = Service(db, Model().Object);
 
         var result = await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "atomic-response-001", Message = "portfolio overview" });
+            new() { ClientRequestId = "atomic-response-001", Message = "Describe my rental unit layouts" });
 
         result.Success.Should().BeTrue();
         var assistant = await db.WrenMessages.AsNoTracking().SingleAsync(x => x.Role == "assistant");
@@ -211,16 +252,16 @@ public sealed class WrenChatIdempotencyTests
         var service = Service(db, Model().Object);
 
         var created = await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "property-chat-create", Message = "portfolio overview", PropertyId = propertyId });
+            new() { ClientRequestId = "property-chat-create", Message = "Describe my rental unit layouts", PropertyId = propertyId });
         created.Success.Should().BeTrue();
         var id = created.Data!.ConversationId;
 
         var otherProperty = await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "property-chat-create", Message = "portfolio overview", PropertyId = propertyId + 1 });
+            new() { ClientRequestId = "property-chat-create", Message = "Describe my rental unit layouts", PropertyId = propertyId + 1 });
         otherProperty.StatusCode.Should().Be(409);
 
         var continued = await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "property-chat-continue", Message = "portfolio overview", ConversationId = id });
+            new() { ClientRequestId = "property-chat-continue", Message = "Describe my rental unit layouts", ConversationId = id });
         continued.Success.Should().BeTrue();
         (await service.ListConversationsAsync(OrganizationId, UserId)).Data.Should()
             .ContainSingle(chat => chat.Id == id && chat.PropertyId == propertyId);
@@ -242,7 +283,7 @@ public sealed class WrenChatIdempotencyTests
         var service = Service(db, Mock.Of<IOpenAIService>());
 
         var result = await service.ChatAsync(OrganizationId, UserId,
-            new() { ClientRequestId = "property-chat-forbidden", Message = "portfolio overview", PropertyId = propertyId });
+            new() { ClientRequestId = "property-chat-forbidden", Message = "Describe my rental unit layouts", PropertyId = propertyId });
 
         result.StatusCode.Should().Be(404);
         db.WrenConversations.Should().BeEmpty();

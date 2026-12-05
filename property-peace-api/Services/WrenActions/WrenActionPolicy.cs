@@ -51,6 +51,7 @@ public static class WrenActionPolicy
             [WrenActionTypes.ReadUrgentMessages] = Enabled(WrenActionTypes.ReadUrgentMessages, WrenActionCategory.ReadOnly, OrganizationRole.Viewer),
             [WrenActionTypes.ReadTenantContacts] = Enabled(WrenActionTypes.ReadTenantContacts, WrenActionCategory.ReadOnly, OrganizationRole.Viewer),
             [WrenActionTypes.ReadVendors] = Enabled(WrenActionTypes.ReadVendors, WrenActionCategory.ReadOnly, OrganizationRole.Manager),
+            [WrenActionTypes.ReadFinances] = Enabled(WrenActionTypes.ReadFinances, WrenActionCategory.ReadOnly, OrganizationRole.Manager),
             [WrenActionTypes.CreateMaintenanceRequest] = Enabled(WrenActionTypes.CreateMaintenanceRequest, WrenActionCategory.ReversibleMutation,
                 OrganizationRole.Manager, OrganizationPermission.ManageMaintenance, confirmationRequired: true),
             [WrenActionTypes.EditMaintenanceRequest] = Enabled(WrenActionTypes.EditMaintenanceRequest, WrenActionCategory.ReversibleMutation,
