@@ -77,21 +77,21 @@ public partial class AICopilotService
                 new() { Label = "Applied to scheduled rent", Value = summary.CollectedThisMonth.ToString("0.00", CultureInfo.InvariantCulture), Money = true },
                 new() { Label = "Posted cash not applied", Value = postedCashNotApplied.ToString("0.00", CultureInfo.InvariantCulture), Money = true },
                 new() { Label = "Earlier cash applied", Value = earlierCashApplied.ToString("0.00", CultureInfo.InvariantCulture), Money = true }
-            ]
+            ],
+            DashboardReconciliation = new()
         };
 
-        var visibleSchedules = summary.ScheduledRentBreakdown
+        var scheduledRent = summary.ScheduledRentBreakdown
             .Where(row => row.CurrentRentRoll != 0m || row.ScheduledRent != 0m)
             .OrderByDescending(row => Math.Abs(row.ScheduledRent - row.CurrentRentRoll))
             .ThenBy(row => row.PropertyName, StringComparer.Ordinal).ThenBy(row => row.LeaseId)
-            .Take(WrenDataBoundary.MaxItems / 2)
             .ToList();
-        foreach (var scheduled in visibleSchedules)
+        foreach (var scheduled in scheduledRent)
         {
             var property = string.IsNullOrWhiteSpace(scheduled.UnitName)
                 ? scheduled.PropertyName : $"{scheduled.PropertyName} · {scheduled.UnitName}";
             var difference = scheduled.ScheduledRent - scheduled.CurrentRentRoll;
-            response.Items.Add(new()
+            response.DashboardReconciliation.ScheduledRent.Add(new()
             {
                 Title = property,
                 Detail = difference == 0m
@@ -103,11 +103,10 @@ public partial class AICopilotService
 
         foreach (var receipt in summary.CashReceiptBreakdown
                      .Where(row => row.Amount != row.AppliedToScheduledRent)
-                     .OrderBy(row => row.PaymentDate).ThenBy(row => row.PaymentId)
-                     .Take(Math.Max(0, WrenDataBoundary.MaxItems - response.Items.Count)))
+                     .OrderBy(row => row.PaymentDate).ThenBy(row => row.PaymentId))
         {
             var difference = receipt.Amount - receipt.AppliedToScheduledRent;
-            response.Items.Add(new()
+            response.DashboardReconciliation.CashReceipts.Add(new()
             {
                 Title = $"{receipt.PropertyName} · {receipt.Type} · {receipt.PaymentDate:MMM d}",
                 Detail = difference > 0m
@@ -117,7 +116,7 @@ public partial class AICopilotService
             });
         }
 
-        response.VoiceDisplayValues = visibleSchedules.Select(row => row.PropertyName)
+        response.VoiceDisplayValues = scheduledRent.Select(row => row.PropertyName)
             .Concat(summary.CashReceiptBreakdown.Where(row => row.Amount != row.AppliedToScheduledRent).Select(row => row.PropertyName))
             .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).ToArray();
         return response;

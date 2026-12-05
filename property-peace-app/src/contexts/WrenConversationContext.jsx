@@ -110,6 +110,19 @@ const mapConfirmation = (value) => {
   };
 };
 
+const mapDashboardRows = (value) => asArray(value).map((item) => ({
+  title: readField(item, 'title', 'Title'),
+  detail: readField(item, 'detail', 'Detail'),
+  value: readField(item, 'value', 'Value')
+})).filter((item) => hasWrenDisplayValue(item.title) || hasWrenDisplayValue(item.detail));
+
+const mapDashboardReconciliation = (value) => {
+  if (!value) return null;
+  const scheduledRent = mapDashboardRows(readField(value, 'scheduledRent', 'ScheduledRent'));
+  const cashReceipts = mapDashboardRows(readField(value, 'cashReceipts', 'CashReceipts'));
+  return scheduledRent.length || cashReceipts.length ? { scheduledRent, cashReceipts } : null;
+};
+
 const mapMessage = (value) => {
   const role = String(readField(value, 'role', 'Role') || 'assistant').toLowerCase();
   const content = readField(value, 'content', 'Content') || '';
@@ -138,6 +151,7 @@ const mapMessage = (value) => {
       : null,
     metrics: hasDetails ? metrics : [],
     items,
+    dashboardReconciliation: mapDashboardReconciliation(readField(value, 'dashboardReconciliation', 'DashboardReconciliation')),
     checklistPhoto: readChecklistPhoto(readField(value, 'checklistPhoto', 'ChecklistPhoto')),
     tenantMessageDraft: readField(value, 'tenantMessageDraft', 'TenantMessageDraft'),
     pendingConfirmation: mapConfirmation(readField(value, 'pendingConfirmation', 'PendingConfirmation')),
@@ -155,6 +169,7 @@ const mapChatResponse = (value) =>
     activityStatus: readField(value, 'activityStatus', 'ActivityStatus'),
     metrics: readField(value, 'metrics', 'Metrics'),
     items: readField(value, 'items', 'Items'),
+    dashboardReconciliation: readField(value, 'dashboardReconciliation', 'DashboardReconciliation'),
     checklistPhoto: readField(value, 'checklistPhoto', 'ChecklistPhoto'),
     tenantMessageDraft: readField(value, 'tenantMessageDraft', 'TenantMessageDraft'),
     pendingConfirmation: readField(value, 'pendingConfirmation', 'PendingConfirmation'),
@@ -207,6 +222,9 @@ export function WrenConversationProvider({ children }) {
   const propertyContextOverrideRef = useRef(null);
   const activePhotoMessageRef = useRef(null);
   const chatRequestAttemptRef = useRef(createWrenChatRequestAttempt());
+  // Explicit New chat actions must not be coalesced with a launcher prompt.
+  // Keep this through a failed retry, then clear it only after a fresh turn succeeds.
+  const forceNewConversationRef = useRef(false);
   const { user } = useAuth();
   const { currentOrganization, loading: organizationLoading } = useOrganization();
   const userId = user?.id ?? user?.Id ?? user?.email ?? user?.Email ?? null;
@@ -351,7 +369,7 @@ export function WrenConversationProvider({ children }) {
   const selectedScopeLabel = hasResponseScope
     ? responseScopePropertyId == null ? 'All properties' : responseScopeLabel || 'Selected property'
     : activePropertyId == null ? 'All properties' : propertyLabel || 'Selected property';
-  const clearConversation = ({ id = null, propertyId = null } = {}) => {
+  const clearConversation = ({ id = null, propertyId = null, forceNewConversation = false } = {}) => {
     voice.end();
     setChecklistCamera(null);
     propertyChoiceRef.current = null;
@@ -362,6 +380,7 @@ export function WrenConversationProvider({ children }) {
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     chatRequestAttemptRef.current.reset();
+    forceNewConversationRef.current = forceNewConversation;
     setMessages([]);
     setInput('');
     setThinking(false);
@@ -379,11 +398,12 @@ export function WrenConversationProvider({ children }) {
 
   const startNewConversation = (propertyId = null) => {
     if (isFullPage) {
+      forceNewConversationRef.current = true;
       const propertyQuery = propertyId == null ? '' : `&propertyId=${encodeURIComponent(propertyId)}`;
       navigate(`/landlord/ai-center?new=1${propertyQuery}`, { replace: selectedConversationId == null });
       return;
     }
-    clearConversation({ propertyId });
+    clearConversation({ propertyId, forceNewConversation: true });
     const greeting = getWrenNewChatGreeting(user);
     setMessages([{ id: `assistant-greeting-${selectionVersionRef.current}`, role: 'assistant', content: greeting }]);
     voice.speakGreeting(greeting);
@@ -483,7 +503,7 @@ export function WrenConversationProvider({ children }) {
     if (!aiRuntimeReady || !routeSelectionPending) return;
     setAppliedSelectionKey(routeSelectionKey);
     if (requestedConversationId != null && String(conversationIdRef.current) === requestedConversationId) return;
-    if (startsNewChat) clearConversation({ propertyId: requestedPropertyId });
+    if (startsNewChat) clearConversation({ propertyId: requestedPropertyId, forceNewConversation: true });
     else void handleSelectConversation(requestedConversationId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiRuntimeReady, routeSelectionKey, routeSelectionPending, startsNewChat, requestedPropertyId, requestedConversationId]);
@@ -566,7 +586,8 @@ export function WrenConversationProvider({ children }) {
       message: prompt,
       conversationId,
       scopeKey: JSON.stringify([aiScope.scopeKey, selectedPropertyId, contextPropertyId, confirmedContextPropertyId,
-        propertyContextChoiceMessageId, pageMaintenanceRequestId, pageChecklistId, pageLeaseId, pageListingId, pageHandoffId])
+        propertyContextChoiceMessageId, pageMaintenanceRequestId, pageChecklistId, pageLeaseId, pageListingId, pageHandoffId,
+        conversationId == null && forceNewConversationRef.current])
     });
     const optimisticId = `user-${Date.now()}`;
     const assistantPlaceholderId = `assistant-stream-${Date.now()}`;
@@ -588,6 +609,7 @@ export function WrenConversationProvider({ children }) {
     let voiceReply = null;
     try {
       await aiFollowUpAPI.streamChat(prompt, conversationId, requestAttempt.clientRequestId, {
+        forceNewConversation: conversationId == null && forceNewConversationRef.current,
         propertyId: conversationId == null ? selectedPropertyId : null,
         contextPropertyId,
         confirmedContextPropertyId,
@@ -629,6 +651,7 @@ export function WrenConversationProvider({ children }) {
       if (!completedResponse) throw new Error('Wren AI could not complete this request. Please try again.');
       const response = completedResponse;
       chatRequestAttemptRef.current.succeed(requestAttempt);
+      forceNewConversationRef.current = false;
       const serverConversationId = readField(response, 'conversationId', 'ConversationId');
       const title = readField(response, 'conversationTitle', 'ConversationTitle') || conversationTitle || 'Untitled conversation';
       const userMessageId = readField(response, 'userMessageId', 'UserMessageId');
@@ -887,6 +910,7 @@ export function WrenConversationProvider({ children }) {
   return (
     <WrenConversationContext.Provider value={{
       aiRuntimeReady, wrenReadiness, summaryLoading, summaryError, dataReady, contextCounts,
+      selectedConversationId,
       messages, input, thinking, voice, voiceActive, chatSendBlocked, chatArchived, conversationLoading, conversationError, handleChecklistPhotoUpload,
       checklistCamera, requestChecklistCamera, requestChecklistCameraCapture, closeChecklistCamera,
       availableProperties, activePropertyId, propertyLabel, responseScopePropertyId, hasResponseScope, selectedScopeLabel, showFollowUpReplies,

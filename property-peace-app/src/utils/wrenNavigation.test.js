@@ -129,12 +129,16 @@ test('renewal navigation preserves the requested day window and optional propert
   assert.equal(safeWrenNavigationRoute('/landlord/leases?view=overdue&days=60'), null);
 });
 
-test('popup opens a requested record while full-page Wren requires an explicit page command', () => {
+test('AI Center keeps replies inline even when they include a property or renewal link', () => {
   const showRequest = { route: '/landlord/maintenance/42', explicit: false };
   assert.equal(resolveWrenAutoNavigation(showRequest, false), showRequest.route);
   assert.equal(resolveWrenAutoNavigation(showRequest, true), null);
   assert.equal(resolveWrenAutoNavigation({ ...showRequest, explicit: 'false' }, true), null);
-  assert.equal(resolveWrenAutoNavigation({ ...showRequest, explicit: true }, true), showRequest.route);
+  assert.equal(resolveWrenAutoNavigation({ ...showRequest, explicit: true }, true), null);
+  const renewals = { route: '/landlord/leases?view=renewals&days=60', explicit: true };
+  assert.equal(resolveWrenAutoNavigation(renewals, true), null);
+  assert.equal(mapWrenNavigation(renewals).route, renewals.route);
+  assert.equal(resolveWrenAutoNavigation({ route: '/landlord/property/131', explicit: true }, true), null);
 });
 
 test('Wren navigation retains an explicit fresh-route flag only for safe routes', () => {

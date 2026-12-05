@@ -68,6 +68,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                 return ServiceResponse<WrenChatResponseDto>.CreateError("A message is required.");
             if (request.Message.Length > 8000)
                 return ServiceResponse<WrenChatResponseDto>.CreateError("The message is too long.");
+            if (request.ForceNewConversation && request.ConversationId.HasValue)
+                return ServiceResponse<WrenChatResponseDto>.CreateError("To start a new chat, leave the conversation ID blank.", statusCode: 400);
 
             // Raw input is retained only on this stack frame for local matching. Organization-sensitive
             // values are loaded after authorization and before input can be persisted or sent to a model.
@@ -161,7 +163,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                         ServiceResponse<WrenChatResponseDto>.CreateError("Property not found.", statusCode: 404),
                         "rejected", "not_found", cancellationToken);
 
-                if (conversation == null && inputRedaction.RedactionCount == 0 && !WriteCapabilityRequest.IsMatch(rawInput) &&
+                if (conversation == null && !request.ForceNewConversation && inputRedaction.RedactionCount == 0 && !WriteCapabilityRequest.IsMatch(rawInput) &&
                     !Regex.IsMatch(rawInput, @"\b(?:draft|write|send|assign|schedule|remind)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 {
                     // Opening the launcher starts a new client-side draft, so a repeated quick
@@ -322,9 +324,12 @@ namespace brownstone_hub_api.Services.AICopilotService
                 }
                 var maintenanceRead = !isStandaloneGreeting &&
                     (hasMaintenanceReference || hasMaintenanceSubject || casualMaintenanceListQuestion || currentMaintenanceQuestion || wantsMaintenanceView || urgentMaintenanceRead);
-                var asksForOverdueRent = IsOverdueRentStatusRequest(safeInput) ||
-                    (!switchedProperty && ReadOverdueRentReceipt(lastAssistant?.ResponseJson) != null &&
-                        OverdueRentLocationFollowUp.IsMatch(rawInput));
+                var lastReplyJson = lastAssistant?.ResponseJson;
+                var overdueLocationFollowUp = !switchedProperty && OverdueRentLocationFollowUp.IsMatch(rawInput) &&
+                    (ReadOverdueRentReceipt(lastReplyJson) != null ||
+                     ReadPortfolioPropertyIds(lastReplyJson) != null &&
+                     ReadResponseMetadata(lastReplyJson)?.Sources.Any(source => source.Kind == RentCollectionSourceKind) == true);
+                var asksForOverdueRent = IsOverdueRentStatusRequest(safeInput) || overdueLocationFollowUp;
                 var asksForRentCollectionStatus = IsRentCollectionStatusRequest(safeInput);
                 var dashboardRead = IsDashboardReadQuestion(rawInput);
                 var portfolioRead = MatchPortfolioRead(rawInput);
@@ -458,7 +463,7 @@ namespace brownstone_hub_api.Services.AICopilotService
 
                 if (await TryBuildTenantMessageDraftAsync(organizationId, userId, currentPropertyContext ?? propertyId, conversation.PropertyId,
                     propertyContextDiffersFromPage ? null : request.ContextLeaseId, rawInput, previousTenantMessageDraft,
-                    cancellationToken) is { } tenantMessageDraft)
+                    request.ClientTimeZone, cancellationToken) is { } tenantMessageDraft)
                     return await PersistAssistantResponseAsync(operation, conversation, userMessage, tenantMessageDraft.Response, isFirstTurn,
                         cancellationToken, sensitiveValues, tenantMessageDraft.Response.Sources, tenantMessageDraft.DisplayValues,
                         propertyFocus: tenantMessageDraft.Draft is { PropertyId: > 0 } draftScope ? new PropertyFocus(draftScope.PropertyId) : null,
@@ -638,7 +643,13 @@ namespace brownstone_hub_api.Services.AICopilotService
                         isFirstTurn, cancellationToken, sensitiveValues, tenants.Sources, tenants.AllowedDisplayValues);
                 }
 
-                if (!maintenanceRead && !statusUpdate.Success &&
+                if (overdueLocationFollowUp)
+                    return await AnswerOverdueRentAsync(operation, conversation, userMessage, organizationId, userId,
+                        propertyId, currentPropertyContext, rawInput, recentRentStatus?.PropertyId,
+                        false, false, isFirstTurn, sensitiveValues, cancellationToken);
+
+                var depositBreakdown = ContainsDepositQuestion(rawInput) && HasDepositBreakdownRequest(rawInput);
+                if (!maintenanceRead && !statusUpdate.Success && !depositBreakdown &&
                     await TryResolveContextualRecordViewWithDraftAsync(conversation, currentPropertyContext, rawInput, previousContextualRecordDraft,
                         cancellationToken, propertyContextDiffersFromPage ? null : request.ContextListingId,
                         propertyContextDiffersFromPage ? null : request.ContextLeaseId) is { } contextualRecord)
@@ -646,7 +657,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                         cancellationToken, sensitiveValues, contextualRecord.Response.Sources, contextualRecord.Response.VoiceDisplayValues,
                         serverNavigation: contextualRecord.Response.Navigation, contextualRecordDraft: contextualRecord.Draft);
 
-                if (!maintenanceRead && !statusUpdate.Success &&
+                if (!maintenanceRead && !statusUpdate.Success && !depositBreakdown &&
                     (await TryReadWorkspaceAsync(conversation, currentPropertyContext, rawInput, cancellationToken) ??
                      await TryReadNamedPropertyAsync(organizationId, userId, propertyId, currentPropertyContext, rawInput, cancellationToken) ??
                      await TryResolveLandlordViewAsync(conversation, currentPropertyContext, rawInput, cancellationToken)) is { } view)
@@ -1569,6 +1580,12 @@ namespace brownstone_hub_api.Services.AICopilotService
                 withListing["contextListingId"] = listingId;
                 canonical = withListing.ToJsonString();
             }
+            if (request.ForceNewConversation)
+            {
+                var newConversation = System.Text.Json.Nodes.JsonNode.Parse(canonical)!.AsObject();
+                newConversation["forceNewConversation"] = true;
+                canonical = newConversation.ToJsonString();
+            }
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
         }
 
@@ -1685,6 +1702,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             response.Navigation = serverNavigation;
             response.PropertyContextChoice = serverPropertyContextChoice;
             response.RecordPaymentPreview = serverRecordPaymentPreview;
+            if (serverReceiptKind != DashboardReadReceiptKind) response.DashboardReconciliation = null;
             response.TenantMessageDraft = null;
             if (tenantMessageDraft is { Message.Length: > 0 })
             {
@@ -2142,9 +2160,8 @@ namespace brownstone_hub_api.Services.AICopilotService
                 {
                     Lease = lease,
                     Tenant = tenant,
-                    Name = string.IsNullOrWhiteSpace($"{tenant.Firstname} {tenant.Lastname}".Trim())
-                        ? "Tenant record"
-                        : $"{tenant.Firstname} {tenant.Lastname}".Trim()
+                    Name = JoinTenantMessageName(tenant.Firstname, tenant.Lastname) is { Length: > 0 } name
+                        ? name : "Tenant record"
                 }))
                 .GroupBy(row => new { row.Lease.LeaseId, TenantId = row.Tenant.Id })
                 .Select(group => group.First())
@@ -2249,7 +2266,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 allowedDisplayValues.Add(propertyName);
                 if (includeTenantNames)
                 {
-                    var tenantNames = row.Tenants.Select(tenant => $"{tenant.Firstname} {tenant.Lastname}".Trim())
+                    var tenantNames = row.Tenants.Select(tenant => JoinTenantMessageName(tenant.Firstname, tenant.Lastname))
                         .Where(name => name.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     allowedDisplayValues.AddRange(tenantNames);
                     visibleTenantNames.UnionWith(tenantNames);

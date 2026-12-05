@@ -219,6 +219,14 @@ public static class WrenDataBoundary
             Detail = Safe(item.Detail, MaxItemDetailLength),
             Value = item.Value == null ? null : Safe(item.Value, MaxItemValueLength)
         }).ToList();
+        if (response.DashboardReconciliation != null)
+        {
+            response.DashboardReconciliation = new WrenDashboardReconciliationDto
+            {
+                ScheduledRent = SanitizeDashboardRows(response.DashboardReconciliation.ScheduledRent, Safe),
+                CashReceipts = SanitizeDashboardRows(response.DashboardReconciliation.CashReceipts, Safe)
+            };
+        }
         response.Sources = (response.Sources ?? [])
             .Where(source => source != null && SourceRoutes.TryGetValue(source.Kind ?? string.Empty, out var route) &&
                 string.Equals(route, source.WorkflowRoute, StringComparison.Ordinal))
@@ -248,6 +256,15 @@ public static class WrenDataBoundary
 
         return new WrenRedactionResult(response.Content, total, ProfileName(WrenRedactionProfile.GeneratedOutput), truncated);
     }
+
+    private static List<WrenResultItemDto> SanitizeDashboardRows(IEnumerable<WrenResultItemDto>? rows,
+        Func<string?, int, string> safe) =>
+        (rows ?? []).Select(item => new WrenResultItemDto
+        {
+            Title = safe(item.Title, MaxItemTitleLength),
+            Detail = safe(item.Detail, MaxItemDetailLength),
+            Value = item.Value == null ? null : safe(item.Value, MaxItemValueLength)
+        }).ToList();
 
     private static Regex Rx(string pattern, RegexOptions options = RegexOptions.None) => new(pattern,
         RegexOptions.Compiled | RegexOptions.CultureInvariant | options, RegexTimeout);

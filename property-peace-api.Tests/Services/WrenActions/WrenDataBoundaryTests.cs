@@ -123,7 +123,18 @@ public sealed class WrenDataBoundaryTests
             {
                 Title = new string('t', 500), Detail = $"tenant@example.com {new string('d', 2_000)}",
                 Value = new string('v', 500)
-            }).ToList()
+            }).ToList(),
+            DashboardReconciliation = new()
+            {
+                ScheduledRent = Enumerable.Range(0, 20).Select(_ => new WrenResultItemDto
+                {
+                    Title = "Jane Q Doe", Detail = "742 Evergreen Terrace", Value = new string('v', 500)
+                }).ToList(),
+                CashReceipts = Enumerable.Range(0, 20).Select(_ => new WrenResultItemDto
+                {
+                    Title = new string('t', 500), Detail = "tenant@example.com", Value = new string('v', 500)
+                }).ToList()
+            }
         };
 
         var result = WrenDataBoundary.SanitizeResponse(response,
@@ -143,6 +154,12 @@ public sealed class WrenDataBoundaryTests
         response.Items.Should().OnlyContain(x => x.Title.Length <= WrenDataBoundary.MaxItemTitleLength &&
             x.Detail.Length <= WrenDataBoundary.MaxItemDetailLength &&
             (x.Value == null || x.Value.Length <= WrenDataBoundary.MaxItemValueLength));
+        response.DashboardReconciliation!.ScheduledRent.Should().HaveCount(20);
+        response.DashboardReconciliation.CashReceipts.Should().HaveCount(20);
+        response.DashboardReconciliation.ScheduledRent.Should().OnlyContain(x => x.Title.Contains("[PERSON]") &&
+            x.Detail.Contains("[ADDRESS]") && x.Value!.Length <= WrenDataBoundary.MaxItemValueLength);
+        response.DashboardReconciliation.CashReceipts.Should().OnlyContain(x => x.Detail.Contains("[EMAIL]") &&
+            x.Title.Length <= WrenDataBoundary.MaxItemTitleLength && x.Value!.Length <= WrenDataBoundary.MaxItemValueLength);
         result.RedactionCount.Should().BeGreaterThan(0);
     }
 

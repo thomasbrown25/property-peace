@@ -83,7 +83,5 @@ export const mapWrenNavigation = (value) => {
   return route ? { route, explicit: readField(value, 'explicit', 'Explicit') === true } : null;
 };
 
-export const resolveWrenAutoNavigation = (value, isFullPage) => {
-  const navigation = mapWrenNavigation(value);
-  return navigation && (!isFullPage || navigation.explicit) ? navigation.route : null;
-};
+export const resolveWrenAutoNavigation = (value, isFullPage) =>
+  isFullPage ? null : mapWrenNavigation(value)?.route ?? null;

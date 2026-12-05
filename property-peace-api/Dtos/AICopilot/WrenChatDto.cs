@@ -4,6 +4,8 @@ namespace brownstone_hub_api.Dtos.AICopilot
     {
         public string ClientRequestId { get; set; } = string.Empty;
         public long? ConversationId { get; set; }
+        /// <summary>Creates a distinct conversation for an explicit New chat action.</summary>
+        public bool ForceNewConversation { get; set; }
         public long? PropertyId { get; set; }
         public long? ContextPropertyId { get; set; }
         public long? ConfirmedContextPropertyId { get; set; }
@@ -50,6 +52,11 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string? ActivityStatus { get; set; }
         public List<WrenMetricDto> Metrics { get; set; } = [];
         public List<WrenResultItemDto> Items { get; set; } = [];
+        /// <summary>
+        /// Deterministic dashboard reconciliation rows. These are separate from the general
+        /// result-item budget so both sides of the collection bridge remain complete.
+        /// </summary>
+        public WrenDashboardReconciliationDto? DashboardReconciliation { get; set; }
         public List<WrenSourceDto> Sources { get; set; } = [];
         public WrenNavigationDto? Navigation { get; set; }
         public WrenPropertyContextChoiceDto? PropertyContextChoice { get; set; }
@@ -90,6 +97,12 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string Title { get; set; } = string.Empty;
         public string Detail { get; set; } = string.Empty;
         public string? Value { get; set; }
+    }
+
+    public class WrenDashboardReconciliationDto
+    {
+        public List<WrenResultItemDto> ScheduledRent { get; set; } = [];
+        public List<WrenResultItemDto> CashReceipts { get; set; } = [];
     }
 
     public class WrenSourceDto
@@ -138,6 +151,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
         public string? ActivityStatus { get; set; }
         public List<WrenMetricDto> Metrics { get; set; } = [];
         public List<WrenResultItemDto> Items { get; set; } = [];
+        public WrenDashboardReconciliationDto? DashboardReconciliation { get; set; }
         public List<WrenSourceDto> Sources { get; set; } = [];
         public WrenPendingConfirmationDto? PendingConfirmation { get; set; }
         public WrenChecklistPhotoDto? ChecklistPhoto { get; set; }

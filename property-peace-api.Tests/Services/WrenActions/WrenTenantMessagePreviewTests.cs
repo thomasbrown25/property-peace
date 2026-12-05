@@ -45,10 +45,11 @@ public sealed class WrenTenantMessagePreviewTests
     }
 
     [Theory]
-    [InlineData("Draft an email to Casey Example about the overdue rent at Edgemont.")]
-    [InlineData("Write an email to Casey Example asking him to pay the $1,200 overdue rent for Edgemont.")]
-    [InlineData("Write an email to Casey Example asking him to pay the $50 overdue rent for Edgemont.")]
-    public async Task NamedTenantOverdueEmailUsesVerifiedRentFactsAndStaysADraft(string request)
+    [InlineData("Draft an email to Casey Example about the overdue rent at Edgemont.", false)]
+    [InlineData("Draft an email to Casey Example asking him to pay the $1,200 overdue rent for Edgemont.", true)]
+    [InlineData("Write an email to Casey Example asking him to pay the $1,200 overdue rent for Edgemont.", true)]
+    [InlineData("Write an email to Casey Example asking him to pay the $50 overdue rent for Edgemont.", true)]
+    public async Task NamedTenantOverdueEmailUsesVerifiedRentFactsAndStaysADraft(string request, bool requestsPayment)
     {
         await using var fixture = new Fixture();
         fixture.OverdueAmount = 1200m;
@@ -60,6 +61,13 @@ public sealed class WrenTenantMessagePreviewTests
         Assert.StartsWith("Hello Casey,", draft.TenantMessageDraft?.Message);
         Assert.Contains("$1,200 in overdue rent shown on your lease at Edgemont", draft.TenantMessageDraft?.Message);
         Assert.DoesNotContain("$50", draft.TenantMessageDraft?.Message);
+        if (requestsPayment)
+        {
+            var deadline = DateTime.UtcNow.Date.AddDays(7).ToString("MMMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains($"I’m requesting payment of $1,200 by {deadline}.", draft.TenantMessageDraft?.Message);
+        }
+        else
+            Assert.DoesNotContain("I’m requesting payment", draft.TenantMessageDraft?.Message);
         Assert.Contains("Draft only. Nothing was sent.", draft.Content);
         Assert.Null(draft.PendingConfirmation);
         fixture.Sender.VerifyNoOtherCalls();
@@ -351,7 +359,7 @@ public sealed class WrenTenantMessagePreviewTests
             {
                 ClientRequestId = $"tenant-preview-{Guid.NewGuid():N}",
                 ConversationId = conversationId, PropertyId = conversationId is null && pinProperty ? 301 : null,
-                ContextPropertyId = contextPropertyId, ContextLeaseId = contextLeaseId, Message = message
+                ContextPropertyId = contextPropertyId, ContextLeaseId = contextLeaseId, ClientTimeZone = "Etc/UTC", Message = message
             });
             Assert.True(result.Success, result.Message);
             return Assert.IsType<WrenChatResponseDto>(result.Data);

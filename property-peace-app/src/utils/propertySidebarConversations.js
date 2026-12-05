@@ -6,6 +6,12 @@ export const getConversationId = (conversation) => readField(conversation, 'id',
 
 export const getConversationTitle = (conversation) => readField(conversation, 'title', 'Title') || 'Untitled conversation';
 
+export function getWorkspaceConversations(conversations = []) {
+  return sortWrenConversationsMostRecentFirst(
+    conversations.filter((conversation) => !readField(conversation, 'isArchived', 'IsArchived'))
+  );
+}
+
 export function getGeneralConversations(conversations = []) {
   return sortWrenConversationsMostRecentFirst(
     conversations.filter((conversation) => {
@@ -24,4 +30,12 @@ export function getPropertyConversations(conversations = [], propertyId) {
       return !archived && conversationPropertyId != null && String(conversationPropertyId) === String(propertyId);
     })
   );
+}
+
+export function getCollapsedConversations(conversations = [], limit, selectedConversationId = null) {
+  const visible = conversations.slice(0, limit);
+  if (selectedConversationId == null || visible.some((conversation) =>
+    String(getConversationId(conversation)) === String(selectedConversationId))) return visible;
+  const selected = conversations.find((conversation) => String(getConversationId(conversation)) === String(selectedConversationId));
+  return selected && visible.length > 0 ? [...visible.slice(0, -1), selected] : visible;
 }

@@ -22,6 +22,7 @@ test('chat and streaming requests include the caller-owned clientRequestId', asy
   const streamOptions = { signal: 'signal' };
   await api.streamChat('Rent status', 42, 'request-stream-1', streamOptions);
   await api.streamChat('Rent status', null, 'request-property-1', { ...streamOptions, propertyId: '8' });
+  await api.streamChat('Rent status', null, 'request-fresh-1', { ...streamOptions, forceNewConversation: true });
 
   assert.deepEqual(calls, [
     {
@@ -39,6 +40,12 @@ test('chat and streaming requests include the caller-owned clientRequestId', asy
       kind: 'stream',
       url: '/api/ai-copilot/chat/stream',
       body: { message: 'Rent status', clientRequestId: 'request-property-1', propertyId: '8' },
+      options: streamOptions
+    },
+    {
+      kind: 'stream',
+      url: '/api/ai-copilot/chat/stream',
+      body: { message: 'Rent status', clientRequestId: 'request-fresh-1', forceNewConversation: true },
       options: streamOptions
     }
   ]);

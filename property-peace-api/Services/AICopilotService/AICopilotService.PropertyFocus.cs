@@ -29,8 +29,16 @@ public partial class AICopilotService
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex RelativeReportLocation = new(@"\b(?:here|(?:at|in|for|from)\s+(?:there|it|this\s+one|that\s+one))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private const string ScopeCommandPrefix = @"^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?";
+    private const string PortfolioScopeTarget = @"(?:all\s+(?:(?:my|our|the)\s+)?properties|(?:(?:my|our|the)\s+)?(?:(?:whole|entire|full)\s+)?portfolio(?:\s+scope)?|portfolio[-\s]wide(?:\s+scope)?)";
     private static readonly Regex ExplicitPropertyScopeSwitch = new(
-        @"^\s*(?:switch|change)\s+(?:(?:(?:my|our|this|the)\s+)?(?:chat\s+scope|property\s+scope|chat|property|properties|scope)\s+)?to\s+(?<target>.+?)\s*[.!?]*\s*$|^\s*(?:use|select)\s+(?:the\s+)?(?:property|scope)\s+(?<target>.+?)\s*[.!?]*\s*$",
+        ScopeCommandPrefix + @"(?:(?:switch|change)\s+(?:(?:(?:my|our|this|the)\s+)?(?:chat(?:['’]s)?\s+scope|property\s+scope|chat|property|properties|scope|me|us)\s+)?(?:back\s+)?to\s+|(?:use|select)\s+(?:the\s+)?(?:property|scope)\s+)(?<target>.+?)\s*[.!?]*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex ResetPropertyScope = new(
+        ScopeCommandPrefix + $@"(?:(?:reset|clear|unpin)\s+(?:(?:my|our|this|the)\s+)?(?:(?:chat(?:['’]s)?|property)\s+)?scope|(?:go\s+back\s+to|return\s+to)\s+{PortfolioScopeTarget})\s*[.!?]*\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex PortfolioScopeSelection = new(
+        $@"^{PortfolioScopeTarget}(?:\s+(?:only|again|now|please))*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex PropertyScopeId = new(@"^property\s+#?(?<id>[1-9][0-9]*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -45,13 +53,13 @@ public partial class AICopilotService
     private async Task<(PropertyScopeSwitch? Switch, string? Error)> TryReadExplicitPropertyScopeSwitchAsync(
         WrenConversation conversation, string input, CancellationToken cancellationToken)
     {
+        if (ResetPropertyScope.IsMatch(input)) return (new PropertyScopeSwitch(null, "All properties"), null);
         var command = ExplicitPropertyScopeSwitch.Match(input);
         if (!command.Success) return (null, null);
 
         var target = command.Groups["target"].Value.Trim();
         if (target.EndsWith(" only", StringComparison.OrdinalIgnoreCase)) target = target[..^5].TrimEnd();
-        if (NormalizeForMatch(target) is "allproperties" or "allmyproperties" or "allourproperties" or "alltheproperties" or
-            "portfolio" or "theportfolio" or "myportfolio" or "ourportfolio" or "wholeportfolio" or "entireportfolio")
+        if (PortfolioScopeSelection.IsMatch(target))
             return (new PropertyScopeSwitch(null, "All properties"), null);
 
         var explicitId = PropertyScopeId.Match(target);

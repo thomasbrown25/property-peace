@@ -63,9 +63,79 @@ public sealed class WrenPortfolioReadTests
         if (prompt.StartsWith("Show leases expiring", StringComparison.Ordinal))
             response.Navigation!.Route.Should().Be("/landlord/leases?view=renewals&days=60");
         if (prompt == "Which tenants have not paid?")
+        {
             response.Items.Should().ContainSingle(row => row.Detail.Contains("Devon Example") && row.Value == "$1,200")
                 .And.Contain(row => row.Detail.Contains("No tenant name on file") && row.Value == "$4,500")
                 .And.Contain(row => row.Detail.Contains("No tenant name on file") && row.Value == "$500");
+            response.Content.Should().Contain("Devon Example").And.NotContain("Devon  Example");
+        }
+    }
+
+    [Fact]
+    public async Task Chat_UrgentMaintenanceQuickQuestionUsesTheDisplayedPortfolioScope()
+    {
+        await using var db = await SeedPortfolioAsync();
+        var service = CreateService(db);
+        var property = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "maintenance-quick-property", Message = "Tell me about Sample QA House."
+        });
+        property.Success.Should().BeTrue(property.Message);
+        property.Data!.ResponseScope!.PropertyId.Should().Be(517);
+        property.Data.ConversationPropertyId.Should().BeNull();
+
+        var quickQuestion = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "maintenance-quick-summary", ConversationId = property.Data.ConversationId,
+            ContextPropertyId = 517, Message = "Summarize urgent maintenance."
+        });
+        var freeText = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "maintenance-free-text", ConversationId = property.Data.ConversationId,
+            Message = "What urgent maintenance needs my attention?"
+        });
+
+        quickQuestion.Success.Should().BeTrue(quickQuestion.Message);
+        quickQuestion.Data!.Content.Should().ContainAll("2 urgent maintenance requests", "MR-93", "MR-95", "Burst pipe");
+        quickQuestion.Data.ResponseScope.Should().NotBeNull();
+        quickQuestion.Data.ResponseScope!.PropertyId.Should().BeNull();
+        freeText.Data!.Content.Should().Be(quickQuestion.Data.Content);
+
+        var scoped = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "maintenance-pinned-summary", PropertyId = 517, Message = "Summarize urgent maintenance."
+        });
+        scoped.Data!.ResponseScope!.PropertyId.Should().Be(517);
+        scoped.Data.Content.Should().Contain("no urgent maintenance requests").And.NotContain("MR-93");
+    }
+
+    [Theory]
+    [InlineData("Switch back to all properties.")]
+    [InlineData("Please switch my scope back to my whole portfolio.")]
+    [InlineData("Reset this chat's scope.")]
+    public async Task Chat_SwitchesBackToThePortfolioWithinTheSameChat(string command)
+    {
+        await using var db = await SeedPortfolioAsync();
+        var service = CreateService(db);
+        var pinned = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "return-to-portfolio-start", Message = "Switch my scope to Willow House only."
+        });
+        pinned.Data!.ConversationPropertyId.Should().Be(516);
+        var switched = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "return-to-portfolio-switch", ConversationId = pinned.Data.ConversationId, Message = command
+        });
+
+        switched.Data!.ConversationId.Should().Be(pinned.Data.ConversationId);
+        switched.Data.ConversationPropertyId.Should().BeNull();
+        switched.Data.Content.Should().Be("This chat now uses all your properties.");
+        var overdue = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "return-to-portfolio-overdue", ConversationId = pinned.Data.ConversationId,
+            Message = "How much rent is overdue?"
+        });
+        overdue.Data!.Content.Should().ContainAll("Across all your properties", "$6,200");
     }
 
     [Fact]
@@ -309,7 +379,7 @@ public sealed class WrenPortfolioReadTests
             new() { LeaseId = 243, PropertyId = 512, PropertyName = "2052 Demo Arbors Dr", OverdueAmount = 4500, RentDueIsOverdue = true },
             new() { LeaseId = 245, PropertyId = 514, PropertyName = "798 Fixture Maple Street", OverdueAmount = 500, RentDueIsOverdue = true },
             new() { LeaseId = 136, PropertyId = 516, PropertyName = "Willow House", OverdueAmount = 1200, RentDueIsOverdue = true,
-                Tenants = [new() { Firstname = "Devon", Lastname = "Example" }] }
+                Tenants = [new() { Firstname = " Devon ", Lastname = " Example " }] }
         };
         var rent = new Mock<IRentCollectionService>(MockBehavior.Strict);
         rent.Setup(service => service.GetRentCollection(OrganizationId, null, null, true, null))

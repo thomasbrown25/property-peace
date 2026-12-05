@@ -20,7 +20,7 @@ public partial class AICopilotService
         @"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:draft|write)\s+(?:(?:a|an)\s+)?(?:message|note|e-?mail)\s+to\s+(?:the\s+)?tenant\s+(?:at|in|for)\s+(?<property>.+?)\s+(?:about|regarding)\s+(?:(?:the|their)\s+)?(?:overdue|past[- ]due|unpaid)\s+rent\b",
         TenantDraftPatternOptions);
     private static readonly Regex NamedOverdueTenantEmailDraft = new(
-        $@"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:draft|write)\s+(?:(?:a|an)\s+)?(?:message|note|e-?mail)\s+to\s+(?<recipient>{TenantNamePattern})\s+(?:(?:about|regarding)\s+(?:(?:the|their)\s+)?|asking\s+(?:him|her|them)\s+to\s+pay\s+(?:(?:the|their)\s+)?(?:\$\s*[\d,.]+\s+)?)\s*(?:overdue|past[- ]due|unpaid)\s+rent\s+(?:at|in|for)\s+(?<property>.+?)[.!?]*\s*$",
+        $@"^(?:(?:hey[, ]+)?wren[, ]+)?(?:please\s+)?(?:draft|write)\s+(?:(?:a|an)\s+)?(?:message|note|e-?mail)\s+to\s+(?<recipient>{TenantNamePattern})\s+(?:(?:about|regarding)\s+(?:(?:the|their)\s+)?|(?<requestPayment>asking\s+(?:him|her|them)\s+to\s+pay\s+(?:(?:the|their)\s+)?(?:\$\s*[\d,.]+\s+)?))\s*(?:overdue|past[- ]due|unpaid)\s+rent\s+(?:at|in|for)\s+(?<property>.+?)[.!?]*\s*$",
         TenantDraftPatternOptions);
     private static readonly Regex ReplaceTenantDraft = new(
         @"^(?:please\s+)?replace\s+(?:the|this|that)\s+draft\s+with:\s*(?<body>.+)$",
@@ -36,14 +36,14 @@ public partial class AICopilotService
 
     internal sealed record TenantMessageDraft(long TenantId, long LeaseId, long PropertyId, string RecipientName,
         string Message, bool IsRentFollowUp, decimal? CurrentRentBalance, bool NeedsRecipient = false,
-        bool UsuallyPaysOnTime = false, string? PropertyLabel = null);
+        bool UsuallyPaysOnTime = false, string? PropertyLabel = null, bool RequestsPayment = false);
 
     private sealed record TenantMessageDraftTurn(WrenChatResponseDto Response, TenantMessageDraft? Draft,
         IReadOnlyList<string?> DisplayValues);
 
     private async Task<TenantMessageDraftTurn?> TryBuildTenantMessageDraftAsync(long organizationId, long userId,
         long? propertyId, long? conversationPropertyId, long? leaseId, string message,
-        TenantMessageDraft? previousDraft, CancellationToken cancellationToken)
+        TenantMessageDraft? previousDraft, string? clientTimeZone, CancellationToken cancellationToken)
     {
         var direct = DirectTenantMessageDraft.Match(message);
         var rentFollowUp = RentTenantFollowUpDraft.Match(message);
@@ -78,7 +78,7 @@ public partial class AICopilotService
                 return DraftMessage("Which property should I check for the rent follow-up?");
             var recipient = namedRentFollowUp.Success ? namedRentFollowUp.Groups["recipient"].Value : null;
             return await BuildRentFollowUpDraftAsync(organizationId, userId, targetProperty, leaseId, recipient,
-                UsuallyOnTime.IsMatch(message), cancellationToken);
+                UsuallyOnTime.IsMatch(message), namedRentFollowUp.Groups["requestPayment"].Success, clientTimeZone, cancellationToken);
         }
 
         if (previousDraft is not { } stored) return null;
@@ -89,7 +89,8 @@ public partial class AICopilotService
         {
             var recipient = recipientReply.Groups["name"].Value;
             return stored.IsRentFollowUp
-                ? await BuildRentFollowUpDraftAsync(organizationId, userId, stored.PropertyId, leaseId, recipient, stored.UsuallyPaysOnTime, cancellationToken)
+                ? await BuildRentFollowUpDraftAsync(organizationId, userId, stored.PropertyId, leaseId, recipient,
+                    stored.UsuallyPaysOnTime, stored.RequestsPayment, clientTimeZone, cancellationToken)
                 : await BuildDirectMessageDraftAsync(organizationId, stored.PropertyId > 0 ? stored.PropertyId : null, leaseId,
                     recipient, stored.Message, cancellationToken);
         }
@@ -135,7 +136,8 @@ public partial class AICopilotService
     }
 
     private async Task<TenantMessageDraftTurn> BuildRentFollowUpDraftAsync(long organizationId, long userId,
-        long propertyId, long? leaseId, string? recipient, bool usuallyOnTime, CancellationToken cancellationToken)
+        long propertyId, long? leaseId, string? recipient, bool usuallyOnTime, bool requestsPayment,
+        string? clientTimeZone, CancellationToken cancellationToken)
     {
         if (!(await AuthorizeWrenActionAsync(WrenActionTypes.ReadRentPayments, organizationId, userId, cancellationToken)).IsAvailable)
             return DraftMessage("I couldn’t verify rent details for this property.");
@@ -157,7 +159,8 @@ public partial class AICopilotService
             .ToList();
         if (candidates.Count > 1)
             return DraftMessage("I found more than one eligible tenant. Which tenant should I draft for? Use their full name.",
-                new(0, 0, propertyId, "", "", true, null, NeedsRecipient: true, UsuallyPaysOnTime: usuallyOnTime));
+                new(0, 0, propertyId, "", "", true, null, NeedsRecipient: true, UsuallyPaysOnTime: usuallyOnTime,
+                    RequestsPayment: requestsPayment));
         if (candidates.Count == 0 || candidates[0].Record.ProcessingPaymentCount > 0)
             return DraftMessage("I couldn’t verify an overdue rent balance for the tenant. Nothing was sent.");
 
@@ -165,9 +168,16 @@ public partial class AICopilotService
         var propertyLabel = OverdueRentPropertyLabel(property);
         var location = propertyLabel == null ? "" : $" at {propertyLabel}";
         var opening = usuallyOnTime ? "I know you’re usually on time, so I wanted to check in" : "I wanted to check in";
+        var paymentRequest = " Please feel free to reach out if you have questions or would like to talk it through.";
+        if (requestsPayment)
+        {
+            var requestedDeadline = (await ReadWorkflowLocalTodayAsync(userId, clientTimeZone)).AddDays(7);
+            paymentRequest = $" I’m requesting payment of {FormatMoney(candidate.Record.OverdueAmount)} by {requestedDeadline:MMMM d, yyyy}. If that timing won’t work, please reach out to discuss it.";
+        }
         var draft = new TenantMessageDraft(candidate.Tenant.Id, candidate.Record.LeaseId, propertyId, TenantName(candidate.Tenant),
-            $"{TenantMessageGreeting(candidate.Tenant.Firstname)}\n\n{opening} about the {FormatMoney(candidate.Record.OverdueAmount)} in overdue rent shown on your lease{location}. Please feel free to reach out if you have questions or would like to talk it through.\n\nThank you.",
-            true, candidate.Record.OverdueAmount, UsuallyPaysOnTime: usuallyOnTime, PropertyLabel: propertyLabel);
+            $"{TenantMessageGreeting(candidate.Tenant.Firstname)}\n\n{opening} about the {FormatMoney(candidate.Record.OverdueAmount)} in overdue rent shown on your lease{location}.{paymentRequest}\n\nThank you.",
+            true, candidate.Record.OverdueAmount, UsuallyPaysOnTime: usuallyOnTime, PropertyLabel: propertyLabel,
+            RequestsPayment: requestsPayment);
         return BuildDraftTurn(draft, "Here’s a draft based on Rent Collection. Draft only. Nothing was sent.");
     }
 
