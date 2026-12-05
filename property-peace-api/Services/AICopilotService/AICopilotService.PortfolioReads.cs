@@ -25,6 +25,7 @@ public partial class AICopilotService
     private static readonly Regex ExpirationWindow = new(@"\b(?:next|within|in)\s+(?:the\s+next\s+)?(?<days>\d{1,3})\s+days?\b", ReadPhraseOptions);
     private static readonly Regex OpenMaintenanceRead = new(@"\b(?:open|unresolved|outstanding|active)\s+(?:(?:my|our|the)\s+)?(?:maintenance|repairs?)(?:\s+(?:requests?|tickets?))?\b", ReadPhraseOptions);
     private static readonly Regex UrgentMaintenanceRead = new(@"\b(?:(?:urgent|high[- ]priority|emergency)\s+(?:open\s+)?(?:maintenance|repair(?:s|\s+requests?))|(?:maintenance|repairs?)\s+(?:that\s+(?:are|is)\s+)?(?:urgent|high[- ]priority))\b", ReadPhraseOptions);
+    private static readonly Regex MaintenanceDetailWords = new(@"\b(?:details?|timelines?|estimates?|access\s+instructions?|attachments?)\b", ReadPhraseOptions);
     private static readonly Regex HighPriorityMaintenanceRead = new(
         @"\b(?:high[-\s]priority\s+(?:open\s+)?(?:maintenance|repairs?|tickets?)|(?:maintenance(?:\s+requests?)?|repairs?|tickets?)\s+(?:(?:that\s+)?(?:is|are)\s+)?high[-\s]priority)\b", ReadPhraseOptions);
     private static readonly Regex OrdinalPropertyRead = new(@"^\s*(?:(?:and|so)\s+)?(?:(?:what|how)\s+about|tell\s+me\s+about|show\s+me|open)\s+(?:the\s+)?(?<ordinal>first|second|third|fourth|fifth|sixth|seventh|eighth|[1-8](?:st|nd|rd|th))\s+(?:one|property)\s*[?.!]*$", ReadPhraseOptions);
@@ -32,7 +33,7 @@ public partial class AICopilotService
     private static readonly Regex ChecklistScheduleRead = new(@"\b(?:(?:upcoming|scheduled)\s+(?:[\w-]+\s+){0,3}checklists?|checklists?\b.{0,40}\b(?:coming\s+up|upcoming|scheduled))\b", ReadPhraseOptions);
     private static readonly Regex ChecklistNamedScope = new(@"\b(?:for|at)\s+(?!this|that|the\s+current).+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private enum PortfolioRead { Overview, Risks, RentRoll, AverageRent, OverdueRatio, Expirations, OpenMaintenance, HighPriorityMaintenance }
+    private enum PortfolioRead { Overview, Risks, RentRoll, AverageRent, OverdueRatio, Expirations, OpenMaintenance, HighPriorityMaintenance, UrgentMaintenance }
     private sealed record PortfolioProperty(long Id, string Name, string? Address, int UnitCount, bool HasLongTermUnits)
     {
         public string Label => SafeMaintenanceLabel(Name, true) ?? SafeMaintenanceLabel(Address, true) ?? "Unnamed property";
@@ -61,6 +62,7 @@ public partial class AICopilotService
         }
         if (ExpirationQuestion.IsMatch(input) && !LeaseReference.IsMatch(input)) return PortfolioRead.Expirations;
         if (HighPriorityMaintenanceRead.IsMatch(input)) return PortfolioRead.HighPriorityMaintenance;
+        if (UrgentMaintenanceRead.IsMatch(input) && !MaintenanceDetailWords.IsMatch(input)) return PortfolioRead.UrgentMaintenance;
         if (OpenMaintenanceRead.IsMatch(input) && !UrgentMaintenanceRead.IsMatch(input)) return PortfolioRead.OpenMaintenance;
         return null;
     }
@@ -70,8 +72,8 @@ public partial class AICopilotService
     {
         var organizationId = conversation.OrganizationId;
         var userId = conversation.UserId;
-        if (kind is PortfolioRead.OpenMaintenance or PortfolioRead.HighPriorityMaintenance)
-            return await ReadOpenMaintenanceSummaryAsync(organizationId, userId, propertyId, kind == PortfolioRead.HighPriorityMaintenance, cancellationToken);
+        if (kind is PortfolioRead.OpenMaintenance or PortfolioRead.HighPriorityMaintenance or PortfolioRead.UrgentMaintenance)
+            return await ReadOpenMaintenanceSummaryAsync(organizationId, userId, propertyId, kind, cancellationToken);
 
         var today = await ReadWorkflowLocalTodayAsync(userId, clientTimeZone);
         var properties = await _dataContext.Properties.AsNoTracking()
@@ -121,8 +123,7 @@ public partial class AICopilotService
         }
 
         var open = OpenPortfolioMaintenance(organizationId, userId, propertyId);
-        var urgent = open.Where(request => request.Urgency == MaintenanceUrgency.Emergency ||
-            request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High);
+        var urgent = UrgentMaintenanceRequests(open);
         var urgentCount = await urgent.CountAsync(cancellationToken);
         var urgentRows = await ReadPortfolioMaintenanceRowsAsync(urgent, cancellationToken);
         var expiring = UpcomingPortfolioLeases(leases, today, 90);
@@ -244,6 +245,10 @@ public partial class AICopilotService
         VisibleMaintenance(organizationId, userId, propertyId)
             .Where(request => request.Status != EMaintenanceStatus.Resolved && request.Status != EMaintenanceStatus.Cancelled);
 
+    private static IQueryable<MaintenanceRequest> UrgentMaintenanceRequests(IQueryable<MaintenanceRequest> requests) =>
+        requests.Where(request => request.Urgency == MaintenanceUrgency.Emergency ||
+            request.Urgency == MaintenanceUrgency.Urgent || request.Priority == EMaintenancePriority.High);
+
     private static Task<List<PortfolioMaintenance>> ReadPortfolioMaintenanceRowsAsync(IQueryable<MaintenanceRequest> query,
         CancellationToken cancellationToken) => query
         .OrderByDescending(request => request.Urgency).ThenByDescending(request => request.Priority)
@@ -254,25 +259,31 @@ public partial class AICopilotService
         .ToListAsync(cancellationToken);
 
     private async Task<PortfolioReadResponse> ReadOpenMaintenanceSummaryAsync(long organizationId, long userId,
-        long? propertyId, bool highPriorityOnly, CancellationToken cancellationToken)
+        long? propertyId, PortfolioRead kind, CancellationToken cancellationToken)
     {
         var query = OpenPortfolioMaintenance(organizationId, userId, propertyId);
-        if (highPriorityOnly) query = query.Where(request => request.Priority == EMaintenancePriority.High);
+        if (kind == PortfolioRead.HighPriorityMaintenance) query = query.Where(request => request.Priority == EMaintenancePriority.High);
+        if (kind == PortfolioRead.UrgentMaintenance) query = UrgentMaintenanceRequests(query);
         var total = await query.CountAsync(cancellationToken);
         var rows = await ReadPortfolioMaintenanceRowsAsync(query, cancellationToken);
         var targets = await query.Select(row => new { row.PropertyId, row.Property.Name, row.Property.StreetAddress }).Distinct()
             .OrderBy(row => row.Name).ThenBy(row => row.PropertyId).Take(WrenDataBoundary.MaxItems + 1).ToListAsync(cancellationToken);
         var labels = targets.Select(row => SafeMaintenanceLabel(row.Name, true) ?? SafeMaintenanceLabel(row.StreetAddress, true) ?? "Unnamed property").ToList();
-        var subject = highPriorityOnly ? "high-priority maintenance request" : "open maintenance request";
+        var (subject, title) = kind switch
+        {
+            PortfolioRead.HighPriorityMaintenance => ("high-priority maintenance request", "High-priority maintenance"),
+            PortfolioRead.UrgentMaintenance => ("urgent maintenance request", "Urgent maintenance"),
+            _ => ("open maintenance request", "Open maintenance")
+        };
         var content = total == 0 ? $"There are no {subject}s in this scope."
             : $"There {(total == 1 ? "is" : "are")} {CountLabel(total, subject)}: " +
-                (highPriorityOnly
+                (kind != PortfolioRead.OpenMaintenance
                     ? DescribeSubset(rows, WrenDataBoundary.MaxItems, row => $"{row.RequestLabel} at {row.PropertyLabel}{RequestNumber(row)}", total)
                     : DescribeSubset(labels, WrenDataBoundary.MaxItems, label => label)) + ".";
-        if (!highPriorityOnly && total > rows.Count) content += $" Showing {rows.Count} of {total} requests.";
+        if (kind == PortfolioRead.OpenMaintenance && total > rows.Count) content += $" Showing {rows.Count} of {total} requests.";
         return new(new()
         {
-            Content = content, ConversationTitle = highPriorityOnly ? "High-priority maintenance" : "Open maintenance",
+            Content = content, ConversationTitle = title,
             Sources = [BuildSource("maintenance", DateTime.UtcNow)],
             Items = rows.Select(row => new WrenResultItemDto
             {

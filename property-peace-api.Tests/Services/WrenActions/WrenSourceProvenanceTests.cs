@@ -654,8 +654,8 @@ public sealed class WrenSourceProvenanceTests
     }
 
     [Theory]
-    [InlineData(true, "Summarize urgent maintenance.")]
-    [InlineData(false, "Summarize urgent maintenance.")]
+    [InlineData(true, "Summarize urgent maintenance with request details.")]
+    [InlineData(false, "Summarize urgent maintenance with request details.")]
     public async Task Chat_UrgentMaintenance_ProvidesAuthorizedDetailsAndRechecksAccessOnRead(bool propertyScoped, string question)
     {
         await using var db = Db();

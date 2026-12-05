@@ -32,8 +32,10 @@ public sealed class WrenOverdueTenantFollowUpTests
     private const long UserId = 402;
     private const string RecentLateRentQuestion = "Want me to check which tenants on active leases paid rent late in the past few months?";
 
-    [Fact]
-    public async Task Chat_OverdueFollowUpByStreetAddress_ReusesRentCollectionWithoutChangingTheChatScope()
+    [Theory]
+    [InlineData("How much rent is overdue at Shannon House Property?", "$1,200")]
+    [InlineData("Give me a quick portfolio summary.", "$5,700")]
+    public async Task Chat_OverdueFollowUpByStreetAddress_ReusesRentCollectionWithoutChangingTheChatScope(string priorQuestion, string priorTotal)
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -46,6 +48,8 @@ public sealed class WrenOverdueTenantFollowUpTests
         var rent = new Mock<IRentCollectionService>(MockBehavior.Strict);
         var shannonRent = new RentRecordDto { PropertyId = shannon, PropertyName = "Shannon House Property", RentDueIsOverdue = true, OverdueAmount = 1200m };
         var arborsRent = new RentRecordDto { PropertyId = arbors, PropertyName = "Arbors House", RentDueIsOverdue = true, OverdueAmount = 4500m };
+        rent.Setup(source => source.GetRentCollection(OrganizationId, null, null, true, null))
+            .ReturnsAsync(ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new() { RentRecords = [shannonRent, arborsRent] }));
         rent.Setup(source => source.GetRentCollection(OrganizationId, shannon, null, true, null))
             .ReturnsAsync(ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new() { RentRecords = [shannonRent] }));
         rent.Setup(source => source.GetRentCollection(OrganizationId, arbors, null, true, null))
@@ -59,10 +63,10 @@ public sealed class WrenOverdueTenantFollowUpTests
 
         var initial = await service.ChatAsync(OrganizationId, UserId, new()
         {
-            ClientRequestId = "overdue-address-first", Message = "How much rent is overdue at Shannon House Property?"
+            ClientRequestId = "overdue-address-first", Message = priorQuestion
         });
         initial.Success.Should().BeTrue(initial.Message);
-        initial.Data!.Content.Should().Contain("$1,200");
+        initial.Data!.Content.Should().Contain(priorTotal);
 
         var followUp = await service.ChatAsync(OrganizationId, UserId, new()
         {
@@ -71,6 +75,7 @@ public sealed class WrenOverdueTenantFollowUpTests
         });
         followUp.Success.Should().BeTrue(followUp.Message);
         followUp.Data!.Content.Should().Contain("$4,500");
+        followUp.Data.Navigation.Should().BeNull();
         followUp.Data.ResponseScope!.PropertyId.Should().Be(arbors);
         followUp.Data.ConversationPropertyId.Should().BeNull();
         model.VerifyNoOtherCalls();

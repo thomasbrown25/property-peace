@@ -30,10 +30,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 .AsNoTracking()
                 .Where(x => x.OrganizationId == organizationId && x.UserId == userId)
                 .Where(x => includeArchived || !x.IsArchived);
-            var recentGeneralChatIds = ownedConversations.Where(x => x.PropertyId == null)
-                .OrderByDescending(x => x.UpdatedAt).ThenByDescending(x => x.Id).Take(100).Select(x => x.Id);
             var conversations = await ownedConversations
-                .Where(x => x.PropertyId != null || recentGeneralChatIds.Contains(x.Id))
                 .OrderByDescending(x => x.UpdatedAt)
                 .ThenByDescending(x => x.Id)
                 .Select(x => new WrenConversationSummaryDto
@@ -56,65 +53,28 @@ namespace brownstone_hub_api.Services.AICopilotService
                 })
                 .ToListAsync(cancellationToken);
 
-            var activeActionConversationIds = new HashSet<long>();
             var presentationPropertyScopes = new Dictionary<long, long?>();
-            if (conversations.Count > 0)
+            var detailConversationIds = conversations.Where(conversation => NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
+                .Select(conversation => conversation.Id).ToArray();
+            if (detailConversationIds.Length > 0)
             {
-                var conversationIds = conversations.Select(conversation => conversation.Id).ToArray();
-                var detailConversationIds = conversations.Where(conversation => NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
-                    .Select(conversation => conversation.Id).ToArray();
-                if (detailConversationIds.Length > 0)
-                {
-                    // The first answer set this title. Later questions can use a different property.
-                    var detailReceipts = await ownedConversations.Where(conversation => detailConversationIds.Contains(conversation.Id))
-                        .Select(conversation => new
-                        {
-                            conversation.Id,
-                            ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
-                                .OrderBy(message => message.CreatedAt).ThenBy(message => message.Id)
-                                .Select(message => message.ResponseJson).FirstOrDefault()
-                        }).ToListAsync(cancellationToken);
-                    foreach (var receipt in detailReceipts)
-                        presentationPropertyScopes[receipt.Id] = ReadResponseMetadata(receipt.ResponseJson)?.ResponseScope?.PropertyId ??
-                            ReadPropertyFocusReceipt(receipt.ResponseJson)?.PropertyId;
-                }
-                if (!includeArchived)
-                {
-                    var now = DateTime.UtcNow;
-                    activeActionConversationIds = await _dataContext.WrenActionConfirmations
-                        .AsNoTracking()
-                        .Where(confirmation => conversationIds.Contains(confirmation.ConversationId) &&
-                            confirmation.OrganizationId == organizationId && confirmation.UserId == userId &&
-                            confirmation.Status == "pending" && confirmation.ExpiresAt > now)
-                        .Select(confirmation => confirmation.ConversationId)
-                        .ToHashSetAsync(cancellationToken);
-
-                    // An older receipt must not resurrect a flow the user subsequently dismissed.
-                    var latestAssistantReceipts = await ownedConversations.Where(conversation => conversationIds.Contains(conversation.Id))
-                        .Select(conversation => new
-                        {
-                            conversation.Id,
-                            ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
-                                .OrderByDescending(message => message.CreatedAt).ThenByDescending(message => message.Id)
-                                .Select(message => message.ResponseJson).FirstOrDefault()
-                        }).ToListAsync(cancellationToken);
-                    foreach (var receipt in latestAssistantReceipts)
-                        if (HasLiveHistoryDraft(receipt.ResponseJson)) activeActionConversationIds.Add(receipt.Id);
-                }
+                // The first answer set this title. Later questions can use a different property.
+                var detailReceipts = await ownedConversations.Where(conversation => detailConversationIds.Contains(conversation.Id))
+                    .Select(conversation => new
+                    {
+                        conversation.Id,
+                        ResponseJson = conversation.Messages.Where(message => message.Role == "assistant")
+                            .OrderBy(message => message.CreatedAt).ThenBy(message => message.Id)
+                            .Select(message => message.ResponseJson).FirstOrDefault()
+                    }).ToListAsync(cancellationToken);
+                foreach (var receipt in detailReceipts)
+                    presentationPropertyScopes[receipt.Id] = ReadResponseMetadata(receipt.ResponseJson)?.ResponseScope?.PropertyId ??
+                        ReadPropertyFocusReceipt(receipt.ResponseJson)?.PropertyId;
             }
 
-            // Keep every conversation available by its direct ID and through the archived
-            // history view, while showing only the newest entry for each title and scope in the
-            // default sidebar. This avoids a long list of indistinguishable old chat topics
-            // without using a title as authority to merge or resume an action flow.
-            if (!includeArchived)
-                conversations = conversations
-                    .GroupBy(conversation => activeActionConversationIds.Contains(conversation.Id)
-                        ? (SidebarPresentationScope(conversation, presentationPropertyScopes), NormalizeConversationTitle(conversation.Title), conversation.Id)
-                        : (SidebarPresentationScope(conversation, presentationPropertyScopes), NormalizeConversationTitle(conversation.Title), 0L))
-                    .Select(group => group.First())
-                    .OrderByDescending(conversation => conversation.UpdatedAt).ThenByDescending(conversation => conversation.Id)
-                    .ToList();
+            // A title is presentation only: it must never hide a distinct conversation.
+            // The ordered query above intentionally returns every conversation, including
+            // repeated general-chat titles and chats older than any arbitrary page cutoff.
 
             var detailPropertyIds = conversations.Where(conversation => NormalizeConversationTitle(conversation.Title) == "PROPERTY DETAILS")
                 .Select(conversation => SidebarPresentationScope(conversation, presentationPropertyScopes))
@@ -131,18 +91,14 @@ namespace brownstone_hub_api.Services.AICopilotService
                 var propertyLabel = SidebarPresentationScope(conversation, presentationPropertyScopes) is { } detailPropertyId
                     ? OverdueRentPropertyLabel(detailProperties?.GetValueOrDefault(detailPropertyId))
                     : null;
-                conversation.Title = PresentSidebarConversationTitle(title, propertyLabel,
-                    activeActionConversationIds.Contains(conversation.Id), conversation.Id);
+                conversation.Title = PresentSidebarConversationTitle(title, propertyLabel);
                 conversation.LastMessagePreview = WrenDataBoundary.Redact(conversation.LastMessagePreview,
                     WrenRedactionProfile.GeneratedOutput, sensitiveValues, 180).Text;
             }
-            if (!includeArchived)
-            {
-                var duplicateTitles = conversations.GroupBy(conversation => NormalizeConversationTitle(conversation.Title))
-                    .Where(group => group.Count() > 1).SelectMany(group => group);
-                foreach (var conversation in duplicateTitles)
-                    conversation.Title = AppendSidebarTitleSuffix(conversation.Title, $" · chat {conversation.Id}");
-            }
+            var duplicateTitles = conversations.GroupBy(conversation => NormalizeConversationTitle(conversation.Title))
+                .Where(group => group.Count() > 1).SelectMany(group => group);
+            foreach (var conversation in duplicateTitles)
+                conversation.Title = AppendSidebarTitleSuffix(conversation.Title, $" · chat {conversation.Id}");
 
             return ServiceResponse<List<WrenConversationSummaryDto>>.CreateSuccess(conversations);
         }
@@ -366,13 +322,12 @@ namespace brownstone_hub_api.Services.AICopilotService
             };
         }
 
-        private static string PresentSidebarConversationTitle(string? title, string? propertyLabel,
-            bool hasLiveAction, long conversationId)
+        private static string PresentSidebarConversationTitle(string? title, string? propertyLabel)
         {
             var presentation = PresentConversationTitle(title, propertyLabel);
             if (propertyLabel == null && string.Equals(presentation, "Property details", StringComparison.OrdinalIgnoreCase))
-                presentation = "Property details · previous context";
-            return hasLiveAction ? AppendSidebarTitleSuffix(presentation, $" · draft {conversationId}") : presentation;
+                return "Property details · previous context";
+            return presentation;
         }
 
         private static string AppendSidebarTitleSuffix(string title, string suffix)
@@ -748,6 +703,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             target.ActivityStatus = response.ActivityStatus;
             target.Metrics = response.Metrics;
             target.Items = response.Items;
+            target.DashboardReconciliation = response.DashboardReconciliation;
             target.Sources = response.Sources;
             target.PendingConfirmation = response.PendingConfirmation;
             target.ChecklistPhoto = response.ChecklistPhoto;
@@ -780,6 +736,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 ActivityStatus = target.ActivityStatus,
                 Metrics = target.Metrics,
                 Items = target.Items,
+                DashboardReconciliation = target.DashboardReconciliation,
                 Sources = target.Sources,
                 PendingConfirmation = target.PendingConfirmation
             };
@@ -796,6 +753,7 @@ namespace brownstone_hub_api.Services.AICopilotService
             target.ActivityStatus = response.ActivityStatus;
             target.Metrics = response.Metrics;
             target.Items = response.Items;
+            target.DashboardReconciliation = response.DashboardReconciliation;
             target.Sources = response.Sources;
             target.PendingConfirmation = response.PendingConfirmation;
         }

@@ -35,7 +35,7 @@ export class AIFollowUpAPI {
   }
 
   async streamChat(message, conversationId, clientRequestId, {
-    propertyId, contextPropertyId, confirmedContextPropertyId, propertyContextChoiceMessageId, contextMaintenanceRequestId, contextChecklistId,
+    forceNewConversation, propertyId, contextPropertyId, confirmedContextPropertyId, propertyContextChoiceMessageId, contextMaintenanceRequestId, contextChecklistId,
     contextHandoffChecklistId, contextLeaseId, contextListingId, clientTimeZone, voiceMode, ...options
   } = {}) {
     return this.client.streamNdjson(
@@ -43,6 +43,7 @@ export class AIFollowUpAPI {
       {
         message,
         ...(conversationId !== undefined && conversationId !== null ? { conversationId } : {}),
+        ...(forceNewConversation ? { forceNewConversation: true } : {}),
         ...(propertyId != null ? { propertyId } : {}),
         ...(contextPropertyId != null ? { contextPropertyId } : {}),
         ...(confirmedContextPropertyId != null ? { confirmedContextPropertyId } : {}),

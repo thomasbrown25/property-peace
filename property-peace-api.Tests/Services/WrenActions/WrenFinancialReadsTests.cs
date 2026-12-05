@@ -76,6 +76,53 @@ public sealed class WrenFinancialReadsTests
     }
 
     [Fact]
+    public async Task FinancialRead_DepositBreakdownIncludesPortfolioTotalsAndRequestedLease()
+    {
+        await using var db = Db();
+        SeedFinancialRecords(db, 244);
+
+        var response = await Service(db).TryBuildFinancialReadTurnAsync(71, null, new DateTime(2026, 12, 15),
+            "How much do I hold in total deposits? Give me totals and a breakdown by lease 244.", CancellationToken.None);
+
+        response.Should().NotBeNull();
+        response!.Content.Should().Contain("$1,950.00").And.Contain("$310.00").And.Contain("$1,640.00")
+            .And.Contain("Lease 244: $1,950.00 stated, $310.00 paid, $1,640.00 remaining");
+        response.Items.Should().ContainSingle(item => item.Title == "Lease 244" &&
+            item.Detail == "Stated $1,950.00; paid $310.00" && item.Value == "$1,640.00");
+    }
+
+    [Fact]
+    public async Task FinancialRead_AnnualSummaryAndDecemberCollectionsUseTheSameCashLedger()
+    {
+        await using var db = Db();
+        SeedFinancialRecords(db);
+        db.Payments.Single(payment => payment.Id == 15).Amount = 17_125m;
+        db.Payments.Add(new Payment
+        {
+            Id = 30,
+            OrganizationId = 71,
+            LeaseId = 13,
+            PropertyId = 11,
+            Amount = 1_731m,
+            Status = "Completed",
+            PaymentDate = new DateTime(2026, 12, 6)
+        });
+        await db.SaveChangesAsync();
+
+        var response = await Service(db).TryBuildFinancialReadTurnAsync(71, null, new DateTime(2026, 12, 15),
+            "What is my total income and expenses in 2026, and how much was collected in December?", CancellationToken.None);
+
+        response.Should().NotBeNull();
+        response!.Content.Should().Contain("$19,181.00").And.Contain("$1,900.00").And.Contain("$17,281.00")
+            .And.Contain("$2,166.00").And.Contain("$2,056.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Income" && metric.Value == "19181.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Paid expenses" && metric.Value == "1900.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "Net cash flow" && metric.Value == "17281.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "December 2026 posted collections" && metric.Value == "2166.00");
+        response.Metrics.Should().Contain(metric => metric.Label == "December 2026 non-deposit income" && metric.Value == "2056.00");
+    }
+
+    [Fact]
     public async Task FinancialRead_DepositBalanceIncludesTheScheduledLeaseOnItsStartDate()
     {
         await using var db = Db();
@@ -236,22 +283,22 @@ public sealed class WrenFinancialReadsTests
         denied.Data!.Content.Should().Contain("owner or manager access").And.NotContain("$1,900");
     }
 
-    private static void SeedFinancialRecords(DataContext db)
+    private static void SeedFinancialRecords(DataContext db, long leaseId = 13)
     {
         db.Organizations.Add(new Organization { Id = 71, Name = "Portfolio", IsActive = true });
         db.Properties.Add(new Property { Id = 11, OrganizationId = 71, LandlordId = 81, Name = "Maple House" });
         db.Units.Add(new Unit { Id = 12, OrganizationId = 71, PropertyId = 11, Name = "Unit 1" });
-        db.Leases.Add(new Lease { Id = 13, OrganizationId = 71, UnitId = 12, StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 1, 1), RentAmount = 1000m,
+        db.Leases.Add(new Lease { Id = leaseId, OrganizationId = 71, UnitId = 12, StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2027, 1, 1), RentAmount = 1000m,
             DepositAmount = 1700m, PetDepositAmount = 100m });
-        db.LeaseDeposits.Add(new LeaseDeposit { Id = 24, OrganizationId = 71, LeaseId = 13, Name = "Key deposit", Amount = 150m, DueDate = new DateTime(2026, 1, 1) });
-        db.Deposits.Add(new Deposit { Id = 14, OrganizationId = 71, LeaseId = 13, Amount = 110m, ReceivedDate = new DateTime(2026, 12, 4), Notes = "Security deposit" });
-        db.Deposits.Add(new Deposit { Id = 25, OrganizationId = 71, LeaseId = 13, Amount = 200m, ReceivedDate = new DateTime(2026, 12, 5), Notes = "Pet deposit" });
+        db.LeaseDeposits.Add(new LeaseDeposit { Id = 24, OrganizationId = 71, LeaseId = leaseId, Name = "Key deposit", Amount = 150m, DueDate = new DateTime(2026, 1, 1) });
+        db.Deposits.Add(new Deposit { Id = 14, OrganizationId = 71, LeaseId = leaseId, Amount = 110m, ReceivedDate = new DateTime(2026, 12, 4), Notes = "Security deposit" });
+        db.Deposits.Add(new Deposit { Id = 25, OrganizationId = 71, LeaseId = leaseId, Amount = 200m, ReceivedDate = new DateTime(2026, 12, 5), Notes = "Pet deposit" });
         db.Payments.AddRange(
-            new Payment { Id = 15, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 18856m, Status = "Completed", PaymentDate = new DateTime(2026, 1, 3) },
-            new Payment { Id = 16, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 325m, FeeId = 77, Status = "Completed", PaymentDate = new DateTime(2026, 12, 4) },
-            new Payment { Id = 17, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 100m, DepositId = 14, Status = "Completed", PaymentDate = new DateTime(2026, 12, 4) },
-            new Payment { Id = 21, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 10m, DepositId = 14, Status = "Completed", PaymentDate = new DateTime(2026, 12, 20) },
-            new Payment { Id = 18, OrganizationId = 71, LeaseId = 13, PropertyId = 11, Amount = 999m, Status = "Processing", PaymentDate = new DateTime(2026, 12, 4) });
+            new Payment { Id = 15, OrganizationId = 71, LeaseId = leaseId, PropertyId = 11, Amount = 18856m, Status = "Completed", PaymentDate = new DateTime(2026, 1, 3) },
+            new Payment { Id = 16, OrganizationId = 71, LeaseId = leaseId, PropertyId = 11, Amount = 325m, FeeId = 77, Status = "Completed", PaymentDate = new DateTime(2026, 12, 4) },
+            new Payment { Id = 17, OrganizationId = 71, LeaseId = leaseId, PropertyId = 11, Amount = 100m, DepositId = 14, Status = "Completed", PaymentDate = new DateTime(2026, 12, 4) },
+            new Payment { Id = 21, OrganizationId = 71, LeaseId = leaseId, PropertyId = 11, Amount = 10m, DepositId = 14, Status = "Completed", PaymentDate = new DateTime(2026, 12, 20) },
+            new Payment { Id = 18, OrganizationId = 71, LeaseId = leaseId, PropertyId = 11, Amount = 999m, Status = "Processing", PaymentDate = new DateTime(2026, 12, 4) });
         db.Expenses.AddRange(
             new Expense { Id = 19, OrganizationId = 71, PropertyId = 11, LandlordId = 81, Name = "Repair", Category = "Repairs", Amount = 40m, ExpenseDate = new DateTime(2026, 12, 1), IsPaid = true, PaidDate = new DateTime(2026, 12, 2) },
             new Expense { Id = 20, OrganizationId = 71, PropertyId = 11, LandlordId = 81, Name = "Unpaid bill", Category = "Utilities", Amount = 75m, ExpenseDate = new DateTime(2026, 12, 1), IsPaid = false },

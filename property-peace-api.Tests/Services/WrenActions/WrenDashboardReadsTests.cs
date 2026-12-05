@@ -40,12 +40,17 @@ public sealed class WrenDashboardReadsTests
         response!.Content.Should().Contain("$4,529.03").And.Contain("$2,166.00").And.Contain("$1,000.00")
             .And.Contain("$1,166.00");
         response.Metrics.Should().Contain(metric => metric.Label == "Posted cash not applied" && metric.Value == "1166.00");
-        response.Items.Should().Contain(item => item.Title == "Test QA House · Deposit · Dec 4" &&
-            item.Value == "$110.00 received → $0.00 applied");
-        response.Items.Should().Contain(item => item.Title == "Test QA House · Rent · Dec 4" &&
-            item.Value == "$1,056.00 received → $0.00 applied");
+        response.DashboardReconciliation.Should().NotBeNull();
+        response.DashboardReconciliation!.CashReceipts.Should().HaveCount(5);
+        response.DashboardReconciliation.CashReceipts.Should().Contain(item => item.Title == "Test QA House · Deposit · Dec 4" &&
+            item.Value == "$100.00 received → $0.00 applied");
+        response.DashboardReconciliation.CashReceipts.Should().Contain(item => item.Title == "Test QA House · Rent · Dec 4" &&
+            item.Value == "$1,005.00 received → $1,000.00 applied");
+        response.DashboardReconciliation.CashReceipts.Should().Contain(item => item.Title == "Test QA House · Deposit · Dec 20" &&
+            item.Value == "$10.00 received → $0.00 applied");
         response.Sources.Should().ContainSingle(source => source.Kind == "dashboard" && source.WorkflowRoute == "/landlord/dashboard");
-        response.Items.Should().Contain(item => item.Title == "123 Main St · Unit 1" &&
+        response.DashboardReconciliation.ScheduledRent.Should().HaveCount(5);
+        response.DashboardReconciliation.ScheduledRent.Should().Contain(item => item.Title == "123 Main St · Unit 1" &&
             item.Value == "$0.00 rent roll → $329.03 scheduled");
         collection.Verify(source => source.GetRentCollection(OrganizationId, null, null, true, new DateTime(2026, 12, 1)), Times.Once);
     }
@@ -178,13 +183,19 @@ public sealed class WrenDashboardReadsTests
                     CollectedThisMonth = 1_000m,
                     ScheduledRentBreakdown =
                     [
-                        new() { LeaseId = 246, PropertyName = "123 Main St", UnitName = "Unit 1", CurrentRentRoll = 0m, ScheduledRent = 329.03m }
+                        new() { LeaseId = 246, PropertyName = "123 Main St", UnitName = "Unit 1", CurrentRentRoll = 0m, ScheduledRent = 329.03m },
+                        new() { LeaseId = 247, PropertyName = "Test QA House", CurrentRentRoll = 1_000m, ScheduledRent = 1_000m },
+                        new() { LeaseId = 248, PropertyName = "Test QA House", UnitName = "Unit 2", CurrentRentRoll = 1_000m, ScheduledRent = 1_000m },
+                        new() { LeaseId = 249, PropertyName = "Test QA House", UnitName = "Unit 3", CurrentRentRoll = 1_000m, ScheduledRent = 1_000m },
+                        new() { LeaseId = 250, PropertyName = "Test QA House", UnitName = "Unit 4", CurrentRentRoll = 1_200m, ScheduledRent = 1_200m }
                     ],
                     CashReceiptBreakdown =
                     [
-                        new() { PaymentId = 1, PropertyName = "Test QA House", Type = "Rent", PaymentDate = new DateTime(2026, 12, 4), Amount = 1_000m, AppliedToScheduledRent = 1_000m },
-                        new() { PaymentId = 2, PropertyName = "Test QA House", Type = "Deposit", PaymentDate = new DateTime(2026, 12, 4), Amount = 110m, AppliedToScheduledRent = 0m },
-                        new() { PaymentId = 3, PropertyName = "Test QA House", Type = "Rent", PaymentDate = new DateTime(2026, 12, 4), Amount = 1_056m, AppliedToScheduledRent = 0m }
+                        new() { PaymentId = 1, PropertyName = "Test QA House", Type = "Rent", PaymentDate = new DateTime(2026, 12, 4), Amount = 1_005m, AppliedToScheduledRent = 1_000m },
+                        new() { PaymentId = 2, PropertyName = "Test QA House", Type = "Rent", PaymentDate = new DateTime(2026, 12, 4), Amount = 351m, AppliedToScheduledRent = 0m },
+                        new() { PaymentId = 3, PropertyName = "Test QA House", Type = "Deposit", PaymentDate = new DateTime(2026, 12, 4), Amount = 100m, AppliedToScheduledRent = 0m },
+                        new() { PaymentId = 4, PropertyName = "Test QA House", Type = "Rent", PaymentDate = new DateTime(2026, 12, 10), Amount = 700m, AppliedToScheduledRent = 0m },
+                        new() { PaymentId = 5, PropertyName = "Test QA House", Type = "Deposit", PaymentDate = new DateTime(2026, 12, 20), Amount = 10m, AppliedToScheduledRent = 0m }
                     ]
                 }
             }));

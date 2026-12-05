@@ -336,6 +336,42 @@ function AssistantMessage({ message, onResolveConfirmation, confirmationLoading,
           </Box>
         )}
 
+        {message.dashboardReconciliation && (
+          <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+            {[
+              ['Scheduled rent', message.dashboardReconciliation.scheduledRent],
+              ['Cash receipts', message.dashboardReconciliation.cashReceipts]
+            ].filter(([, rows]) => rows.length > 0).map(([label, rows]) => (
+              <Box key={label}>
+                <Typography variant="caption" color="text.secondary" fontWeight={750} sx={{ display: 'block', mb: 0.5 }}>
+                  {label} ({rows.length})
+                </Typography>
+                <Stack spacing={0.75}>
+                  {rows.map((item, index) => (
+                    <Stack
+                      key={`${item.title}-${index}`}
+                      direction="row"
+                      justifyContent="space-between"
+                      spacing={2}
+                      sx={{ px: 1.25, py: 1, borderRadius: 1.5, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}
+                    >
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" fontWeight={750} noWrap>{item.title}</Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', overflowWrap: 'anywhere' }}>{item.detail}</Typography>
+                      </Box>
+                      {item.value !== undefined && (
+                        <Typography variant="body2" fontWeight={750} sx={{ flexShrink: 0, color: 'text.primary' }}>
+                          {typeof item.value === 'number' ? item.value.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : item.value}
+                        </Typography>
+                      )}
+                    </Stack>
+                  ))}
+                </Stack>
+              </Box>
+            ))}
+          </Stack>
+        )}
+
         {message.items?.length > 0 && (
           <Stack spacing={0.75} sx={{ mt: 1.5 }}>
             {message.items.map((item, index) => (

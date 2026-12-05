@@ -247,7 +247,7 @@ test('starting a new popup chat shows and speaks the same assistant greeting', a
   const session = await source('contexts/WrenConversationContext.jsx');
   const startNewChat = session.slice(session.indexOf('const startNewConversation'), session.indexOf('const openDock'));
 
-  assert.match(startNewChat, /clearConversation\(\{ propertyId \}\);\s+const greeting = getWrenNewChatGreeting\(user\);/);
+  assert.match(startNewChat, /clearConversation\(\{ propertyId, forceNewConversation: true \}\);\s+const greeting = getWrenNewChatGreeting\(user\);/);
   assert.match(startNewChat, /setMessages\(\[\{[^\n]+role: 'assistant', content: greeting \}\]\)/);
   assert.match(startNewChat, /voice\.speakGreeting\(greeting\)/);
 });
@@ -260,7 +260,7 @@ test('Wren follows the current landlord maintenance detail and refreshes the aff
   ]);
   assert.match(session, /matchPath\('\/landlord\/maintenance\/:maintenanceId', location\.pathname\)\?\.params\.maintenanceId/);
   assert.match(session, /initialSelectionPendingRef\.current = aiScopeEligible && !routeSelectionKey && !pagePropertyId && !pageMaintenanceRequestId/);
-  assert.match(session, /scopeKey: JSON\.stringify\(\[aiScope\.scopeKey, selectedPropertyId, contextPropertyId, confirmedContextPropertyId,\s+propertyContextChoiceMessageId, pageMaintenanceRequestId, pageChecklistId, pageLeaseId, pageListingId, pageHandoffId\]\)/);
+  assert.match(session, /scopeKey: JSON\.stringify\(\[aiScope\.scopeKey, selectedPropertyId, contextPropertyId, confirmedContextPropertyId,\s+propertyContextChoiceMessageId, pageMaintenanceRequestId, pageChecklistId, pageLeaseId, pageListingId, pageHandoffId,\s+conversationId == null && forceNewConversationRef\.current\]\)/);
   assert.match(session, /contextMaintenanceRequestId: pageMaintenanceRequestId/);
   assert.match(session, /if \(!isCurrentScope\(\)\) return;[\s\S]*?if \(confirm && resultStatus\?\.toLowerCase\(\) === 'completed' && resultRoute\) \{\s*window\.dispatchEvent/);
   assert.match(maintenanceDetail, /detail\?\.organizationId === String\(organizationId\)\s*&& detail\.maintenanceRequestId === String\(maintenanceId\)/);

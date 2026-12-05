@@ -36,5 +36,8 @@ test('does not turn an invalid property selection into an all-properties scope',
 test('recognizes typed scope commands before stale property choices can consume them', () => {
   assert.equal(isWrenScopeSwitchCommand('Switch my scope to Shannon House Property only.'), true);
   assert.equal(isWrenScopeSwitchCommand('Change the chat scope to all properties.'), true);
+  assert.equal(isWrenScopeSwitchCommand('Switch back to all properties.'), true);
+  assert.equal(isWrenScopeSwitchCommand('Please switch my scope back to my whole portfolio.'), true);
+  assert.equal(isWrenScopeSwitchCommand("Reset this chat's scope."), true);
   assert.equal(isWrenScopeSwitchCommand('Tell me about Shannon House Property.'), false);
 });

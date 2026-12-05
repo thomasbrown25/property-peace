@@ -147,6 +147,54 @@ public sealed class WrenChatIdempotencyTests
     }
 
     [Fact]
+    public async Task Chat_ExplicitNewConversation_DoesNotReuseAnIdenticalLauncherQuestion()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var service = Service(db, Model().Object);
+        var first = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "explicit-new-chat-001", Message = "Describe my rental unit layouts" });
+        first.Success.Should().BeTrue();
+        var originalConversationId = first.Data!.ConversationId;
+
+        var fresh = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "explicit-new-chat-002", Message = "Describe my rental unit layouts", ForceNewConversation = true });
+
+        fresh.Success.Should().BeTrue();
+        fresh.Data!.ConversationReused.Should().BeFalse();
+        fresh.Data.ConversationId.Should().NotBe(originalConversationId);
+        var replay = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "explicit-new-chat-002", Message = "Describe my rental unit layouts", ForceNewConversation = true });
+        replay.Data!.ConversationId.Should().Be(fresh.Data.ConversationId);
+        var differentIntent = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "explicit-new-chat-002", Message = "Describe my rental unit layouts" });
+        differentIntent.StatusCode.Should().Be(409);
+        (await db.WrenConversations.CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Chat_GenericModelReplyCannotSupplyDashboardReconciliation()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var model = Model();
+        model.Setup(x => x.GenerateJsonAsync<WrenChatResponseDto>(It.IsAny<string>(), 1800))
+            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateSuccess(new()
+            {
+                Content = "Portfolio answer",
+                DashboardReconciliation = new() { ScheduledRent = [new() { Title = "Unverified scheduled rent", Value = "$7" }] }
+            }));
+        var service = Service(db, model.Object);
+        var reply = await service.ChatAsync(OrganizationId, UserId,
+            new() { ClientRequestId = "model-dashboard-rows-001", Message = "Describe my rental unit layouts" });
+
+        reply.Success.Should().BeTrue(reply.Message);
+        reply.Data!.DashboardReconciliation.Should().BeNull();
+        var stored = await service.GetConversationAsync(OrganizationId, UserId, reply.Data.ConversationId);
+        stored.Data!.Messages.Should().OnlyContain(message => message.DashboardReconciliation == null);
+    }
+
+    [Fact]
     public async Task Chat_RentStatusAliases_ReuseOnlyTheSafePortfolioConversation()
     {
         await using var db = Db();
@@ -231,7 +279,7 @@ public sealed class WrenChatIdempotencyTests
     }
 
     [Fact]
-    public async Task ListConversations_HidesDuplicateDefaultSidebarEntriesWithoutDeletingHistory()
+    public async Task ListConversations_KeepsDuplicateDefaultSidebarEntriesInStableMostRecentOrder()
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -265,7 +313,7 @@ public sealed class WrenChatIdempotencyTests
         var allHistory = await service.ListConversationsAsync(OrganizationId, UserId, includeArchived: true);
 
         sidebar.Success.Should().BeTrue();
-        sidebar.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([first.Id, newest.Id, scoped.Id]);
+        sidebar.Data!.Select(chat => chat.Id).Should().Equal(scoped.Id, newest.Id, first.Id);
         allHistory.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([first.Id, newest.Id, scoped.Id]);
         (await db.WrenConversations.CountAsync()).Should().Be(3);
     }
@@ -306,7 +354,11 @@ public sealed class WrenChatIdempotencyTests
 
         sidebar.Data!.Select(chat => chat.Id).Should().Equal(second.Id, first.Id);
         sidebar.Data.Select(chat => chat.Title).Should().OnlyHaveUniqueItems();
-        sidebar.Data.Select(chat => chat.Title).Should().OnlyContain(title => title.StartsWith("Record expense · draft "));
+        sidebar.Data.Select(chat => chat.Title).Should().Equal($"Record expense · chat {second.Id}", $"Record expense · chat {first.Id}");
+        foreach (var confirmation in db.WrenActionConfirmations) confirmation.Status = "declined";
+        await db.SaveChangesAsync();
+        var afterDismissal = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId);
+        afterDismissal.Data!.Select(chat => chat.Title).Should().Equal(sidebar.Data.Select(chat => chat.Title));
     }
 
     [Fact]
@@ -350,7 +402,8 @@ public sealed class WrenChatIdempotencyTests
 
         var sidebar = await service.ListConversationsAsync(OrganizationId, UserId);
         sidebar.Data!.Select(chat => chat.Title).Should().BeEquivalentTo(
-            ["Portfolio summary", "Record expense", "Property details · Maple House", "Property details · Willow House",
+            [$"Portfolio summary · chat {summary.Id}", $"Portfolio summary · chat {overview.Id}",
+                "Record expense", "Property details · Maple House", "Property details · Willow House",
                 "Property details · previous context", "Lease renewal request", "Upcoming lease expirations"]);
         var history = await service.GetConversationAsync(OrganizationId, UserId, expense.Id);
         history.Data!.Title.Should().Be("Record expense");
@@ -358,7 +411,7 @@ public sealed class WrenChatIdempotencyTests
     }
 
     [Fact]
-    public async Task ListConversations_DismissedDraftDoesNotKeepDuplicatePaymentTopic()
+    public async Task ListConversations_DismissedDraftKeepsPriorConversationVisible()
     {
         await using var db = Db();
         SeedAuthority(db);
@@ -386,9 +439,33 @@ public sealed class WrenChatIdempotencyTests
         var allHistory = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId, includeArchived: true);
 
         sidebar.Success.Should().BeTrue();
-        sidebar.Data!.Select(chat => chat.Id).Should().Equal(dismissed.Id);
+        sidebar.Data!.Select(chat => chat.Id).Should().Equal(dismissed.Id, abandoned.Id);
         allHistory.Data!.Select(chat => chat.Id).Should().BeEquivalentTo([abandoned.Id, dismissed.Id]);
         (await db.WrenConversations.CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ListConversations_ReturnsEveryGeneralChatBeyondTheFormerSidebarCap()
+    {
+        await using var db = Db();
+        SeedAuthority(db);
+        var oldest = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        var conversations = Enumerable.Range(0, 101).Select(index => new WrenConversation
+        {
+            OrganizationId = OrganizationId,
+            UserId = UserId,
+            Title = "Quick question",
+            UpdatedAt = oldest.AddMinutes(index)
+        }).ToArray();
+        db.WrenConversations.AddRange(conversations);
+        await db.SaveChangesAsync();
+
+        var sidebar = await Service(db, Mock.Of<IOpenAIService>()).ListConversationsAsync(OrganizationId, UserId);
+
+        sidebar.Success.Should().BeTrue();
+        sidebar.Data!.Should().HaveCount(101);
+        sidebar.Data.Select(chat => chat.Id).Should().Equal(conversations.Reverse().Select(chat => chat.Id));
+        sidebar.Data.Select(chat => chat.Title).Should().OnlyHaveUniqueItems();
     }
 
     [Fact]

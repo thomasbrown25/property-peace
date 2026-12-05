@@ -36,6 +36,7 @@ import { useOrganization } from 'contexts/OrganizationContext';
 import { selectPropertiesLoadStatus } from 'store/property/property.selector';
 import { createTask } from 'store/task/task.action';
 import useWrenConversations from 'hooks/useWrenConversations';
+import { useWrenConversation } from 'contexts/WrenConversationContext';
 import {
   getRecentPropertyStorageKey,
   readPropertyVisitDates,
@@ -45,8 +46,10 @@ import {
 import {
   getConversationId,
   getConversationTitle,
+  getCollapsedConversations,
   getGeneralConversations,
-  getPropertyConversations
+  getPropertyConversations,
+  getWorkspaceConversations
 } from 'utils/propertySidebarConversations';
 import { useSubscriptionStatus } from 'hooks/useSubscription';
 import { activeLandlordPrimaryLink, landlordMoreLinks, landlordPrimaryLinks } from 'utils/landlordPrimaryNavigation';
@@ -177,6 +180,7 @@ export default function WrenWorkspaceSidebar({ desktopOpen, desktopWidth, mobile
       searchId={`property-sidebar-search-${variant}`}
       onSearch={setPropertySearch}
       pathname={pathname}
+      locationSearch={search}
       disabled={trialExpired}
       user={user}
       onNavigate={variant.includes('mobile') ? onMobileClose : undefined}
@@ -398,6 +402,7 @@ function PropertyNavigation({
   searchId,
   onSearch,
   pathname,
+  locationSearch,
   disabled,
   user,
   onNavigate,
@@ -498,10 +503,13 @@ function PropertyNavigation({
     '&.Mui-selected': { bgcolor: selected, '&:hover': { bgcolor: selectedHover } },
     '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: -2 }
   };
-  const generalConversations = getGeneralConversations(conversations);
+  const activeConversationId = useWrenConversation()?.selectedConversationId;
+  const isInAiCenter = pathname === '/landlord/ai-center';
+  const selectedConversationId = new URLSearchParams(locationSearch).get('conversationId') ?? (isInAiCenter ? activeConversationId : null);
+  const generalConversations = isInAiCenter ? getWorkspaceConversations(conversations) : getGeneralConversations(conversations);
   const displayedGeneralConversations = showAllGeneralConversations
     ? generalConversations
-    : generalConversations.slice(0, visibleGeneralConversationLimit);
+    : getCollapsedConversations(generalConversations, visibleGeneralConversationLimit, selectedConversationId);
   return (
     <Box
       component="nav"
@@ -552,6 +560,7 @@ function PropertyNavigation({
                 <ListItemButton
                   component={Link}
                   to={`/landlord/ai-center?conversationId=${encodeURIComponent(conversationId)}`}
+                  selected={selectedConversationId != null && String(selectedConversationId) === String(conversationId)}
                   onClick={onNavigate}
                   sx={{
                     minWidth: 0,
@@ -770,7 +779,7 @@ function PropertyNavigation({
               const showingAll = showAllPropertyIds.has(String(property.id));
               const displayedConversations = showingAll
                 ? propertyConversations
-                : propertyConversations.slice(0, visiblePropertyConversationLimit);
+                : getCollapsedConversations(propertyConversations, visiblePropertyConversationLimit, selectedConversationId);
               return (
                 <Box component="li" key={property.id} sx={{ display: 'flex', flexDirection: 'column' }}>
                   <Box
@@ -1004,6 +1013,7 @@ PropertyNavigation.propTypes = {
   total: PropTypes.number,
   loading: PropTypes.bool.isRequired,
   search: PropTypes.string.isRequired,
+  locationSearch: PropTypes.string.isRequired,
   searchId: PropTypes.string.isRequired,
   onSearch: PropTypes.func.isRequired,
   pathname: PropTypes.string.isRequired,
