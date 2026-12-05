@@ -130,21 +130,23 @@ public partial class AICopilotService
 
         var now = DateTime.UtcNow;
         var today = now.Date;
-        var label = SafeMaintenanceLabel(property.Name, true) ?? SafeMaintenanceLabel(property.StreetAddress, true) ?? "this property";
+        var address = SafeAuthorizedPropertyAddress(property.StreetAddress);
+        var label = SafeMaintenanceLabel(property.Name, true) ?? address ?? "this property";
         var response = new WrenChatResponseDto
         {
             Content = $"{label} has {CountLabel(property.UnitCount, "unit") }.",
             ConversationTitle = "Property details",
             Sources = [BuildSource("portfolio", now)],
-            VoiceDisplayValues = [label, SafeMaintenanceLabel(property.StreetAddress, allowAddress: true)],
+            VoiceDisplayValues = [label, address],
+            VerifiedStreetAddress = address,
             Navigation = includeNavigation ? new()
             {
                 Route = FormattableString.Invariant($"/landlord/property/{property.Id}"),
                 Explicit = explicitNavigation
             } : null
         };
-        if (!string.IsNullOrWhiteSpace(property.StreetAddress))
-            response.Items.Add(new() { Title = "Address", Detail = property.StreetAddress });
+        if (address != null)
+            response.Items.Add(new() { Title = "Address", Detail = address });
         response.Items.Add(new() { Title = "Units", Detail = CountLabel(property.UnitCount, "unit") });
         if (!includeDetails) return response;
 

@@ -129,6 +129,24 @@ namespace brownstone_hub_api.Services.RentCollectionService
                 // 🔹 Total expected baseline (all leases monthly rent, regardless of payments)
                 var totalMonthlyRent = leases.Where(l => l.RentAmount.HasValue).Sum(l => l.RentAmount!.Value);
 
+                // Use the same live long-term lease definition as the portfolio rent roll.
+                // A future start may contribute proration to ExpectedThisMonth but cannot
+                // inflate today's rent roll; select one deterministic lease per unit.
+                var liveRentRollLeases = await _context.Leases.AsNoTracking()
+                    .Where(LeaseOccupancy.ActiveOn(localToday))
+                    .Where(lease => lease.Unit.Property.OrganizationId == organizationId && !lease.Unit.Property.IsDeleted &&
+                        (lease.OrganizationId == organizationId || lease.OrganizationId == null) &&
+                        lease.Unit.RentalMode == ERentalMode.LongTerm &&
+                        (!propertyId.HasValue || lease.Unit.PropertyId == propertyId))
+                    .OrderBy(lease => lease.UnitId)
+                    .ThenBy(lease => lease.EndDate.HasValue && lease.EndDate.Value.Date == localToday.Date ? 0 : 1)
+                    .ThenByDescending(lease => lease.StartDate).ThenByDescending(lease => lease.Id)
+                    .Select(lease => new { lease.UnitId, lease.RentAmount, lease.RentFrequency })
+                    .ToListAsync();
+                var currentRentRoll = liveRentRollLeases
+                    .GroupBy(lease => lease.UnitId)
+                    .Sum(unit => RentCalculator.MonthlyEquivalent(unit.First().RentAmount, unit.First().RentFrequency));
+
                 // 🔹 Expected this month (all leases active this month)
                 var expectedThisMonth = RentCalculator.TotalExpected(leases, startOfMonth, endOfMonth);
 
@@ -275,6 +293,7 @@ namespace brownstone_hub_api.Services.RentCollectionService
                         PropertyId = propertyId,
                         Period = startOfMonth.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture),
                         TotalMonthlyRent = totalMonthlyRent,
+                        CurrentRentRoll = currentRentRoll,
                         CollectedThisMonth = collectedThisMonth,
                         ExpectedThisMonth = expectedThisMonth,
                         RemainingThisMonth = historical ? Math.Max(0m, expectedThisMonth - collectedThisMonth) : remainingThisMonth,

@@ -3,18 +3,43 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as ownerHome from './ownerHome.js';
 import * as rentMetrics from './rentCollectionMetrics.js';
-import { getPropertyNextUnpaidRentDate } from '../sections/landlord/property/propertyHeaderMetrics.mjs';
 
-test('the property and dashboard use the same scheduled date when advance rent moves the next unpaid date', () => {
+test('the property and dashboard use the next unpaid date after the current period is paid', () => {
   const records = [{ propertyId: 155, leaseId: 244, dueDate: '2027-01-01T00:00:00',
     currentBillingPeriod: { nextUnpaidDueDate: '2027-02-01', paidInFull: true } }];
   const propertyHeader = readFileSync(new URL('../sections/landlord/property/PropertyHeader.jsx', import.meta.url), 'utf8');
 
-  assert.equal(ownerHome.getPropertyRentDueDate(155, records), '2027-01-01');
-  assert.equal(rentMetrics.getPropertyRentDueDate(155, records), '2027-01-01');
-  assert.equal(getPropertyNextUnpaidRentDate(records, 155), '2027-02-01');
+  assert.equal(ownerHome.getPropertyRentDueDate(155, records), '2027-02-01');
+  assert.equal(rentMetrics.getPropertyRentDueDate(155, records), '2027-02-01');
   assert.match(propertyHeader, /getPropertyRentDueDate\(propertyId, rentRecords/);
-  assert.match(propertyHeader, /label="Next unpaid rent"/);
+  assert.doesNotMatch(propertyHeader, /label="Next unpaid rent"/);
+});
+
+test('dashboard explicitly reconciles the current rent roll with a prorated scheduled month', () => {
+  const overview = ownerHome.getOwnerRentOverview({
+    period: '2026-12',
+    currentRentRoll: 4200,
+    expectedThisMonth: 4529.03,
+    collectedThisMonth: 1000,
+    overdue: 0
+  });
+  const view = readFileSync(new URL('../sections/landlord/dashboard/OwnerRentOverview.jsx', import.meta.url), 'utf8');
+
+  assert.equal(overview.currentRentRoll, 4200);
+  assert.equal(overview.hasCurrentRentRoll, true);
+  assert.equal(overview.expectedRent, 4529.03);
+  assert.equal(Number(overview.scheduledRentDelta.toFixed(2)), 329.03);
+  assert.match(view, /rent\.hasCurrentRentRoll && rent\.currentRentRoll !== rent\.expectedRent/);
+  assert.match(view, /Current rent roll: \$\{formatCurrency\(rent\.currentRentRoll\)\}\/mo\. This month's scheduled rent is \$\{formatCurrency\(Math\.abs\(rent\.scheduledRentDelta\)\)\}/);
+  assert.match(view, /includes proration and leases starting later this month\./);
+  assert.match(view, /rent\.currentRentRoll !== rent\.expectedRent/);
+
+  const zeroRoll = ownerHome.getOwnerRentOverview({ currentRentRoll: 0, expectedThisMonth: 329.03, collectedThisMonth: 0 });
+  assert.equal(zeroRoll.hasCurrentRentRoll, true);
+  assert.equal(zeroRoll.scheduledRentDelta, 329.03);
+
+  const olderResponse = ownerHome.getOwnerRentOverview({ expectedThisMonth: 329.03, collectedThisMonth: 0 });
+  assert.equal(olderResponse.hasCurrentRentRoll, false);
 });
 
 test('the Leases and Dashboard overdue totals use the same collection amount', () => {
@@ -82,6 +107,9 @@ test('an empty month can still have overdue rent, and older responses can omit t
     income: 0,
     remainingRent: 0,
     collectionPct: 0,
+    currentRentRoll: 0,
+    hasCurrentRentRoll: false,
+    scheduledRentDelta: 0,
     period: null,
     overdue: 300
   });

@@ -104,6 +104,59 @@ public sealed class WrenPaymentDraftTests
         payments.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnrelatedMaintenanceRequest_DoesNotResumeAnIncompletePaymentDraft(bool dismiss)
+    {
+        await using var database = await WrenChatRelationalAdversarialTests.RelationalDatabase.CreateAsync();
+        await using var db = database.Context();
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE OrganizationMembers SET Role = 'Manager', CanManageProperties = 1, CanManageBilling = 1
+            WHERE OrganizationId = 101 AND UserId = 201;
+            CREATE TABLE Leases (Id INTEGER PRIMARY KEY, UnitId INTEGER NOT NULL, Name TEXT, IsDeleted INTEGER NOT NULL DEFAULT 0,
+                IsActive INTEGER NOT NULL DEFAULT 1);
+            INSERT INTO Properties (Id, OrganizationId, IsDeleted, Name, StreetAddress, City, State, ZipCode)
+                VALUES (301, 101, 0, 'Shannon House', '1317 Shannonhouse Dr', 'Charlotte', 'NC', '28215'),
+                       (302, 101, 0, 'Willow House', '22 Fixture Ave', 'Charlotte', 'NC', '28215');
+            INSERT INTO Units (Id, PropertyId, Name) VALUES (401, 301, 'Unit A');
+            INSERT INTO Leases (Id, UnitId, IsDeleted) VALUES (501, 401, 0);
+            """);
+        var payments = new Mock<IPaymentService>(MockBehavior.Strict);
+        var service = Service(db, payments.Object);
+
+        var draft = await service.ChatAsync(101, 201, new WrenChatRequestDto
+        {
+            ClientRequestId = $"payment-cancel-route-{Guid.NewGuid():N}", ContextPropertyId = 301,
+            ContextLeaseId = 501, Message = "Record a $100 rent payment."
+        });
+        Assert.True(draft.Success, draft.Message);
+        Assert.Contains("what date", draft.Data!.Content, StringComparison.OrdinalIgnoreCase);
+
+        if (dismiss)
+        {
+            var cancelled = await service.ChatAsync(101, 201, new WrenChatRequestDto
+            {
+                ClientRequestId = "dismiss-partial-payment-review", ConversationId = draft.Data.ConversationId,
+                ContextPropertyId = 302, Message = "cancel this payment"
+            });
+            Assert.True(cancelled.Success, cancelled.Message);
+            Assert.Contains("discarded the rent payment draft", cancelled.Data!.Content);
+            Assert.Null(cancelled.Data.RecordPaymentPreview);
+        }
+
+        var unrelated = await service.ChatAsync(101, 201, new WrenChatRequestDto
+        {
+            ClientRequestId = $"payment-cancel-route-next-{Guid.NewGuid():N}", ConversationId = draft.Data.ConversationId,
+            ContextPropertyId = 301, ContextLeaseId = 501, Message = "Create a maintenance request for a leaking faucet."
+        });
+
+        Assert.True(unrelated.Success, unrelated.Message);
+        Assert.DoesNotContain("what date should I record", unrelated.Data!.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(unrelated.Data.RecordPaymentPreview);
+        payments.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task UpdatePayment_MissingTargetThenFields_PreservesDraftUntilConfirmation()
     {

@@ -23,7 +23,7 @@ import {
 import { FEATURE_KEYS } from 'utils/featureReadiness';
 import { createWrenChatRequestAttempt } from 'utils/wrenChatRequestAttempt';
 import { getWrenNewChatGreeting, sortWrenConversationsMostRecentFirst } from 'utils/wrenConversations';
-import { presentPersistedWrenUserMessage } from 'utils/wrenHistoryPresentation';
+import { presentPersistedWrenAssistantMessage, presentPersistedWrenUserMessage } from 'utils/wrenHistoryPresentation';
 import { hasWrenDisplayValue, isZeroWrenMetricValue } from 'utils/wrenMetricValue';
 import { resolveWrenAutoNavigation } from 'utils/wrenNavigation';
 import { isTenantMessageConfirmation, latestWrenConfirmation, parseWrenVoiceConfirmation } from 'utils/wrenVoiceConfirmation';
@@ -125,7 +125,7 @@ const mapMessage = (value) => {
   return {
     id: readField(value, 'id', 'Id') || `${readField(value, 'role', 'Role')}-${Date.now()}-${Math.random()}`,
     role,
-    content: presentPersistedWrenUserMessage(role, content),
+    content: presentPersistedWrenAssistantMessage(role, presentPersistedWrenUserMessage(role, content)),
     followUpQuestion: readField(value, 'followUpQuestion', 'FollowUpQuestion'),
     createdAt: readField(value, 'createdAt', 'CreatedAt'),
     tool: hasDetails && activityLabel && activityStatus
@@ -482,9 +482,10 @@ export function WrenConversationProvider({ children }) {
     setSelectedConversationId(id);
   };
 
-  const handleSend = async (suggestedPrompt, { voiceMode = false } = {}) => {
+  const handleSend = async (suggestedPrompt, { voiceMode = false, cancelPaymentDraft = false } = {}) => {
     const incomingPrompt = (suggestedPrompt ?? input).trim();
     if (!incomingPrompt) return;
+    if (cancelPaymentDraft && (chatSendBlocked || streamAbortRef.current)) return 'Wren is busy. Try cancelling again in a moment.';
     if (streamAbortRef.current || conversationLoading || routeSelectionPending) {
       return voiceMode ? { deferred: true, reply: 'I’m still working. I’ll get to that next.' } : undefined;
     }
@@ -498,7 +499,7 @@ export function WrenConversationProvider({ children }) {
     let propertyContextChoiceMessageId = null;
     let acceptedPropertyChoice = null;
     const propertyChoice = propertyChoiceRef.current;
-    if (propertyChoice && propertyChoice.pageContextKey === pageContextKey && propertyChoice.conversationId === conversationIdRef.current) {
+    if (!cancelPaymentDraft && propertyChoice && propertyChoice.pageContextKey === pageContextKey && propertyChoice.conversationId === conversationIdRef.current) {
       const chosenId = chooseWrenPropertyContext(incomingPrompt, propertyChoice);
       if (chosenId == null) {
         const clarification = `Say ${propertyChoice.chatPropertyName} or ${propertyChoice.pagePropertyName} so I use the right property.`;
@@ -519,7 +520,7 @@ export function WrenConversationProvider({ children }) {
       propertyChoiceRef.current = null;
     }
 
-    if (!voiceMode && !acceptedPropertyChoice) {
+    if (!voiceMode && !cancelPaymentDraft && !acceptedPropertyChoice) {
       const pending = latestWrenConfirmation(messages);
       const confirmation = pending?.pendingConfirmation;
       if (isTenantMessageConfirmation(confirmation) && confirmation.id) {
@@ -641,6 +642,17 @@ export function WrenConversationProvider({ children }) {
       if (previewLeaseId) {
         const confirmation = mapConfirmation(readField(response, 'pendingConfirmation', 'PendingConfirmation'));
         const assistantId = readField(response, 'assistantMessageId', 'AssistantMessageId');
+        const dismissPaymentReview = async () => {
+          // This callback belongs to the response that opened this review. Do not
+          // turn a delayed close into a cancellation in whichever chat is selected
+          // later; that could cancel an unrelated draft.
+          if (String(conversationIdRef.current) !== String(serverConversationId)) {
+            drawer.closePaymentAddDrawer();
+            return;
+          }
+          if (confirmation?.id) return handleResolveConfirmation(assistantId, confirmation.id, false, true);
+          return handleSend('cancel this payment', { cancelPaymentDraft: true });
+        };
         drawer.openPaymentAddDrawer({ wrenPayment: {
           leaseId: previewLeaseId,
           propertyId: recordId(readField(preview, 'propertyId', 'PropertyId')),
@@ -653,10 +665,14 @@ export function WrenConversationProvider({ children }) {
           confirmationId: confirmation?.id,
           onResolve: confirmation?.id
             ? (confirm) => handleResolveConfirmation(assistantId, confirmation.id, confirm, true)
-            : null
+            : null,
+          // A partial payment preview has no confirmation to decline, so its draft
+          // would otherwise remain the latest server-side state after the drawer is
+          // dismissed. Persist an explicit cancellation before allowing a new turn.
+          onDismiss: dismissPaymentReview
         } });
         if (isFullPageRef.current && voiceMode) setDockOpen(true);
-      } else if (drawer.paymentAddInitialSelection?.wrenPayment) {
+      } else if (cancelPaymentDraft || drawer.paymentAddInitialSelection?.wrenPayment) {
         drawer.closePaymentAddDrawer();
       }
       setSelectedConversationTitle(title);
@@ -704,7 +720,7 @@ export function WrenConversationProvider({ children }) {
       chatRequestAttemptRef.current.fail(requestAttempt);
       if (selectionVersionRef.current === version && scopeGuardRef.current.isCurrent(scopeRequest, currentScopeRef.current)) {
         const failure = errorMessage(error, 'I could not access your Property Peace data for that request. Please try again.');
-        setInput((draft) => draft || prompt);
+        if (!cancelPaymentDraft) setInput((draft) => draft || prompt);
         setMessages((current) =>
           current.map((message) =>
             message.id === assistantPlaceholderId
@@ -716,7 +732,7 @@ export function WrenConversationProvider({ children }) {
               : message
           )
         );
-        if (voiceMode) return failure;
+        if (voiceMode || cancelPaymentDraft) return failure;
       }
     } finally {
       if (streamAbortRef.current === controller) streamAbortRef.current = null;

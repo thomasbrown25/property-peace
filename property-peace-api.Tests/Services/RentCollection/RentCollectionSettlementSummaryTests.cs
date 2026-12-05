@@ -1,6 +1,7 @@
 using brownstone_hub_api.Data;
 using brownstone_hub_api.Dtos.Lease;
 using brownstone_hub_api.Dtos.Payment;
+using brownstone_hub_api.Enums;
 using brownstone_hub_api.Models;
 using brownstone_hub_api.Repositories.Leases;
 using brownstone_hub_api.Repositories.MaintenanceRequests;
@@ -302,6 +303,48 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
         result.Data!.RentRecords.Should().BeEmpty();
         result.Data.Summary.ExpectedThisMonth.Should().Be(0m);
         result.Data.Summary.CollectedThisMonth.Should().Be(0m);
+        result.Data.Summary.CurrentRentRoll.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task GetRentCollection_SeparatesCurrentRentRollFromLaterStartingLease()
+    {
+        var currentOne = ActiveLease(101);
+        currentOne.RentAmount = 2_100m;
+        currentOne.StartDate = DateTime.Today.AddMonths(-2);
+        currentOne.EndDate = DateTime.Today.AddYears(1);
+        var currentTwo = ActiveLease(102);
+        currentTwo.RentAmount = 2_100m;
+        currentTwo.StartDate = DateTime.Today.AddMonths(-1);
+        currentTwo.EndDate = DateTime.Today.AddYears(1);
+        var laterStart = ActiveLease(103);
+        laterStart.RentAmount = 1_000m;
+        laterStart.StartDate = DateTime.Today.AddDays(1);
+        laterStart.EndDate = laterStart.StartDate.Value.AddYears(1);
+        _leases.Setup(repository => repository.GetLeasesByOrganizationId(OrganizationId, true))
+            .ReturnsAsync([currentOne, currentTwo, laterStart]);
+        AddLiveRentRollLease(201, 301, 2_100m, "Monthly", DateTime.Today.AddMonths(-2));
+        AddLiveRentRollLease(202, 302, 2_100m, "Monthly", DateTime.Today.AddMonths(-1));
+        AddLiveRentRollLease(203, 303, 1_000m, "Monthly", DateTime.Today.AddDays(1));
+
+        var result = await _sut.GetRentCollection(OrganizationId);
+
+        result.Success.Should().BeTrue();
+        result.Data!.Summary.CurrentRentRoll.Should().Be(4_200m);
+    }
+
+    [Fact]
+    public async Task GetRentCollection_CurrentRentRollUsesMonthlyEquivalentsAndOneLiveLongTermLeasePerUnit()
+    {
+        AddLiveRentRollLease(211, 311, 100m, "Weekly", DateTime.Today.AddMonths(-2));
+        AddLiveRentRollLease(212, 312, 700m, "Monthly", DateTime.Today.AddMonths(-2));
+        AddLiveRentRollLease(213, 312, 900m, "Monthly", DateTime.Today.AddDays(-1));
+        AddLiveRentRollLease(214, 313, 500m, "Monthly", DateTime.Today.AddMonths(-2), ERentalMode.ShortTerm);
+
+        var result = await _sut.GetRentCollection(OrganizationId);
+
+        result.Success.Should().BeTrue();
+        result.Data!.Summary.CurrentRentRoll.Should().Be(100m * 52m / 12m + 900m);
     }
 
     [Fact]
@@ -334,6 +377,22 @@ public sealed class RentCollectionSettlementSummaryTests : IDisposable
         StartDate = DateTime.Today,
         EndDate = DateTime.Today.AddYears(1)
     };
+
+    private void AddLiveRentRollLease(long leaseId, long unitId, decimal rent, string frequency, DateTime start,
+        ERentalMode rentalMode = ERentalMode.LongTerm)
+    {
+        var property = _context.Properties.Local.SingleOrDefault(existing => existing.Id == unitId + 1_000)
+            ?? new Property { Id = unitId + 1_000, OrganizationId = OrganizationId };
+        var unit = _context.Units.Local.SingleOrDefault(existing => existing.Id == unitId)
+            ?? new Unit { Id = unitId, PropertyId = property.Id, Property = property, RentalMode = rentalMode };
+        var lease = new Lease
+        {
+            Id = leaseId, UnitId = unit.Id, Unit = unit, OrganizationId = OrganizationId, IsActive = true,
+            StartDate = start, EndDate = DateTime.Today.AddYears(1), RentAmount = rent, RentFrequency = frequency
+        };
+        _context.Add(lease);
+        _context.SaveChanges();
+    }
 
     private void AddSettlement(long id, long leaseId, long organizationId, StripeRentPaymentStatus status, long cents,
         DateTimeOffset? transferEligibleAt = null)

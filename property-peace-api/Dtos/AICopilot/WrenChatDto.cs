@@ -29,6 +29,7 @@ namespace brownstone_hub_api.Dtos.AICopilot
     public class WrenChatResponseDto
     {
         internal long? ResolvedPaymentId { get; set; }
+        internal string? VerifiedStreetAddress { get; set; }
         public long ConversationId { get; set; }
         public long? ConversationPropertyId { get; set; }
         public bool ConversationReused { get; set; }

@@ -31,22 +31,13 @@ public partial class AICopilotService
             (WrenActionTypes.ReadFinances, "income, paid expenses, and recorded security deposits"),
             (WrenActionTypes.ReadVendors, "vendors")
         };
+        // Only advertise mutations with a completed, user-facing Wren flow. Other
+        // action-policy entries are authorization primitives or incomplete routes;
+        // listing them here makes Wren promise functionality it cannot fulfill.
         var changes = new (string Action, string Description)[]
         {
-            (WrenActionTypes.CreateMaintenanceRequest, "create maintenance requests"),
-            (WrenActionTypes.EditMaintenanceRequest, "edit request details"),
-            (WrenActionTypes.UpdateMaintenanceStatus, "change maintenance status"),
-            (WrenActionTypes.AssignMaintenanceVendor, "assign vendors"),
-            (WrenActionTypes.DeleteMaintenanceRequest, "remove eligible maintenance requests"),
             (WrenActionTypes.CreateRentPayment, "record manual rent payments"),
-            (WrenActionTypes.UpdateRentPayment, "edit manual rent payments"),
-            (WrenActionTypes.DeleteRentPayment, "delete eligible manual rent payments"),
-            (WrenActionTypes.RecordExpense, "record expenses"),
-            (WrenActionTypes.PublishListing, "publish listings"),
-            (WrenActionTypes.CreateLease, "create leases"),
-            (WrenActionTypes.RenewLease, "renew leases"),
-            (WrenActionTypes.UpdateProperty, "edit property details"),
-            (WrenActionTypes.UpdateUnit, "edit unit details")
+            (WrenActionTypes.RecordExpense, "record expenses")
         };
 
         var availableLookups = lookups.Where(item => WrenActionPolicy.Authorize(item.Action, organization, membership).IsAvailable)

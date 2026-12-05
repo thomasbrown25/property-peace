@@ -10,11 +10,25 @@ export const getOverdueRent = (summary) => {
 
 export function getPropertyRentDueDate(propertyId, records = [], unavailable = false) {
   if (propertyId == null || unavailable || !Array.isArray(records)) return null;
-  return records
+  const propertyRecords = records
     .filter((record) => String(record.propertyId ?? record.PropertyId) === String(propertyId))
-    .map((record) => String(record.dueDate ?? record.DueDate ?? '').slice(0, 10))
+  // A paid current period can leave DueDate on the period that was just paid.
+  // Prefer the ledger's next unpaid date so every landlord surface names the
+  // payment the tenant actually owes next.
+  const nextDue = propertyRecords
+    .map((record) => {
+      const period = record.currentBillingPeriod ?? record.CurrentBillingPeriod;
+      const hasLedgerDue = period && (Object.hasOwn(period, 'nextUnpaidDueDate') || Object.hasOwn(period, 'NextUnpaidDueDate'));
+      // A ledger date (including explicit null) is authoritative for its lease.
+      // Only records without billing-period data may fall back to their schedule.
+      return hasLedgerDue
+        ? period.nextUnpaidDueDate ?? period.NextUnpaidDueDate
+        : record.dueDate ?? record.DueDate;
+    })
+    .map((date) => String(date ?? '').slice(0, 10))
     .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T12:00:00Z`)))
-    .sort()[0] ?? null;
+    .sort()[0];
+  return nextDue ?? null;
 }
 
 const FINALIZED_RENT_STATUSES = new Set(['completed', 'paid']);
@@ -50,7 +64,11 @@ export const normalizeRentCollectionMetrics = (summary = {}) => {
   const remainingRent = Math.max(0, expectedRent - collectedAgainstExpected);
   const collectionPct = expectedRent > 0 ? Math.min(100, (collectedAgainstExpected / expectedRent) * 100) : 0;
 
-  return { expectedRent, income, remainingRent, collectionPct };
+  const currentRentRollValue = summary?.currentRentRoll ?? summary?.CurrentRentRoll;
+  const hasCurrentRentRoll = currentRentRollValue != null && Number.isFinite(Number(currentRentRollValue)) && Number(currentRentRollValue) >= 0;
+  const currentRentRoll = finiteNonNegative(currentRentRollValue);
+  const scheduledRentDelta = expectedRent - currentRentRoll;
+  return { expectedRent, income, remainingRent, collectionPct, currentRentRoll, hasCurrentRentRoll, scheduledRentDelta };
 };
 
 export const buildCurrentMonthMoneySeries = ({ payments = [], expenses = [], now = new Date() } = {}) => {

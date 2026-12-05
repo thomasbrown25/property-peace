@@ -176,6 +176,21 @@ test('Wren starter prompts and composer fail closed when the runtime is unavaila
   assert.match(aiCenter, /disabled=\{chatSendBlocked \|\| !input\.trim\(\)\}/);
 });
 
+test('dismissing a Wren payment preview explicitly cancels its server-side draft', async () => {
+  const [context, drawer] = await Promise.all([
+    source('contexts/WrenConversationContext.jsx'),
+    source('components/drawers/RecordPaymentDrawer.jsx')
+  ]);
+
+  assert.match(context, /const dismissPaymentReview = async \(\) => \{[\s\S]*conversationIdRef\.current[\s\S]*handleSend\('cancel this payment', \{ cancelPaymentDraft: true \}\)/);
+  assert.match(context, /else if \(cancelPaymentDraft \|\| drawer\.paymentAddInitialSelection\?\.wrenPayment\) \{\s*drawer\.closePaymentAddDrawer\(\)/);
+  assert.match(context, /if \(voiceMode \|\| cancelPaymentDraft\) return failure;/);
+  assert.match(context, /onDismiss: dismissPaymentReview/);
+  assert.match(drawer, /const dismiss = async \(\) => \{[\s\S]*payment\.onDismiss[\s\S]*setMessage\(await payment\.onDismiss\(\)/);
+  assert.match(drawer, /<ThemeAdaptiveDrawer open=\{open\} onClose=\{dismiss\}/);
+  assert.match(drawer, /aria-label="Close" onClick=\{dismiss\}/);
+});
+
 test('Wren sidebar quick questions send the same prompts as the welcome screen', async () => {
   const aiCenter = await source('pages/landlord/ai-center.jsx');
   const quickQuestions = aiCenter.split('Quick questions')[1]?.split('</Stack>')[0] ?? '';

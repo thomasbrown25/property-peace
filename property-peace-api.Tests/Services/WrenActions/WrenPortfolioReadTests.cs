@@ -69,6 +69,70 @@ public sealed class WrenPortfolioReadTests
     }
 
     [Fact]
+    public async Task Chat_GeneralRentReportsReturnToThePortfolioAfterVisitingAProperty()
+    {
+        await using var db = await SeedPortfolioAsync();
+        var service = CreateService(db);
+        var property = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-scope-open-first", Message = "Tell me about Sample QA House."
+        });
+        property.Success.Should().BeTrue(property.Message);
+
+        var relative = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-scope-explicit-followup", ConversationId = property.Data!.ConversationId,
+            ClientTimeZone = "Etc/UTC", Message = "What is the monthly rent roll for that property?"
+        });
+        relative.Success.Should().BeTrue(relative.Message);
+        relative.Data!.Content.Should().ContainAll("Sample QA House", "$1,000", "1 currently leased unit");
+
+        var overdue = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-scope-overdue", ConversationId = property.Data!.ConversationId,
+            ContextPropertyId = 517, Message = "How much rent is overdue?"
+        });
+        overdue.Success.Should().BeTrue(overdue.Message);
+        overdue.Data!.Content.Should().Contain("$6,200");
+
+        var named = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-scope-other", ConversationId = property.Data.ConversationId,
+            Message = "Tell me about 798 Fixture Maple Street."
+        });
+        named.Success.Should().BeTrue(named.Message);
+        var roll = await service.ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-scope-rent-roll", ConversationId = property.Data.ConversationId,
+            ContextPropertyId = 517, ClientTimeZone = "Etc/UTC", Message = "What is my total monthly rent roll?"
+        });
+        roll.Success.Should().BeTrue(roll.Message);
+        roll.Data!.Content.Should().ContainAll("$4,200", "4 currently leased units");
+    }
+
+    [Theory]
+    [InlineData("What maintenance is high priority?")]
+    [InlineData("Show high-priority maintenance requests.")]
+    public async Task Chat_HighPriorityMaintenanceCountsOnlyOpenHighPriorityRowsAndUsesAppReferences(string prompt)
+    {
+        await using var db = await SeedPortfolioAsync();
+        var request = await db.MaintenanceRequests.SingleAsync(request => request.Id == 93);
+        request.OrderNumber = "MR-2026-0018";
+        await db.SaveChangesAsync();
+
+        var result = await CreateService(db).ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-high-priority-maintenance", Message = prompt
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Content.Should().Contain("2 high-priority maintenance requests");
+        result.Data.Items.Should().HaveCount(2).And.OnlyContain(item => item.Detail.Contains("Burst pipe"));
+        result.Data.Items.Select(item => item.Detail).Should().Contain(detail => detail.Contains("MR-93"))
+            .And.Contain(detail => detail.Contains("MR-95")).And.NotContain(detail => detail.Contains("MR-2026"));
+    }
+
+    [Fact]
     public async Task Chat_RiskSummaryDisclosesUnavailableRentInsteadOfGivingAllClear()
     {
         await using var db = await SeedPortfolioAsync();

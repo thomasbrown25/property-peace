@@ -17,7 +17,10 @@ test('allocates collection progress from rent credited to the current period, no
       expectedRent: 1200,
       income: 0,
       remainingRent: 1200,
-      collectionPct: 0
+      collectionPct: 0,
+      currentRentRoll: 0,
+      hasCurrentRentRoll: false,
+      scheduledRentDelta: 1200
     }
   );
 });
@@ -29,7 +32,10 @@ test('falls back to collected-this-month arithmetic for older summaries without 
       expectedRent: 1200,
       income: 300,
       remainingRent: 900,
-      collectionPct: 25
+      collectionPct: 25,
+      currentRentRoll: 0,
+      hasCurrentRentRoll: false,
+      scheduledRentDelta: 1200
     }
   );
 });
@@ -41,7 +47,10 @@ test('clamps invalid and overpaid summary values to safe progress bounds', () =>
       expectedRent: 1200,
       income: 1400,
       remainingRent: 0,
-      collectionPct: 100
+      collectionPct: 100,
+      currentRentRoll: 0,
+      hasCurrentRentRoll: false,
+      scheduledRentDelta: 1200
     }
   );
 });

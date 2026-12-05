@@ -11,7 +11,7 @@ import { getPropertyRentBalance } from 'utils/leaseHeaderSummary';
 import { getPropertyRentDueDate } from 'utils/rentCollectionMetrics';
 import { useDrawer } from 'contexts/DrawerContext';
 import usePropertyRentCharges from 'hooks/usePropertyRentCharges';
-import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyNextUnpaidRentDate, getPropertyRentCollectionState, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
+import { currentLocalCollectionPeriod, formatCollectionPeriod, formatLeasedRent, getPropertyBillingProgress, getPropertyBillingRentDue, getPropertyRentCollectionState, getRentLease, propertyHeaderMetrics } from './propertyHeaderMetrics.mjs';
 
 const photoChipSx = {
   bgcolor: (theme) => alpha(theme.palette.brand.forest, 0.88),
@@ -55,10 +55,8 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
   const rentLeases = longTermUnits.map(getRentLease).filter(Boolean);
   const hasLongTermUnits = longTermUnits.length > 0;
   const hasRentLease = rentLeases.length > 0;
-  const scheduledDue = getPropertyRentDueDate(propertyId, rentRecords, rentLoading || rentError);
-  const nextUnpaid = rentLoading || rentError ? null : getPropertyNextUnpaidRentDate(rentRecords, propertyId);
-  const scheduledDueLabel = scheduledDue ? dateLabel(`${scheduledDue}T12:00:00`) : null;
-  const nextUnpaidLabel = nextUnpaid ? dateLabel(`${nextUnpaid}T12:00:00`) : null;
+  const nextDue = getPropertyRentDueDate(propertyId, rentRecords, rentLoading || rentError);
+  const nextDueDateLabel = nextDue ? dateLabel(`${nextDue}T12:00:00`) : null;
   const firstUnit = units[0];
   const firstLease = firstUnit?.lease ?? firstUnit?.Lease;
   const tenants = firstLease?.tenants ?? firstLease?.Tenants ?? [];
@@ -73,7 +71,7 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
   const { dueAmount, overduePercent, pastDue } = monthly;
   const period = billingProgress?.period ?? 'month';
   const collectionAvailable = !rentLoading && !rentError && propertyId != null;
-  const nextDueLabel = scheduledDueLabel ?? (rentLoading ? 'Loading…' : hasRentLease ? '—' : 'No lease');
+  const nextDueLabel = nextDueDateLabel ?? (rentLoading ? 'Loading…' : hasRentLease ? '—' : 'No lease');
   const billingRentDue = getPropertyBillingRentDue(rentRecords, propertyId);
   const rentCollectionState = getPropertyRentCollectionState(rentRecords, propertyId, { hasRentLease });
   const shouldLoadChargeLedger = collectionAvailable && rentCollectionState === 'unavailable';
@@ -225,9 +223,6 @@ export default function PropertyHeader({ property, onlinePaymentAction, rentReco
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 1.5, rowGap: 0.75 }}>
               <SummaryFact label="Next rent due" value={nextDueLabel} />
               <SummaryFact label="Leased rent" value={hasRentLease ? formatLeasedRent(longTermUnits) : 'No lease'} />
-              {nextUnpaidLabel && nextUnpaidLabel !== scheduledDueLabel && (
-                <SummaryFact label="Next unpaid rent" value={nextUnpaidLabel} />
-              )}
               <SummaryFact
                 label={isSingle ? 'Lease start' : 'Units'}
                 value={isSingle ? dateLabel(firstLease?.startDate ?? firstLease?.StartDate) : String(units.length)}

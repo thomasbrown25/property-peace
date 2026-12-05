@@ -148,6 +148,55 @@ public sealed class WrenLandlordWorkflowTests
     }
 
     [Fact]
+    public async Task NamedPropertyLeaseRenewal_UsesTheLeaseWorkflow_NotListingPublication()
+    {
+        await using var db = await SeedAsync();
+        db.Units.Add(new Unit { Id = 601, PropertyId = 301, OrganizationId = 101, Name = "Unit A" });
+        db.Tenants.Add(new Tenant { Id = 701, OrganizationId = 101, Firstname = "Jamie", Lastname = "Sample" });
+        db.Leases.Add(new Lease
+        {
+            Id = 801, UnitId = 601, OrganizationId = 101, StartDate = new DateTime(2026, 1, 1),
+            EndDate = new DateTime(2026, 12, 31), LeaseLength = 12, RentAmount = 1200,
+            RentFrequency = "Monthly", RentDueDay = 1, TenantLeases = [new TenantLease { TenantId = 701 }]
+        });
+        await db.SaveChangesAsync();
+        var (wren, _, _, executor) = CreateService(db);
+
+        var reply = await wren.ChatAsync(101, 201, new WrenChatRequestDto
+        {
+            ClientRequestId = "wren-renew-named-property", Message = "Renew the Shannon House lease."
+        });
+
+        Assert.True(reply.Success, reply.Message);
+        Assert.DoesNotContain("listing", reply.Data!.Content, StringComparison.OrdinalIgnoreCase);
+        var confirmation = await db.WrenActionConfirmations.SingleAsync();
+        Assert.Equal(WrenActionTypes.RenewLease, confirmation.ActionType);
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CapabilitiesAdvertiseOnlyCompletedMutationFlows()
+    {
+        await using var db = await SeedAsync();
+        var (wren, _, _, _) = CreateService(db);
+
+        var reply = await wren.ChatAsync(101, 201, new WrenChatRequestDto
+        {
+            ClientRequestId = "wren-capabilities-supported-mutations", Message = "What can you do?"
+        });
+
+        Assert.True(reply.Success, reply.Message);
+        Assert.DoesNotContain("record manual rent payments", reply.Data!.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("record expenses", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("create maintenance requests", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("edit request details", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("publish listings", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("create leases", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("renew leases", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("edit property details", reply.Data.Content, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ExpenseKeepsThePropertyAmountAndDescriptionWhileAskingForCategory()
     {
         await using var db = await SeedAsync();

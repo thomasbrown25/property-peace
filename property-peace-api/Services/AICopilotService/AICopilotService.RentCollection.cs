@@ -22,9 +22,6 @@ public partial class AICopilotService
     private static readonly Regex LeadingOverdueRentProperty = new(
         $@"\bdoes\s+(?<property>[^.!?]+?)\s+have\s+(?:any\s+)?{RentArrears}\s+{RentPayments}\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-    private static readonly Regex LocalRentReference = new(
-        @"\b(?:here|(?:this|that|the current|the selected)\s+(?:property|building))\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private sealed record OverdueRentReceipt(long? PropertyId, bool HasOverdue);
 
@@ -91,7 +88,7 @@ public partial class AICopilotService
         var (answer, displayValues) = includeContacts
             ? BuildOverdueTenantResponse(overdue)
             : BuildOverdueRentResponse(overdue, includeTenantNames, propertyLabel);
-        var focus = !conversation.PropertyId.HasValue && (scope.PropertyId.HasValue || question != null && AsksAboutPortfolio(question))
+        var focus = !conversation.PropertyId.HasValue && (scope.PropertyId.HasValue || question != null)
             ? new PropertyFocus(scope.PropertyId) : null;
         return await PersistAssistantResponseAsync(operation, conversation, userMessage, answer, isFirstTurn,
             cancellationToken, sensitiveValues, [BuildSource(RentCollectionSourceKind, DateTime.UtcNow)], displayValues,
@@ -111,8 +108,20 @@ public partial class AICopilotService
                 "rejected", "forbidden", cancellationToken);
 
         if (propertyId is not { } collectionPropertyId)
-            return await PersistAssistantResponseAsync(operation, conversation, userMessage,
-                new() { Content = "Which property should I check? Open it or tell me its name." }, isFirstTurn, cancellationToken, sensitiveValues);
+        {
+            var collection = await _rentCollectionService.GetRentCollection(organizationId, includeLifetime: true);
+            if (collection is not { Success: true, Data.Summary: { } summary })
+                return await PersistAssistantResponseAsync(operation, conversation, userMessage,
+                    new() { Content = "I couldn’t check portfolio rent collection right now." }, isFirstTurn, cancellationToken, sensitiveValues);
+
+            return await PersistAssistantResponseAsync(operation, conversation, userMessage, new()
+            {
+                ConversationTitle = "Rent collection",
+                Content = $"Across your portfolio, {FormatMoney(summary.CollectedThisMonth)} has been collected toward " +
+                    $"{FormatMoney(summary.ExpectedThisMonth)} scheduled this month. {FormatMoney(summary.Overdue)} is overdue."
+            }, isFirstTurn, cancellationToken, sensitiveValues, [BuildSource(RentCollectionSourceKind, DateTime.UtcNow)],
+                propertyFocus: new PropertyFocus(null));
+        }
 
         // The lease ledger allocates finalized payments to their oldest rent charges. Never infer a
         // current balance by subtracting receipt dates from monthly rent; a receipt may settle an
@@ -164,9 +173,11 @@ public partial class AICopilotService
             ]
         };
         var propertyFocus = !conversation.PropertyId.HasValue ? new PropertyFocus(collectionPropertyId) : null;
+        var scopeLabel = await LabelPropertyReportAsync(response, organizationId, collectionPropertyId, cancellationToken);
         return await PersistAssistantResponseAsync(operation, conversation, userMessage, response, isFirstTurn,
             cancellationToken, sensitiveValues,
             [new() { Kind = "lease-rent-ledger", Label = "Lease ledger", WorkflowRoute = "/landlord/leases", RetrievedAtUtc = DateTime.UtcNow }],
+            exactAllowedDisplayValues: [scopeLabel],
             propertyFocus: propertyFocus);
     }
 
@@ -183,7 +194,8 @@ public partial class AICopilotService
 
         var reference = OverdueRentProperty.Match(question).Groups["property"];
         if (!reference.Success) reference = LeadingOverdueRentProperty.Match(question).Groups["property"];
-        if (LocalRentReference.IsMatch(question) && (!reference.Success || LocalRentReference.IsMatch(reference.Value)))
+        if (IsRelativeReportProperty(question) && (!reference.Success || IsRelativeReportProperty(reference.Value) ||
+            NormalizeForMatch(reference.Value) is "there" or "it" or "thatone" or "thisone"))
         {
             if (propertyId.HasValue) return (propertyId, null);
             var contextual = await ResolvePropertyReadFocusAsync(conversation, contextPropertyId, false, cancellationToken);
@@ -197,8 +209,7 @@ public partial class AICopilotService
             "myportfolio" or "ourportfolio" or "theportfolio" or "thisworkspace" or "theworkspace" or "allproperties" or
             "allmyproperties" or "allourproperties" or "themonth" or "thismonth")
         {
-            if (propertyId.HasValue) return (propertyId, null);
-            var contextual = await ResolvePropertyReadFocusAsync(conversation, contextPropertyId, AsksAboutPortfolio(question), cancellationToken);
+            var contextual = await ResolvePropertyReportAsync(conversation, contextPropertyId, question, cancellationToken);
             return (contextual.Focus?.PropertyId, contextual.Error);
         }
         var matches = FindStatusProperties(reference.Value, await _propertyRepository.GetPropertiesByOrganizationId(organizationId), organizationId);

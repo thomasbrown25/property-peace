@@ -53,6 +53,20 @@ test('dashboard next rent due uses the earliest upcoming property date even when
   assert.equal(getPropertyRentDueDate(1, records, true), null);
 });
 
+test('dashboard falls back to scheduled dates only for leases without billing ledger data', () => {
+  assert.equal(getPropertyRentDueDate(1, [
+    { propertyId: 1, dueDate: '2027-01-01', currentBillingPeriod: { nextUnpaidDueDate: null } },
+    { propertyId: 1, dueDate: '2027-02-01' }
+  ]), '2027-02-01');
+  assert.equal(getPropertyRentDueDate(1, [
+    { propertyId: 1, dueDate: '2027-01-01', currentBillingPeriod: { nextUnpaidDueDate: '2027-03-01' } },
+    { propertyId: 1, dueDate: '2027-02-01' }
+  ]), '2027-02-01');
+  assert.equal(getPropertyRentDueDate(1, [
+    { propertyId: 1, dueDate: '2027-01-01', currentBillingPeriod: { nextUnpaidDueDate: null } }
+  ]), null);
+});
+
 test('home places due date after rent status and replaces operations', () => {
   const home = readFileSync(new URL('../sections/landlord/dashboard/OwnerTodayHome.jsx', import.meta.url), 'utf8');
   assert.ok(home.includes("['Property', 'Rent paid', 'Rent status', 'Next rent due']"));
