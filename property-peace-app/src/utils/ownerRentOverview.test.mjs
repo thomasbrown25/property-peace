@@ -15,7 +15,7 @@ test('the property and dashboard use the next unpaid date after the current peri
   assert.doesNotMatch(propertyHeader, /label="Next unpaid rent"/);
 });
 
-test('dashboard explicitly reconciles the current rent roll with a prorated scheduled month', () => {
+test('dashboard summarizes scheduled rent and cash received without itemized breakdowns', () => {
   const overview = ownerHome.getOwnerRentOverview({
     period: '2026-12',
     currentRentRoll: 4200,
@@ -37,20 +37,10 @@ test('dashboard explicitly reconciles the current rent roll with a prorated sche
   assert.match(view, /includes proration and leases starting later this month\./);
   assert.match(view, /applied to scheduled rent of/);
   assert.match(view, /Cash received this month:[\s\S]*formatCurrency\(rent\.cashReceivedThisMonth\)/);
-  assert.match(view, /Cash received → Applied to this month's scheduled rent → Not applied/);
-  assert.match(view, /rent\.cashNotAppliedToScheduledRent/);
-  assert.match(view, /rent\.cashNotAppliedBreakdown\.map/);
-  assert.match(view, /rent\.priorCashAppliedToScheduledRent !== 0/);
   assert.match(view, /Scheduled-rent progress uses[\s\S]*applied to this month's charges/);
-  assert.match(view, /cashReceiptBreakdown/);
-  assert.match(view, /scheduledRentAllocations/);
   assert.match(view, /rent\?\.hasCashReceivedThisMonth/);
-  assert.match(view, /rent\.currentRentRoll !== rent\.expectedRent/);
-  assert.match(view, /Scheduled rent by lease/);
-  assert.match(view, /Scheduled rent reconciliation/);
-  assert.match(view, /Posted cash receipts/);
-  assert.match(view, /Cash and scheduled rent reconciliation/);
-  assert.match(view, /Payments and adjustments applied to this month's scheduled rent/);
+  assert.doesNotMatch(view, /rent\.(scheduledRentBreakdown|cashNotAppliedBreakdown|cashReceiptBreakdown|scheduledRentAllocations)/);
+  assert.doesNotMatch(view, /cash bridge/);
 
   const zeroRoll = ownerHome.getOwnerRentOverview({ currentRentRoll: 0, expectedThisMonth: 329.03, collectedThisMonth: 0 });
   assert.equal(zeroRoll.hasCurrentRentRoll, true);
