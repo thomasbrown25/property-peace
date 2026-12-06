@@ -6,6 +6,13 @@ public static class WrenActionErrorCodes
 {
     public const string Forbidden = "wren_action_forbidden";
     public const string Unavailable = "wren_action_unavailable";
+
+    public static string? UserMessage(string? code) => code switch
+    {
+        Forbidden => "You don’t have permission to do that through Wren.",
+        Unavailable => "This action is unavailable in Wren. Nothing was sent or changed.",
+        _ => null
+    };
 }
 
 public enum WrenActionCategory

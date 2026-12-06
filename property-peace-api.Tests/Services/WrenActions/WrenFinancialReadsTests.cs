@@ -122,6 +122,44 @@ public sealed class WrenFinancialReadsTests
         response.Metrics.Should().Contain(metric => metric.Label == "December 2026 non-deposit income" && metric.Value == "2056.00");
     }
 
+    [Theory]
+    [InlineData("What is my total income and expenses in 2026, and how much was collected in December?")]
+    [InlineData("What was my 2026 income and expenses and what did I collect in December?")]
+    [InlineData("In 2026 what was my income and expenses, and how much did I collect in December?")]
+    [InlineData("How much did I collect in December, and what were my total income and expenses in 2026?")]
+    public async Task Chat_AnnualSummaryAndDecemberCollectionsAnswersBothRequestedPeriods(string question)
+    {
+        await using var db = Db();
+        SeedFinancialRecords(db);
+        db.Payments.Single(payment => payment.Id == 15).Amount = 17_125m;
+        db.Payments.Add(new Payment
+        {
+            Id = 30,
+            OrganizationId = 71,
+            LeaseId = 13,
+            PropertyId = 11,
+            Amount = 1_731m,
+            Status = "Completed",
+            PaymentDate = new DateTime(2026, 12, 6)
+        });
+        db.Users.Add(new User { Id = 81, FirstName = "Landlord", Email = "landlord@example.test" });
+        db.OrganizationMembers.Add(new OrganizationMember { OrganizationId = 71, UserId = 81, Role = "Manager", IsActive = true });
+        await db.SaveChangesAsync();
+
+        var answer = await Service(db).ChatAsync(71, 81, new()
+        {
+            ClientRequestId = "wren-finances-annual-and-december",
+            ClientTimeZone = "America/New_York",
+            Message = question
+        });
+
+        answer.Success.Should().BeTrue(answer.Message);
+        answer.Data!.Content.Should().Contain("$19,181.00").And.Contain("$1,900.00").And.Contain("$17,281.00")
+            .And.Contain("$2,166.00").And.Contain("$2,056.00");
+        answer.Data.Sources.Should().ContainSingle(source => source.Kind == "finances");
+        answer.Data.Metrics.Should().Contain(metric => metric.Label == "December 2026 posted collections" && metric.Value == "2166.00");
+    }
+
     [Fact]
     public async Task FinancialRead_DepositBalanceIncludesTheScheduledLeaseOnItsStartDate()
     {

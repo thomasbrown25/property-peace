@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using brownstone_hub_api.Controllers;
 using brownstone_hub_api.Dtos.AICopilot;
 using brownstone_hub_api.Models;
@@ -6,6 +7,7 @@ using brownstone_hub_api.Repositories.Organizations;
 using brownstone_hub_api.Repositories.Users;
 using brownstone_hub_api.Services.AICopilotService;
 using brownstone_hub_api.Services.AgentFollowUpService;
+using brownstone_hub_api.Services.WrenActions;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -49,6 +51,37 @@ public sealed class AICopilotContextSecurityTests
         fixture.Users.Verify(repository => repository.GetUser(ClaimUserId), Times.Once);
         fixture.Users.VerifyNoOtherCalls();
         fixture.Members.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(WrenActionErrorCodes.Unavailable, 409, "This action is unavailable in Wren. Nothing was sent or changed.")]
+    [InlineData(WrenActionErrorCodes.Forbidden, 403, "You don’t have permission to do that through Wren.")]
+    public async Task ChatEndpointsPresentSafeMessagesForActionErrors(string code, int status, string expected)
+    {
+        var fixture = CreateFixture(middlewareUserId: ClaimUserId, databaseUser: ActiveUser());
+        var request = new WrenChatRequestDto { Message = "Send the overdue rent collections follow-ups" };
+        fixture.Ai.Setup(service => service.ChatAsync(OrganizationId, ClaimUserId, request, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ServiceResponse<WrenChatResponseDto>.CreateError(code, statusCode: status));
+
+        var result = Assert.IsType<ObjectResult>(await fixture.Controller.Chat(request, CancellationToken.None));
+        Assert.Equal(status, result.StatusCode);
+        var payload = JsonSerializer.SerializeToElement(result.Value);
+        Assert.Equal(expected, payload.GetProperty("Message").GetString());
+        Assert.DoesNotContain(code, payload.GetRawText());
+
+        await using var stream = new MemoryStream();
+        fixture.Controller.Response.Body = stream;
+        await fixture.Controller.StreamChat(request, CancellationToken.None);
+        stream.Position = 0;
+        using var reader = new StreamReader(stream);
+        var statusEvent = await reader.ReadLineAsync();
+        var errorEvent = await reader.ReadLineAsync();
+        Assert.NotNull(statusEvent);
+        Assert.NotNull(errorEvent);
+        var error = JsonSerializer.Deserialize<JsonElement>(errorEvent);
+        Assert.Equal("error", error.GetProperty("type").GetString());
+        Assert.Equal(expected, error.GetProperty("message").GetString());
+        Assert.DoesNotContain(code, errorEvent);
     }
 
     [Fact]

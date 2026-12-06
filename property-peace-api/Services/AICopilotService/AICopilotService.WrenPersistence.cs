@@ -91,15 +91,10 @@ namespace brownstone_hub_api.Services.AICopilotService
                 var propertyLabel = SidebarPresentationScope(conversation, presentationPropertyScopes) is { } detailPropertyId
                     ? OverdueRentPropertyLabel(detailProperties?.GetValueOrDefault(detailPropertyId))
                     : null;
-                conversation.Title = PresentSidebarConversationTitle(title, propertyLabel);
+                conversation.Title = $"{PresentSidebarConversationTitle(title, propertyLabel)} · chat {conversation.Id}";
                 conversation.LastMessagePreview = WrenDataBoundary.Redact(conversation.LastMessagePreview,
                     WrenRedactionProfile.GeneratedOutput, sensitiveValues, 180).Text;
             }
-            var duplicateTitles = conversations.GroupBy(conversation => NormalizeConversationTitle(conversation.Title))
-                .Where(group => group.Count() > 1).SelectMany(group => group);
-            foreach (var conversation in duplicateTitles)
-                conversation.Title = AppendSidebarTitleSuffix(conversation.Title, $" · chat {conversation.Id}");
-
             return ServiceResponse<List<WrenConversationSummaryDto>>.CreateSuccess(conversations);
         }
 
@@ -328,13 +323,6 @@ namespace brownstone_hub_api.Services.AICopilotService
             if (propertyLabel == null && string.Equals(presentation, "Property details", StringComparison.OrdinalIgnoreCase))
                 return "Property details · previous context";
             return presentation;
-        }
-
-        private static string AppendSidebarTitleSuffix(string title, string suffix)
-        {
-            var prefixLimit = 80 - suffix.Length;
-            var prefix = title.Length <= prefixLimit ? title : title[..(prefixLimit - 1)] + "…";
-            return prefix + suffix;
         }
 
         private static long? SidebarPresentationScope(WrenConversationSummaryDto conversation,
@@ -690,7 +678,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 Id = confirmation.Id,
                 ActionLabel = Safe(confirmation.FriendlyLabel, WrenDataBoundary.MaxLabelLength),
                 Status = Safe(confirmation.Status, WrenDataBoundary.MaxLabelLength),
-                Message = Safe(message, WrenDataBoundary.MaxStatusLength)
+                Message = Safe(WrenActionErrorCodes.UserMessage(message) ?? message, WrenDataBoundary.MaxStatusLength)
             };
         }
 

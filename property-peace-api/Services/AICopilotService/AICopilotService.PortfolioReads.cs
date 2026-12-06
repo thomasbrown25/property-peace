@@ -275,11 +275,19 @@ public partial class AICopilotService
             PortfolioRead.UrgentMaintenance => ("urgent maintenance request", "Urgent maintenance"),
             _ => ("open maintenance request", "Open maintenance")
         };
+        var count = CountLabel(total, subject);
+        if (kind == PortfolioRead.HighPriorityMaintenance)
+            count = $"{CountLabel(total, "urgent maintenance request")} at high priority";
+        if (kind == PortfolioRead.OpenMaintenance && total > 0)
+        {
+            var urgentCount = await UrgentMaintenanceRequests(query).CountAsync(cancellationToken);
+            count += $", including {CountLabel(urgentCount, "urgent maintenance request")}";
+        }
+        var details = kind == PortfolioRead.OpenMaintenance
+            ? DescribeSubset(labels, WrenDataBoundary.MaxItems, label => label)
+            : DescribeSubset(rows, WrenDataBoundary.MaxItems, row => $"{row.RequestLabel} at {row.PropertyLabel}{RequestNumber(row)}", total);
         var content = total == 0 ? $"There are no {subject}s in this scope."
-            : $"There {(total == 1 ? "is" : "are")} {CountLabel(total, subject)}: " +
-                (kind != PortfolioRead.OpenMaintenance
-                    ? DescribeSubset(rows, WrenDataBoundary.MaxItems, row => $"{row.RequestLabel} at {row.PropertyLabel}{RequestNumber(row)}", total)
-                    : DescribeSubset(labels, WrenDataBoundary.MaxItems, label => label)) + ".";
+            : $"There {(total == 1 ? "is" : "are")} {count}: {details}.";
         if (kind == PortfolioRead.OpenMaintenance && total > rows.Count) content += $" Showing {rows.Count} of {total} requests.";
         return new(new()
         {

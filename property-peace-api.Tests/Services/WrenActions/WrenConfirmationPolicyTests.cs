@@ -76,6 +76,7 @@ public sealed class WrenConfirmationPolicyTests
 
         result.Success.Should().BeTrue();
         result.Data!.Status.Should().Be(expectedStatus);
+        result.Data.Message.Should().NotContain(WrenActionErrorCodes.Unavailable);
         var stored = await db.WrenActionConfirmations.AsNoTracking().SingleAsync();
         stored.Status.Should().Be(expectedStatus);
         stored.ResolvedAt.Should().NotBeNull();

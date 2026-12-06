@@ -115,7 +115,7 @@ namespace brownstone_hub_api.Services.AICopilotService
                 activeOperation = operation;
                 var isFirstTurn = !request.ConversationId.HasValue;
 
-                if (IsCollectionsExecutionRequest(safeInput))
+                if (IsCollectionsExecutionRequest(safeInput) && !IsOverdueEmailDraftRequest(rawInput))
                 {
                     var collections = await AuthorizeWrenActionAsync(
                         WrenActionTypes.CollectionsOrganizationFollowUp, organizationId, userId, cancellationToken);

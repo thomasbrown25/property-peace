@@ -26,6 +26,9 @@ jobs:
         with:
           dotnet-version: "10.x"
 
+      - name: Test Wren email drafts and action errors
+        run: dotnet test property-peace-api.Tests/property-peace-api.Tests.csproj --configuration Release --nologo --filter "FullyQualifiedName~WrenTenantMessagePreviewTests|FullyQualifiedName~WrenConfirmationPolicyTests|FullyQualifiedName~ChatEndpointsPresentSafeMessages"
+
       - name: Build with dotnet
         working-directory: property-peace-api
         run: dotnet build --configuration Release

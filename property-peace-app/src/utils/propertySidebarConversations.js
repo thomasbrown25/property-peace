@@ -6,6 +6,20 @@ export const getConversationId = (conversation) => readField(conversation, 'id',
 
 export const getConversationTitle = (conversation) => readField(conversation, 'title', 'Title') || 'Untitled conversation';
 
+const chatSuffixPattern = /(?:\s*·\s*chat\s+\d+\s*)+$/i;
+
+export function getConversationSidebarTitle(conversation) {
+  const conversationId = getConversationId(conversation);
+  const title = getConversationTitle(conversation).replace(chatSuffixPattern, '').trim() || 'Untitled conversation';
+  const suffix = conversationId == null ? '' : `· chat ${conversationId}`;
+
+  return {
+    title,
+    suffix,
+    fullTitle: suffix ? `${title} ${suffix}` : title
+  };
+}
+
 export function getWorkspaceConversations(conversations = []) {
   return sortWrenConversationsMostRecentFirst(
     conversations.filter((conversation) => !readField(conversation, 'isArchived', 'IsArchived'))

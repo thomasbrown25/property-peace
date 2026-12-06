@@ -45,7 +45,7 @@ import {
 } from 'utils/recentlyViewedProperties';
 import {
   getConversationId,
-  getConversationTitle,
+  getConversationSidebarTitle,
   getCollapsedConversations,
   getGeneralConversations,
   getPropertyConversations,
@@ -422,6 +422,20 @@ function PropertyNavigation({
     borderRadius: 1.5,
     '&:hover, &:focus-within': { bgcolor: hover }
   };
+  const conversationTitleSx = {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: 0.5,
+    minWidth: 0,
+    width: '100%'
+  };
+  const conversationTitleTextSx = {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0
+  };
+  const conversationTitleSuffixSx = { flexShrink: 0, whiteSpace: 'nowrap', opacity: 0.78 };
   const isEmptyPortfolio = total === 0;
   const navigationRef = useRef(null);
   const scrollRef = useRef(null);
@@ -551,7 +565,7 @@ function PropertyNavigation({
         >
           {displayedGeneralConversations.map((conversation) => {
             const conversationId = getConversationId(conversation);
-            const title = getConversationTitle(conversation);
+            const { title, suffix, fullTitle } = getConversationSidebarTitle(conversation);
             return (
               <Box
                 key={conversationId}
@@ -574,13 +588,13 @@ function PropertyNavigation({
                   }}
                 >
                   <ListItemText
-                    primary={title}
-                    primaryTypographyProps={{ fontSize: 13, fontWeight: 400, noWrap: true, title, sx: { color: 'inherit' } }}
+                    primary={<Box component="span" sx={conversationTitleSx}><Box component="span" sx={conversationTitleTextSx}>{title}</Box>{suffix && <Box component="span" sx={conversationTitleSuffixSx}>{suffix}</Box>}</Box>}
+                    primaryTypographyProps={{ fontSize: 13, fontWeight: 400, title: fullTitle, sx: { color: 'inherit', minWidth: 0 } }}
                   />
                 </ListItemButton>
                 <IconButton
-                  aria-label={`Archive ${title}`}
-                  title={`Archive ${title}`}
+                  aria-label={`Archive ${fullTitle}`}
+                  title={`Archive ${fullTitle}`}
                   size="small"
                   disabled={archivingConversationId != null}
                   onClick={(event) => archiveChat(event, conversationId)}
@@ -846,7 +860,7 @@ function PropertyNavigation({
                     >
                       {displayedConversations.map((conversation) => {
                         const conversationId = getConversationId(conversation);
-                        const title = getConversationTitle(conversation);
+                        const { title, suffix, fullTitle } = getConversationSidebarTitle(conversation);
                         return (
                           <Box
                             key={conversationId}
@@ -868,13 +882,13 @@ function PropertyNavigation({
                               }}
                             >
                               <ListItemText
-                                primary={title}
-                                primaryTypographyProps={{ fontSize: 13, fontWeight: 400, noWrap: true, title, sx: { color: 'inherit' } }}
+                                primary={<Box component="span" sx={conversationTitleSx}><Box component="span" sx={conversationTitleTextSx}>{title}</Box>{suffix && <Box component="span" sx={conversationTitleSuffixSx}>{suffix}</Box>}</Box>}
+                                primaryTypographyProps={{ fontSize: 13, fontWeight: 400, title: fullTitle, sx: { color: 'inherit', minWidth: 0 } }}
                               />
                             </ListItemButton>
                             <IconButton
-                              aria-label={`Archive ${title}`}
-                              title={`Archive ${title}`}
+                              aria-label={`Archive ${fullTitle}`}
+                              title={`Archive ${fullTitle}`}
                               size="small"
                               disabled={archivingConversationId != null}
                               onClick={(event) => archiveChat(event, conversationId)}
