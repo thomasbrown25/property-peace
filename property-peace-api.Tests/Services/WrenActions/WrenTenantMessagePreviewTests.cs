@@ -45,6 +45,11 @@ public sealed class WrenTenantMessagePreviewTests
     }
 
     [Theory]
+    [InlineData("Draft an email to Casey Example about his overdue rent.", false)]
+    [InlineData("Draft a message to Casey Example about his overdue rent.", false)]
+    [InlineData("Draft a message to Casey Example regarding their past-due rent.", false)]
+    [InlineData("Could you write an email to Casey Example about their late rent?", false)]
+    [InlineData("Draft an email to Casey Example asking him to pay the $1,200 overdue rent.", true)]
     [InlineData("Draft an email to Casey Example about the overdue rent at Edgemont.", false)]
     [InlineData("Draft an email to Casey Example asking him to pay the $1,200 overdue rent for Edgemont.", true)]
     [InlineData("Write an email to Casey Example asking him to pay the $1,200 overdue rent for Edgemont.", true)]
@@ -70,6 +75,45 @@ public sealed class WrenTenantMessagePreviewTests
             Assert.DoesNotContain("I’m requesting payment", draft.TenantMessageDraft?.Message);
         Assert.Contains("Draft only. Nothing was sent.", draft.Content);
         Assert.Null(draft.PendingConfirmation);
+        fixture.Sender.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("Please write the email asking him to pay the $50 overdue rent.", true)]
+    [InlineData("Please write the email… $50 overdue rent.", false)]
+    public async Task FollowUpKeepsTheVerifiedRecipientAndBalance(string request, bool asksForPayment)
+    {
+        await using var fixture = new Fixture();
+        fixture.OverdueAmount = 1200m;
+        var first = await fixture.Chat("Draft an email to Casey Example about his overdue rent.", pinProperty: false);
+
+        var followUp = await fixture.Chat(request, first.ConversationId);
+
+        Assert.Equal("Casey Example", followUp.TenantMessageDraft?.RecipientName);
+        Assert.Contains("$1,200 in overdue rent", followUp.TenantMessageDraft?.Message);
+        Assert.Equal(asksForPayment, followUp.TenantMessageDraft!.Message.Contains("I’m requesting payment of $1,200 by"));
+        Assert.DoesNotContain("$50", followUp.TenantMessageDraft?.Message);
+        Assert.Null(followUp.PendingConfirmation);
+        fixture.Sender.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task NamedDraftAsksForAPropertyWhenMoreThanOneOverdueLeaseMatches()
+    {
+        await using var fixture = new Fixture();
+        fixture.Db.Properties.Add(new Property { Id = 302, OrganizationId = 101, LandlordId = 201, Name = "Maple" });
+        await fixture.Db.SaveChangesAsync();
+        fixture.OtherRentRecords.Add(new()
+        {
+            LeaseId = 502, PropertyId = 302, RentDueIsOverdue = true, OverdueAmount = 500m,
+            Tenants = [new() { Id = 602, Firstname = "Casey", Lastname = "Example", IsActive = true }]
+        });
+
+        var result = await fixture.Chat("Draft an email to Casey Example about their overdue rent.", pinProperty: false);
+
+        Assert.Contains("Include the tenant’s full name and the property", result.Content);
+        Assert.Null(result.TenantMessageDraft);
+        Assert.Null(result.PendingConfirmation);
         fixture.Sender.VerifyNoOtherCalls();
     }
 
@@ -276,6 +320,7 @@ public sealed class WrenTenantMessagePreviewTests
         public decimal OverdueAmount { get; set; } = 125m;
         public string RentTenantFirstName { get; set; } = "Casey";
         public string RentTenantLastName { get; set; } = "Example";
+        public List<RentRecordDto> OtherRentRecords { get; } = [];
 
         public Fixture(DataContext? context = null, Mock<IWrenTenantMessageSender>? sender = null)
         {
@@ -293,12 +338,14 @@ public sealed class WrenTenantMessagePreviewTests
                 }
             ]);
             var collections = new Mock<IRentCollectionService>(MockBehavior.Strict);
-            collections.Setup(source => source.GetRentCollection(101, 301, null, true, null))
-                .ReturnsAsync(() => ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new()
+            collections.Setup(source => source.GetRentCollection(101, It.Is<long?>(property => property == null || property == 301), null, true, null))
+                .ReturnsAsync((long organization, long? property, long? lease, bool lifetime, DateTime? month) =>
+                    ServiceResponse<RentCollectionResponseDto>.CreateSuccess(new()
                 {
                     RentRecords = [new() { LeaseId = 501, PropertyId = 301, PropertyName = "Edgemont", RentDueIsOverdue = true,
                         OverdueAmount = OverdueAmount, Tenants = [new() { Id = 601, Firstname = RentTenantFirstName,
-                            Lastname = RentTenantLastName, IsActive = true }] }]
+                            Lastname = RentTenantLastName, IsActive = true }] }, .. OtherRentRecords.Where(record =>
+                                property == null || record.PropertyId == property)]
                 }));
             _service = new AICopilotService(Mock.Of<IPropertyRepository>(), Mock.Of<ITenantRepository>(), leases.Object,
                 Mock.Of<IPaymentRepository>(), Mock.Of<IMaintenanceRequestRepository>(), Mock.Of<IApplicationRepository>(),

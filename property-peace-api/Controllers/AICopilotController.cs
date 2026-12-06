@@ -85,7 +85,7 @@ namespace brownstone_hub_api.Controllers
 
             if (!result.Success || result.Data == null)
             {
-                await WriteEventAsync(new { type = "error", message = result.Message });
+                await WriteEventAsync(new { type = "error", message = WrenActionErrorCodes.UserMessage(result.Message) ?? result.Message });
                 return;
             }
 
@@ -258,7 +258,12 @@ namespace brownstone_hub_api.Controllers
                 : (null, null);
         }
 
-        private IActionResult WrenResult<T>(ServiceResponse<T> response) =>
-            response.Success ? Ok(response) : StatusCode(response.StatusCode, new { response.Message, response.Errors });
+        private IActionResult WrenResult<T>(ServiceResponse<T> response)
+        {
+            if (response.Success) return Ok(response);
+            if (WrenActionErrorCodes.UserMessage(response.Message) is { } message)
+                return StatusCode(response.StatusCode, new { Message = message });
+            return StatusCode(response.StatusCode, new { response.Message, response.Errors });
+        }
     }
 }

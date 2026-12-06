@@ -205,10 +205,26 @@ public sealed class WrenPortfolioReadTests
         });
 
         result.Success.Should().BeTrue(result.Message);
-        result.Data!.Content.Should().Contain("2 high-priority maintenance requests");
+        result.Data!.Content.Should().ContainAll("2 urgent maintenance requests", "high priority");
         result.Data.Items.Should().HaveCount(2).And.OnlyContain(item => item.Detail.Contains("Burst pipe"));
         result.Data.Items.Select(item => item.Detail).Should().Contain(detail => detail.Contains("MR-93"))
             .And.Contain(detail => detail.Contains("MR-95")).And.NotContain(detail => detail.Contains("MR-2026"));
+    }
+
+    [Fact]
+    public async Task Chat_OpenMaintenanceStatesTheUrgentCountInTheProse()
+    {
+        await using var db = await SeedPortfolioAsync();
+
+        var result = await CreateService(db).ChatAsync(OrganizationId, UserId, new()
+        {
+            ClientRequestId = "portfolio-open-maintenance-urgent-count",
+            Message = "Summarize my open maintenance."
+        });
+
+        result.Success.Should().BeTrue(result.Message);
+        result.Data!.Content.Should().ContainAll("6 open maintenance requests", "2 urgent maintenance requests")
+            .And.NotContain("22 matching requests");
     }
 
     [Fact]
@@ -218,7 +234,8 @@ public sealed class WrenPortfolioReadTests
         var result = await CreateService(db).ChatAsync(OrganizationId, UserId, new()
         {
             ClientRequestId = "portfolio-risk-priority-order",
-            Message = "Is there anything I should worry about?"
+            Message = "Is there anything I should worry about?",
+            ClientTimeZone = "Etc/UTC"
         });
 
         result.Success.Should().BeTrue(result.Message);

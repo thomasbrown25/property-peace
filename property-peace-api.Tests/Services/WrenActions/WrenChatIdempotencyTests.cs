@@ -101,7 +101,7 @@ public sealed class WrenChatIdempotencyTests
         persisted.Messages.Single(message => message.Id == first.Data.AssistantMessageId).FollowUpQuestion.Should().Be(nextQuestion);
         followUp.Data.FollowUpQuestion.Should().BeNull();
         (await service.ListConversationsAsync(OrganizationId, UserId)).Data!.Should().ContainSingle()
-            .Which.Title.Should().Be("Portfolio summary");
+            .Which.Title.Should().Be($"Portfolio summary · chat {first.Data.ConversationId}");
     }
 
     [Fact]
@@ -403,8 +403,9 @@ public sealed class WrenChatIdempotencyTests
         var sidebar = await service.ListConversationsAsync(OrganizationId, UserId);
         sidebar.Data!.Select(chat => chat.Title).Should().BeEquivalentTo(
             [$"Portfolio summary · chat {summary.Id}", $"Portfolio summary · chat {overview.Id}",
-                "Record expense", "Property details · Maple House", "Property details · Willow House",
-                "Property details · previous context", "Lease renewal request", "Upcoming lease expirations"]);
+                $"Record expense · chat {expense.Id}", $"Property details · Maple House · chat {maple.Id}",
+                $"Property details · Willow House · chat {willow.Id}", $"Property details · previous context · chat {legacyDetails.Id}",
+                $"Lease renewal request · chat {renewal.Id}", $"Upcoming lease expirations · chat {expirations.Id}"]);
         var history = await service.GetConversationAsync(OrganizationId, UserId, expense.Id);
         history.Data!.Title.Should().Be("Record expense");
         (await db.WrenConversations.CountAsync()).Should().Be(8);

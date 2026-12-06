@@ -259,7 +259,7 @@ public partial class AICopilotService
     private static bool ContainsIncomeQuestion(string input) => Regex.IsMatch(input, @"\b(?:income|revenue|rent\s+(?:collected|income)|fees?)\b", RegexOptions.IgnoreCase);
     private static bool ContainsExpenseQuestion(string input) => Regex.IsMatch(input, @"\b(?:expenses?|spending|costs?)\b", RegexOptions.IgnoreCase);
     private static bool ContainsDepositQuestion(string input) => Regex.IsMatch(input, @"\b(?:security\s+)?deposits?\b", RegexOptions.IgnoreCase);
-    private static bool ContainsCollectionQuestion(string input) => Regex.IsMatch(input, @"\b(?:collected|collections?|posted\s+(?:payments?|cash))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static bool ContainsCollectionQuestion(string input) => Regex.IsMatch(input, @"\b(?:collect(?:ed|ing|ions?)?|posted\s+(?:payments?|cash))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static bool HasDepositBreakdownRequest(string input) => Regex.IsMatch(input,
         @"\b(?:breakdown|by\s+lease|each\s+lease|per\s+lease|lease\s+by\s+lease|all\s+leases)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
